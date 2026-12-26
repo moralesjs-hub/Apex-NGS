@@ -17,6 +17,9 @@ REPORT_TIME = 65.0
 MODEL_TIME = 25.0  # for one model, unless it is the last one left
 EMBEDDING_TIME = 8.0
 
+NO_COMPARISON = """These are all the numbers there are. No league averages, rankings or results against single coverages are
+given, so don't claim any, and don't compare him with the league. Give each number the meaning stated above."""
+
 
 class ScoutingAgent:
     def __init__(self, api_key: Optional[str] = None, transport: Optional[httpx.BaseTransport] = None):
@@ -152,13 +155,15 @@ class ScoutingAgent:
         prompt = f"""
 You are an NFL Defensive Coordinator preparing a weekly game plan.
 Analyze the following Next Gen Stats tracking profile for wide receiver {player_name}:
-- Average Cushion: {metrics.get('cushion', 0.0):.2f} yards
-- Average Separation at Target: {metrics.get('separation', 0.0):.2f} yards
-- Route Separation Index (RSI): {metrics.get('route_separation_index', 0.0):.2f}
-- Cushion Delta: {metrics.get('cushion_delta', 0.0):.2f} yards
+- Average Cushion: {metrics.get('cushion', 0.0):.2f} yards between him and the nearest defender at the snap
+- Average Separation: {metrics.get('separation', 0.0):.2f} yards between him and the nearest defender when the ball arrives
+- Route Separation Index (RSI): {metrics.get('route_separation_index', 0.0):.2f}. This site's own index: separation divided by cushion, counted up for deep targets
+- Cushion Delta: {metrics.get('cushion_delta', 0.0):.2f} yards. This is only his separation minus his cushion, so it is usually negative
 - Catch Rate (share of targets caught, not compared with expectation): {metrics.get('catch_pct', 0.0):.1f}%
 - Intended Air Yard Depth: {metrics.get('air_yards', 0.0):.1f} yards
 - Target Volume: {metrics.get('targets', 0)} targets
+
+{NO_COMPARISON}
 
 Provide a sharp, 3-section scouting dossier in Markdown:
 1. **Separation & Route Profile**
@@ -175,10 +180,12 @@ Provide a sharp, 3-section scouting dossier in Markdown:
 You are an NFL Defensive Coordinator designing a blitz package and front-seven game plan.
 Analyze the following Next Gen Stats tracking metrics for quarterback {player_name}:
 - Average Time to Throw (TTT): {metrics.get('time_to_throw', 0.0):.2f} seconds
-- Aggressiveness %: {metrics.get('aggressiveness', 0.0):.1f}%
-- CPOE: {metrics.get('cpoe', 0.0):.1f}%
+- Aggressiveness: {metrics.get('aggressiveness', 0.0):.1f}% of his passes go into tight coverage, a defender within a yard of the receiver
+- CPOE: {metrics.get('cpoe', 0.0):.1f} percentage points of completion rate above or below what his passes should have earned
 - Passer Rating: {metrics.get('passer_rating', 0.0):.1f}
-- Pass Rush Pressure Exposure Index: {metrics.get('pressure_risk_index', 0.0):.2f}
+- Pressure Risk Index: {metrics.get('pressure_risk_index', 0.0):.2f}. This site's own index: time to throw multiplied by aggressiveness. It doesn't measure pressures or sacks
+
+{NO_COMPARISON}
 
 Provide a sharp, 3-section scouting dossier in Markdown:
 1. **Pocket Timing & Release Mechanics**

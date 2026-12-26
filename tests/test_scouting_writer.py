@@ -72,3 +72,17 @@ def test_embedding_asks_for_the_size_the_database_stores():
         return httpx.Response(200, json={"embedding": {"values": [1] * 768}})
 
     assert len(ScoutingAgent(api_key="k", transport=httpx.MockTransport(server)).embed_text("a")) == 768
+
+
+def test_the_sites_own_numbers_are_explained(write):
+    _, requests, _ = write(reply("A report."))
+    prompt = json.loads(requests[0].content)["contents"][0]["parts"][0]["text"]
+    assert "separation minus his cushion" in prompt and "don't compare him with the league" in prompt
+
+
+def test_the_log_names_the_model_and_what_it_used(write, caplog):
+    caplog.set_level("INFO", "src")
+    answer = reply("A report.").json()
+    answer["usageMetadata"] = {"promptTokenCount": 900, "candidatesTokenCount": 200, "thoughtsTokenCount": 50}
+    write(httpx.Response(200, json=answer))
+    assert f"{gemini.PRIMARY_MODEL} replied in 0.0 s, 900 tokens in, 250 out" in caplog.text

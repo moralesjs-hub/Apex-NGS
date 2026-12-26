@@ -534,9 +534,9 @@ REAL = {  # from the ten lookups on the real database, 2026 week 16
         ["Tanner Hudson", "TE", None, None, None, None, "On a reserve list"],
         ["Chase Brown", "RB", 16, "Ankle", "Questionable", "Full Participation in Practice", "Active"],
         ["Colbie Young", "WR", 16, "Ribs", "Questionable", "Limited Participation in Practice", "Active"],
-        ["Joe Burrow", "QB", 16, "Ribs", "None", "Limited Participation in Practice", "Active"],
-        ["Samaje Perine", "RB", 16, "Hip", "None", "Full Participation in Practice", "Active"],
-        note="Quarterbacks, running backs, receivers and tight ends only. A game status of None means he was not listed as questionable, doubtful or out when this was loaded.",
+        ["Joe Burrow", "QB", 16, "Ribs", "No designation", "Limited Participation in Practice", "Active"],
+        ["Samaje Perine", "RB", 16, "Hip", "No designation", "Full Participation in Practice", "Active"],
+        note="Quarterbacks, running backs, receivers and tight ends only. No designation means he was not listed as questionable, doubtful or out when this was loaded.",
     ),
     "find": table(
         "Players matching Trevor Lawrence",

@@ -4,6 +4,7 @@ The pinned SDK had no time limits, and dropped the thought signatures that Gemin
 When a model is slow, overloaded or over its quota, it is tried last for a while, so that the next visitor doesn't
 wait for it too.
 """
+import logging
 import os
 import re
 import threading
@@ -11,6 +12,8 @@ import time
 from typing import Dict, List, Optional
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 PRIMARY_MODEL = os.getenv("PRIMARY_MODEL") or "gemini-3.8-flash"
 FALLBACK_MODEL = os.getenv("FALLBACK_MODEL") or "gemini-3.6-flash"
@@ -76,7 +79,7 @@ def _refusal(response: httpx.Response, key: str) -> Failed:
 
 def post(client: httpx.Client, key: str, model: str, body: dict, seconds: float, method: str = "generateContent") -> dict:
     """The JSON reply to one request, or Failed after at most about `seconds`."""
-    seconds = max(seconds, 0.1)
+    seconds, started = max(seconds, 0.1), time.monotonic()
     try:
         response = client.post(
             URL.format(model=model, method=method),
@@ -96,9 +99,15 @@ def post(client: httpx.Client, key: str, model: str, body: dict, seconds: float,
     with _lock:
         _resting.pop(model, None)
     try:
-        return response.json()
+        reply = response.json()
     except ValueError:
         raise Failed("unreadable response") from None
+    # What it used is what it costs. Output includes thinking.
+    used = (reply.get("usageMetadata") if isinstance(reply, dict) else None) or {}
+    output = (used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0)
+    logger.info("Gemini model %s replied in %.1f s, %s tokens in, %s out",
+                model, time.monotonic() - started, used.get("promptTokenCount", "?"), output)
+    return reply
 
 
 def text_of(reply: dict) -> Optional[str]:

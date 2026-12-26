@@ -1,3 +1,4 @@
+import logging
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -22,6 +23,9 @@ from src.api.web import mount_web
 from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
 from src.services.pdf_report import generate_scouting_pdf
+
+logging.basicConfig()  # without this, only warnings are shown, and without their source
+logging.getLogger("src").setLevel(logging.INFO)
 
 app = FastAPI(
     title="Apex-NGS Analytics Core",

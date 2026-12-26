@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+import pandas as pd
 import pytest
 
 from src.db.models import FantasyGame, FantasyInjury, FantasyPlayer, FantasyWeek
@@ -275,6 +276,21 @@ def test_role_trend(league):
     assert rows["Team target share (%)"] == [24.5, 21.5, 3.0]
     assert "only 2 earlier games" in table["note"]
     assert "Carries" not in rows
+    assert "His role is " in table["note"]
+
+
+@pytest.mark.parametrize("position, recent, earlier, says", [
+    ("RB", (18.2, 5.0), (18.5, 4.5), "about the same"),  # Bijan Robinson, 2026 week 16
+    ("WR", (0, 13.0), (0, 9.6), "growing"), ("WR", (0, 5.0), (0, 8.0), "shrinking"),
+    ("WR", (0, 2.0), (0, 1.5), "about the same"),  # a large part of very little
+    ("QB", (9.0, 0), (2.0, 0), "about the same"),  # runs more, throws as much
+])
+def test_the_verdict_on_a_role(position, recent, earlier, says):
+    def games(chances):
+        return pd.DataFrame([{"carries": chances[0], "targets": chances[1], "pass_attempts": 30.0}] * 4)
+
+    assert f"His role is {says}" in lookups._verdict(position, games(recent), games(earlier))
+    assert lookups._verdict(position, games(recent), games(earlier).iloc[:0]) is None
 
 
 def test_role_trend_without_earlier_games_and_after_an_injury(league):
@@ -316,16 +332,18 @@ def test_injury_status_of_a_player(league):
     [row] = run(league, "injury_status", {"player": "chase"}, ctx())["rows"]
     assert row == ["Ja'Marr Chase", "WR", 7, "Knee", "Questionable", "Limited Participation in Practice", "Active"]
     table = run(league, "injury_status", {"player": "higgins"}, ctx())
-    assert table["rows"][0][2:5] == [5, "Ankle", "Out"]
-    assert "not on the week 7 injury report. His last one was in week 5." in table["note"]
-    assert "No week 7 injury report for his team" in run(league, "injury_status", {"player": "kelce"}, ctx())["note"]
+    # An old injury is only in the note, so that it can't be taken for one of this week.
+    assert table["rows"][0][2:6] == [None, "Not on the report", None, None]
+    assert "not on the week 7 injury report. His last one was in week 5 (Ankle, Out" in table["note"]
+    table = run(league, "injury_status", {"player": "kelce"}, ctx())
+    assert table["rows"][0][3] is None and "No week 7 injury report for his team" in table["note"]
 
 
 def test_injury_status_of_a_team(league):
     rows = run(league, "injury_status", {"team": "Bengals"}, ctx())["rows"]
     assert [row[0] for row in rows] == ["Hurt Back", "Ja'Marr Chase", "Rico Moved"]
     assert rows[0][2:] == [None, None, None, None, "On the reserve list"]
-    assert rows[2][3:6] == ["Hip", "None", None]
+    assert rows[2][3:6] == ["Hip", "No designation", None]
     table = run(league, "injury_status", {"team": "Bengals"}, ctx(week=9))
     assert len(table["rows"]) == 3 and "These are from week 7." in table["note"]
     # Today's reserve list says nothing about an earlier week.

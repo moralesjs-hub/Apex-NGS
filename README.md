@@ -118,5 +118,6 @@ Set these in `.env` or your host's settings. `.env.example` explains each one.
 - `TRUSTED_PROXIES`: 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
 - `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
+- A paid Gemini key. The free tier allowed only 20 requests a day for each model in December 2026, and one question takes about two. The log names the model that replied and the tokens it used.
 
 Don't expose the Streamlit dashboard on port 8501. It calls the API from the server, so all its visitors share one limit and count as local. Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs. Any visitor can still replace a saved scouting report by generating a new one.

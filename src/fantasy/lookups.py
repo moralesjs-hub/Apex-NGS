@@ -26,6 +26,7 @@ from src.fantasy.sources import POSITIONS, plain_name
 MAX_ROWS = 20
 RECENT = 4  # games that count as recent when looking for a changing role
 SMALL_SAMPLE = 4
+ROLE_CHANGE = 0.1  # a role is growing or shrinking when it changes by more than this part, and by a chance a game
 EASTERN = ZoneInfo("America/New_York")
 
 # Other ways to write a team, besides its abbreviation in the data and its full name.
@@ -652,6 +653,20 @@ def recent_games(data: _Data, player: str, games: int = 5, season: Optional[int]
     )
 
 
+def _verdict(position: str, recent: pd.DataFrame, earlier: pd.DataFrame) -> Optional[str]:
+    """Whether his role is growing, so that the AI doesn't have to judge it from ten rows."""
+    if earlier.empty:
+        return None
+    counted = ["pass_attempts"] if position == "QB" else ["carries", "targets"]
+    now, before = (frame[counted].sum(axis=1).mean() for frame in (recent, earlier))
+    if abs(now - before) < max(1.0, ROLE_CHANGE * before):
+        role = "about the same as earlier in the season"
+    else:
+        role = "growing" if now > before else "shrinking"
+    measure = "pass attempts" if position == "QB" else "carries plus targets"
+    return f"His role is {role}, going by {measure} per game."
+
+
 def role_trend(data: _Data, player: str) -> dict:
     who, season = data.player(player), data.ctx.season
     frame = data.games(season, FantasyWeek.player_id == who.player_id)
@@ -670,7 +685,8 @@ def role_trend(data: _Data, player: str) -> dict:
         f"{_tag(who)}: last {_count(len(recent), 'game')} against earlier in {season} ({data.format})",
         ["Average per game", f"Last {_count(len(recent), 'game')} ({_span(recent.week)})",
          f"Earlier in {season}" + ("" if earlier.empty else f" ({_span(earlier.week)})"), "Change"],
-        _split_rows(who.position, recent, earlier), small, data.games_missed(frame), pending, EXPECTED_NOTE,
+        _split_rows(who.position, recent, earlier), _verdict(who.position, recent, earlier), small,
+        data.games_missed(frame), pending, EXPECTED_NOTE,
     )
 
 
@@ -711,14 +727,15 @@ def _report_row(player, report) -> list:
         return [player.player_name, player.position, None, None, None, None, roster]
     return [
         player.player_name, player.position, report.week, report.injury or None,
-        report.game_status if report.game_status in ("Out", "Doubtful", "Questionable") else "None",
+        report.game_status if report.game_status in ("Out", "Doubtful", "Questionable") else NO_DESIGNATION,
         # The source has a few blank or broken entries.
         report.practice if "Practice" in (report.practice or "") else None, roster,
     ]
 
 
 REPORT_COLUMNS = ["Player", "Position", "Report week", "Injury", "Game status", "Practice", "Roster status now"]
-NO_STATUS = "A game status of None means he was not listed as questionable, doubtful or out when this was loaded."
+NO_DESIGNATION = "No designation"
+NO_STATUS = "No designation means he was not listed as questionable, doubtful or out when this was loaded."
 
 
 def injury_status(data: _Data, player: Optional[str] = None, team: Optional[str] = None) -> dict:
@@ -742,12 +759,19 @@ def injury_status(data: _Data, player: Optional[str] = None, team: Optional[str]
                 else f"No week {ctx.week} injury report for his team is loaded yet."
             )
             if report:
-                missing += f" His last one was in week {report.week}."
+                # Only here, not in the row: an old injury in a table about this week reads like a new one.
+                _, _, _, injury, status, practice, _ = _report_row(who, report)
+                details = [injury, status if status != NO_DESIGNATION else None, practice and practice.lower()]
+                details = ", ".join(detail for detail in details if detail)
+                missing += f" His last one was in week {report.week}" + (f" ({details})." if details else ".")
             else:
                 missing += f" He has not been on one in {ctx.season}."
+        row = _report_row(who, report if listed else None)
+        if not listed and week_loaded:
+            row[REPORT_COLUMNS.index("Injury")] = "Not on the report"
         return _table(
             f"Injury status of {_tag(who)}, {ctx.season} week {ctx.week}", REPORT_COLUMNS,
-            [_report_row(who, report)], missing, NO_STATUS if report else None,
+            [row], missing, NO_STATUS if listed else None,
         )
     if not team:
         raise LookupFailed("injury_status needs a player or a team.")
