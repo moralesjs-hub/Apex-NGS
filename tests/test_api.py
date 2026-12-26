@@ -91,3 +91,13 @@ def test_pdf_uses_the_selected_seasons_metrics_and_dossier(client, two_seasons, 
     assert "2025" in res.headers["content-disposition"]
     assert captured["dossier_text"] == "dossier 2025"
     assert captured["player_data"]["separation"] == 4.0
+
+
+@pytest.mark.parametrize("key, owner, can_index", [
+    ("a key", True, True), ("a key", False, False), (None, True, False), ("your_gemini_api_key_here", True, False),
+])
+def test_status_says_who_can_build_the_index(client, monkeypatch, key, owner, can_index):
+    monkeypatch.setenv("ADMIN_TOKEN", "secret")
+    monkeypatch.setattr(main, "get_agent", lambda: OfflineAgent(api_key=key))
+    headers = {"X-Admin-Token": "secret" if owner else "guess"}
+    assert client.get("/api/system/status", headers=headers).json()["can_index"] is can_index

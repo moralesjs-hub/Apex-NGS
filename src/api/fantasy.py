@@ -157,7 +157,7 @@ def get_players(db: Session = Depends(get_db), now: datetime = Depends(get_now))
     }
 
 
-@router.post("/pick")
+@router.post("/pick", dependencies=[Depends(limits.own_pages_only)])
 def post_pick(body: PickRequest, request: Request, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
     week = _choose_week(db, body.week, now)
     pick = picks.make_pick(db, body.player_ids, week, body.scoring, now)

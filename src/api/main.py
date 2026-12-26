@@ -17,6 +17,7 @@ from src.analytics.metrics import (
     find_player_record,
     find_weekly_trend,
     latest_season,
+    route_separation_index,
 )
 from src.api import fantasy, limits, refresh
 from src.api.web import mount_web
@@ -50,13 +51,22 @@ def has_key(agent: ScoutingAgent) -> bool:
 
 @contextmanager
 def paid(agent: ScoutingAgent, db: Session, request: Request, amount: int = 1):
-    """Put anything Gemini charges for inside. Raises 503 when too many are running and 429 at the daily limit."""
+    """Put anything Gemini charges for inside. Raises 503 when too many are running and 429 at the daily limit.
+
+    The visitor and the site both get it back if Gemini can't have charged for anything. A failure it may have charged
+    for counts for both. Otherwise one visitor could repeat such failures until the site's limit is used up.
+    """
     if not has_key(agent):
         yield
         return
     with limits.slot("report"):
         limits.spend(db, request, "report", amount)
-        yield
+        agent.sent = False
+        try:
+            yield
+        finally:
+            if not agent.sent:
+                limits.refund(db, request)
 
 
 class DossierResponse(BaseModel):
@@ -96,14 +106,18 @@ def write_report(
     saved = saved_report(db, player_id, season)
 
     if can_rewrite(saved, agent, request):
+        replacing = saved is not None
         with paid(agent, db, request):
             text = generate(agent)
-            vector = agent.embed_text(text)
+            # A failed report shouldn't cost anything, so nothing is paid to make its template searchable.
+            vector = [] if has_key(agent) and is_built_in(text) else agent.embed_text(text)
 
         # Writing can take a minute, so someone else may have saved a report since.
         saved = saved_report(db, player_id, season)
-        if can_rewrite(saved, agent, request):
-            if saved and is_built_in(text) and (has_key(agent) or not is_built_in(saved.dossier_text)):
+        keep = saved and is_built_in(text) and (has_key(agent) or not is_built_in(saved.dossier_text))
+        # Whoever asked for a first report gets the one that was saved meanwhile. Only a failed replacement is an error.
+        if can_rewrite(saved, agent, request) and not (keep and not replacing):
+            if keep:
                 raise HTTPException(
                     status_code=503, detail="The AI couldn't write a new report right now, so the saved report was kept."
                 )
@@ -132,13 +146,43 @@ def write_report(
     )
 
 
+def receiver_numbers(db: Session, player_id: str, season: Optional[int]) -> Optional[Dict[str, Any]]:
+    """What a receiver's report and PDF are made from, also for a player with too few targets for the leaderboard."""
+    receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
+    matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
+    if matched:
+        return matched
+    record = find_player_record(db, NGSRecipientMetric, player_id, season)
+    if not record:
+        return None
+    cushion, separation = float(record.avg_cushion or 0.0), float(record.avg_separation or 0.0)
+    air_yards = float(record.avg_intended_air_yards or 0.0)
+    return {
+        "player_id": record.player_id,
+        "season": record.season,
+        "player_name": record.player_name,
+        "team": record.team,
+        "cushion": cushion,
+        "separation": separation,
+        "route_separation_index": route_separation_index(separation, cushion, air_yards),
+        "cushion_delta": round(separation - cushion, 2),
+        "catch_pct": float(record.catch_percentage or 0.0),
+        "air_yards": air_yards,
+        "targets": int(record.targets or 0),
+    }
+
+
+def receiver_report(matched: Dict[str, Any]) -> Callable[[ScoutingAgent], str]:
+    return lambda agent: agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched)
+
+
 @app.get("/health")
 def health_check():
     return {"status": "online", "system": "Apex-NGS Core"}
 
 
 @app.get("/api/system/status")
-def system_status(db: Session = Depends(get_db)):
+def system_status(request: Request, db: Session = Depends(get_db)):
     """What is loaded and configured, so the web app can explain a missing feature."""
     indexed = (
         db.query(ScoutingDossier.season, func.count(ScoutingDossier.id))
@@ -146,10 +190,12 @@ def system_status(db: Session = Depends(get_db)):
         .group_by(ScoutingDossier.season)
         .all()
     )
+    configured = has_key(get_agent())
     return {
         "seasons": available_seasons(db),
         "indexed_dossiers": {str(season): count for season, count in indexed},
-        "gemini_configured": has_key(get_agent()),
+        "gemini_configured": configured,
+        "can_index": configured and limits.is_owner(request),  # the web app hides the index button from others
         "primary_model": PRIMARY_MODEL,
         "fallback_model": FALLBACK_MODEL,
     }
@@ -249,37 +295,21 @@ def get_matchup_simulation(player_id: str, season: Optional[int] = None, db: Ses
 @app.get("/api/scout/export-pdf/{player_id}", dependencies=OWN_PAGES_ONLY)
 def export_scouting_packet_pdf(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Generates and returns an executive 2-page PDF scouting report."""
-    receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
-    matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
-
+    matched = receiver_numbers(db, player_id, season)
     if not matched:
-        record = find_player_record(db, NGSRecipientMetric, player_id, season)
-        if not record:
-            raise HTTPException(status_code=404, detail="Player metrics not found.")
-        matched = {
-            "player_id": record.player_id,
-            "season": record.season,
-            "player_name": record.player_name,
-            "team": record.team,
-            "cushion": float(record.avg_cushion or 0.0),
-            "separation": float(record.avg_separation or 0.0),
-            "route_separation_index": round(
-                (float(record.avg_separation or 0.0) / (float(record.avg_cushion or 0.0) + 0.1)), 2
-            ),
-            "air_yards": float(record.avg_intended_air_yards or 0.0),
-            "catch_pct": float(record.catch_percentage or 0.0),
-            "targets": int(record.targets or 0),
-        }
+        raise HTTPException(status_code=404, detail="Player metrics not found.")
 
     sim_res = simulate_coverage_matchups(player_id=player_id, db=db, season=season)
-    dossier_record = saved_report(db, player_id, matched["season"])
+    saved = saved_report(db, player_id, matched["season"])
+    dossier_text = saved.dossier_text if saved else None
 
-    if dossier_record and dossier_record.dossier_text:
-        dossier_text = dossier_record.dossier_text
-    else:
-        agent = get_agent()
-        with paid(agent, db, request):
-            dossier_text = agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched)
+    # A text that no AI wrote is only a stand-in, so each download tries again. An AI report is saved, and then free.
+    if not dossier_text or (is_built_in(dossier_text) and has_key(get_agent())):
+        try:
+            dossier_text = write_report(db, request, matched, "WR/TE", receiver_report(matched)).dossier
+        except HTTPException as error:
+            if not dossier_text or error.status_code not in (429, 503):
+                raise
 
     pdf_buffer = generate_scouting_pdf(
         player_data=matched,
@@ -313,34 +343,11 @@ def get_saved_dossier(player_id: str, request: Request, season: Optional[int] = 
 
 @app.post("/api/scout/receiver/{player_id}", response_model=DossierResponse, dependencies=OWN_PAGES_ONLY)
 def scout_receiver(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
-    metrics_list = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
-    matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
-
+    matched = receiver_numbers(db, player_id, season)
     if not matched:
-        record = find_player_record(db, NGSRecipientMetric, player_id, season)
-        if not record:
-            raise HTTPException(status_code=404, detail="Receiver not found.")
-        matched = {
-            "player_id": record.player_id,
-            "season": record.season,
-            "player_name": record.player_name,
-            "cushion": float(record.avg_cushion or 0.0),
-            "separation": float(record.avg_separation or 0.0),
-            "route_separation_index": round(
-                (float(record.avg_separation or 0.0) / (float(record.avg_cushion or 0.0) + 0.1)), 2
-            ),
-            "cushion_delta": round(
-                (float(record.avg_separation or 0.0) - float(record.avg_cushion or 0.0)), 2
-            ),
-            "catch_pct": float(record.catch_percentage or 0.0),
-            "air_yards": float(record.avg_intended_air_yards or 0.0),
-            "targets": int(record.targets or 0),
-        }
+        raise HTTPException(status_code=404, detail="Receiver not found.")
 
-    return write_report(
-        db, request, matched, "WR/TE",
-        lambda agent: agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched),
-    )
+    return write_report(db, request, matched, "WR/TE", receiver_report(matched))
 
 
 @app.post("/api/scout/qb/{player_id}", response_model=DossierResponse, dependencies=OWN_PAGES_ONLY)

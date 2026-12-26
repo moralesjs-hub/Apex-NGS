@@ -4,6 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
+import httpx
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
@@ -82,25 +83,25 @@ def test_refund_gives_back_the_visitor_and_the_site_once(db):
     limits.spend(db, request, "question")
     limits.refund(db, request)
     limits.refund(db, request)
-    assert counts(db) == {("question", False): 1, ("all", True): 1}
+    assert counts(db) == {("question", False): 1, ("question", True): 1, ("all", True): 1}
 
 
 def test_one_request_can_count_as_several(db, monkeypatch):
     monkeypatch.setenv("AI_REQUESTS_PER_DAY", "25")
     first = visitor()
-    assert limits.spend(db, first, "report", 10) == 10
-    assert limits.spend(db, visitor(), "report") == 9
+    assert limits.spend(db, first, "report", 10) == 7  # two thirds of 25, less 10
+    assert limits.spend(db, visitor(), "report") == 6
     with pytest.raises(HTTPException) as error:
         limits.spend(db, visitor(), "report", 10)
     assert "counts as 10" in error.value.detail
-    assert counts(db) == {("report", False): 11, ("all", True): 11}
+    assert counts(db) == {("report", False): 11, ("report", True): 11, ("all", True): 11}
     limits.refund(db, first)
-    assert counts(db) == {("report", False): 1, ("all", True): 1}
+    assert counts(db) == {("report", False): 1, ("report", True): 1, ("all", True): 1}
 
 
 def test_requests_at_the_same_moment_stay_within_the_limit(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_QUESTIONS_PER_VISITOR", "5")
-    monkeypatch.setenv("AI_REQUESTS_PER_DAY", "8")
+    monkeypatch.setenv("AI_REQUESTS_PER_DAY", "12")
     engine = create_engine(f"sqlite:///{tmp_path}/usage.db", connect_args={"timeout": 30})
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine)
@@ -117,8 +118,9 @@ def test_requests_at_the_same_moment_stay_within_the_limit(tmp_path, monkeypatch
         assert sum(pool.map(one, range(45))) == 8
     with sessions() as session:
         rows = session.query(AiUsage).all()
-        assert sum(row.count for row in rows if row.kind == "question") == 8
-        assert all(row.count <= 5 for row in rows if row.kind == "question")
+        mine = [row.count for row in rows if row.visitor != "site"]
+        assert (sum(mine), max(mine) <= 5) == (8, True)
+        assert {row.kind: row.count for row in rows if row.visitor == "site"} == {"question": 8, "all": 8}
 
 
 def test_the_limit_resets_the_next_day_and_old_visitors_are_forgotten(db, monkeypatch):
@@ -194,9 +196,11 @@ def test_the_salt_is_never_a_fixed_value(monkeypatch):
 
 class CountingAgent(main.ScoutingAgent):
     def _call_resilient_llm(self, prompt):
+        self.sent = True
         return "text"
 
     def embed_text(self, text):
+        self.sent = True
         return [0.1] * 768 if text.strip() else []
 
 
@@ -226,7 +230,7 @@ def test_paid_endpoints_are_counted(client, two_seasons, monkeypatch, method, pa
     monkeypatch.setenv("AI_REPORTS_PER_VISITOR", str(cost))
 
     assert client.request(method, path, json=body).status_code == 200
-    assert counts(two_seasons) == {("report", False): cost, ("all", True): cost}
+    assert counts(two_seasons) == {("report", False): cost, ("report", True): cost, ("all", True): cost}
     if "export-pdf" not in path:
         assert client.request(method, path, json=body).status_code == 429
 
@@ -329,7 +333,7 @@ def test_a_question_gemini_may_have_charged_for_still_counts_for_the_site(db):
     request = visitor()
     limits.spend(db, request, "question")
     limits.refund(db, request, site=False)
-    assert counts(db) == {("question", False): 0, ("all", True): 1}
+    assert counts(db) == {("question", False): 0, ("question", True): 1, ("all", True): 1}
 
 
 def test_on_vercel_its_proxy_is_trusted_without_a_setting(monkeypatch):
@@ -340,3 +344,130 @@ def test_on_vercel_its_proxy_is_trusted_without_a_setting(monkeypatch):
     assert limits.client_address(request) == "198.51.100.4"
     monkeypatch.setenv("TRUSTED_PROXIES", "0")
     assert limits.client_address(request) == "127.0.0.1"
+
+
+# Each kind's share of the site's limit
+
+def use_up(db, kind, amount, start=0):
+    """Spends from as many addresses as it takes. Returns how many requests were let through."""
+    done = 0
+    for number in range(amount):
+        try:
+            limits.spend(db, visitor(f"203.0.{start + number // 200}.{number % 200}"), kind)
+            done += 1
+        except HTTPException:
+            pass
+    return done
+
+
+@pytest.mark.parametrize("first, second, out", [
+    ("question", "report", "AI questions"), ("report", "question", "AI reports and searches"),
+])
+def test_one_kind_cannot_use_up_the_sites_whole_limit(db, first, second, out):
+    assert use_up(db, first, 205) == 200
+    error = refused(db, visitor("198.51.100.1"), first)
+    assert error.status_code == 429 and "This site" in error.detail and out in error.detail
+    assert (limits.left(db, visitor("198.51.100.1"), first), limits.left(db, visitor("198.51.100.1"), second) > 0) == (0, True)
+
+    assert use_up(db, second, 105, start=10) == 100  # and both together stay at 300
+    assert "AI limit for today" in refused(db, visitor("198.51.100.1"), second).detail
+    assert counts(db)[("all", True)] == 300
+
+
+@pytest.mark.parametrize("total, share", [(0, 0), (1, 1), (2, 2), (3, 2), (4, 3), (30, 20), (300, 200)])
+def test_the_share_of_small_limits(db, monkeypatch, total, share):
+    monkeypatch.setenv("AI_REQUESTS_PER_DAY", str(total))
+    assert limits.left(db, visitor("198.51.100.1"), "question") == min(share, 15)
+    assert use_up(db, "question", total + 1) == share
+    assert use_up(db, "report", total + 1, start=10) == total - share
+
+
+def test_a_small_limit_still_has_room_for_one_index_build(db, monkeypatch):
+    monkeypatch.setenv("AI_REQUESTS_PER_DAY", "10")
+    assert limits.spend(db, visitor(), "report", 10) == 0
+    assert counts(db)[("all", True)] == 10
+
+
+def test_a_refund_gives_the_kind_its_place_back(db, monkeypatch):
+    monkeypatch.setenv("AI_REQUESTS_PER_DAY", "3")
+    request = visitor()
+    limits.spend(db, visitor(), "question")
+    limits.spend(db, request, "question")
+    refused(db, visitor())
+    limits.refund(db, request)
+    assert limits.left(db, visitor(), "question") == 1
+    assert limits.spend(db, visitor(), "question") == 0
+
+
+# What a failure at Gemini costs
+
+def scripted(monkeypatch, write, embed):
+    """The real writer with a stand-in for Gemini. Returns the requests it gets."""
+    requests = []
+
+    def server(request):
+        embedding = request.url.path.endswith(":embedContent")
+        requests.append("embed" if embedding else "write")
+        reply = embed if embedding else write
+        if isinstance(reply, Exception):
+            raise reply
+        return httpx.Response(reply) if isinstance(reply, int) else httpx.Response(200, json=reply)
+
+    transport = httpx.MockTransport(server)
+    monkeypatch.setattr(main, "get_agent", lambda: main.ScoutingAgent(api_key="a key", transport=transport))
+    return requests
+
+
+VECTOR = {"embedding": {"values": [0.1] * 768}}
+REPORT = {"candidates": [{"content": {"parts": [{"text": "A report."}]}, "finishReason": "STOP"}]}
+CUT_OFF = {"candidates": [{"content": {"parts": [{"text": "A rep"}]}, "finishReason": "MAX_TOKENS"}]}
+SLOW = httpx.ReadTimeout("slow")
+REPORT_PATHS = [("POST", "/api/scout/receiver/wr1"), ("POST", "/api/scout/qb/qb1"), ("GET", "/api/scout/export-pdf/wr1")]
+
+
+@pytest.mark.parametrize("method, path", REPORT_PATHS)
+@pytest.mark.parametrize("write, embed, cost", [
+    (503, 503, 0),
+    (httpx.ConnectError("down"), httpx.ConnectError("down"), 0),
+    (503, VECTOR, 0),  # nothing is paid to make a template searchable
+    (SLOW, VECTOR, 1),  # Gemini may have charged for it
+    (CUT_OFF, VECTOR, 1),
+    (REPORT, 503, 1),
+    (REPORT, SLOW, 1),
+])
+def test_what_a_failed_report_costs(client, two_seasons, monkeypatch, method, path, write, embed, cost):
+    requests = scripted(monkeypatch, write, embed)
+    assert client.request(method, path).status_code == 200
+    assert counts(two_seasons) == {("report", False): cost, ("report", True): cost, ("all", True): cost}
+    assert ("embed" in requests) is (write is REPORT)
+
+
+@pytest.mark.parametrize("embed, cost", [
+    (503, 0), (403, 0), (httpx.ConnectTimeout("slow"), 0), (SLOW, 1), ({"embedding": {}}, 1),
+])
+def test_what_a_failed_search_costs(client, two_seasons, monkeypatch, embed, cost):
+    scripted(monkeypatch, 503, embed)
+    assert client.post("/api/analytics/semantic-search", json={"query": "deep threat"}).status_code == 400
+    assert counts(two_seasons) == {("report", False): cost, ("report", True): cost, ("all", True): cost}
+
+
+def test_an_index_build_that_indexed_nobody_is_given_back(client, two_seasons, monkeypatch):
+    scripted(monkeypatch, 503, 503)
+    assert client.post("/api/scout/batch-index?season=2024").json()["indexed_count"] == 0
+    assert set(counts(two_seasons).values()) == {0}
+
+
+def test_failures_gemini_may_charge_for_end_at_the_visitors_limit(client, two_seasons, monkeypatch):
+    monkeypatch.setenv("AI_REPORTS_PER_VISITOR", "2")
+    requests = scripted(monkeypatch, 503, SLOW)
+    codes = [client.post("/api/analytics/semantic-search", json={"query": "deep"}).status_code for _ in range(5)]
+    assert codes == [400, 400, 429, 429, 429]
+    assert len(requests) == 4  # two tries for each search
+
+
+def test_trying_a_failed_report_again_stays_free(client, two_seasons, monkeypatch):
+    requests = scripted(monkeypatch, 503, VECTOR)
+    monkeypatch.setattr(limits, "is_owner", lambda request: False)
+    codes = [client.post("/api/scout/receiver/wr1").status_code for _ in range(4)]
+    assert codes == [200, 503, 503, 503]
+    assert "embed" not in requests and set(counts(two_seasons).values()) == {0}

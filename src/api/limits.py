@@ -41,8 +41,10 @@ LOCAL_NETWORKS = [ipaddress.ip_network(network) for network in (
     "127.0.0.0/8", "0.0.0.0/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
 )]
 
-# The row that counts the whole site. Real visitors are 64 hex characters, so they can't collide with it.
+# The row that counts the whole site. Real visitors are 64 hex characters, so they can't collide with it. The site's
+# count of one kind sits beside it, under that kind.
 SITE = {"kind": "all", "visitor": "site"}
+WHAT = {"question": "AI questions", "report": "AI reports and searches"}
 
 USAGE = AiUsage.__table__
 INSERTS = {"postgresql": postgresql.insert, "sqlite": sqlite.insert}
@@ -66,6 +68,14 @@ def _proxies() -> int:
 
 def limit(kind: Kind) -> int:
     return _setting(*PER_VISITOR[kind])
+
+
+def _share(site_most: int) -> int:
+    """How much of the site's limit one kind may use, so that questions can't use up the reports' part or the reverse.
+
+    Rounded up, because a limit of 1 still has to let one request through.
+    """
+    return -(-2 * site_most // 3)
 
 
 def _today() -> date:
@@ -260,37 +270,44 @@ def spend(db: Session, request: Request, kind: Kind, amount: int = 1) -> int:
     day = _today()
     visitor = _visitor(request, day)
     most, site_most = limit(kind), _setting(*SITE_LIMIT)
+    # With a small limit, one index build can be more than the share. It may still be the first of the day.
+    share = max(_share(site_most), amount)
 
     def take():
-        # Always the visitor before the site, so two requests can't wait on each other's rows.
+        # Always in this order, so two requests can't wait on each other's rows.
         mine = _take(db, day, kind, visitor, most, amount)
-        everyone = None if mine is None else _take(db, day, **SITE, most=site_most, amount=amount)
+        same_kind = None if mine is None else _take(db, day, kind, SITE["visitor"], share, amount)
+        everyone = None if same_kind is None else _take(db, day, **SITE, most=site_most, amount=amount)
         if everyone is None:
-            db.rollback()  # gives back the visitor's own count when the site is full
-            return mine, None
+            db.rollback()  # gives back what was counted before the row that is full
+            return mine, same_kind, None
         if everyone == amount:  # the first of the day
             _forget_old_visitors(db, day)
         db.commit()
-        return mine, everyone
+        return mine, same_kind, everyone
 
-    mine, everyone = _with_table(db, take)
+    mine, same_kind, everyone = _with_table(db, take)
     if amount > min(most, site_most):
         raise HTTPException(
             status_code=429,
             detail=f"This counts as {amount} AI requests, more than this site allows in a day. "
                    "The site's owner can raise the limits.",
         )
-    if amount > 1 and (mine is None or everyone is None):
+    if amount > 1 and everyone is None:
         raise HTTPException(
             status_code=429,
             detail=f"This counts as {amount} AI requests, and fewer than that are left for today. "
                    "The count starts again at midnight UTC.",
         )
     if mine is None:
-        what = "AI questions" if kind == "question" else "AI reports and searches"
         raise HTTPException(
             status_code=429,
-            detail=f"You've reached today's limit for {what} ({most} per visitor). It resets at midnight UTC.",
+            detail=f"You've reached today's limit for {WHAT[kind]} ({most} per visitor). It resets at midnight UTC.",
+        )
+    if same_kind is None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"This site has reached today's limit for {WHAT[kind]}. It resets at midnight UTC.",
         )
     if everyone is None:
         raise HTTPException(
@@ -298,18 +315,21 @@ def spend(db: Session, request: Request, kind: Kind, amount: int = 1) -> int:
             detail="This site has reached its AI limit for today. It resets at midnight UTC.",
         )
     request.state.ai_spent = (day, kind, visitor, amount)
-    return min(most - mine, site_most - everyone)
+    return min(most - mine, max(0, share - same_kind), site_most - everyone)
 
 
 def refund(db: Session, request: Request, site: bool = True) -> None:
-    """Gives back what `spend` counted for this request. Without `site`, only the visitor's own count."""
+    """Gives back what `spend` counted for this request. Without `site`, only the visitor's own count.
+
+    The site's counts are what caps the bill, so they have to stay for anything Gemini may have charged for.
+    """
     spent = getattr(request.state, "ai_spent", None)
     if spent is None:
         return
     request.state.ai_spent = None
     day, kind, visitor, amount = spent
     try:
-        rows = [(kind, visitor)] + ([(SITE["kind"], SITE["visitor"])] if site else [])
+        rows = [(kind, visitor)] + ([(kind, SITE["visitor"]), (SITE["kind"], SITE["visitor"])] if site else [])
         for row_kind, row_visitor in rows:
             db.execute(
                 update(USAGE)
@@ -337,11 +357,14 @@ def left(db: Session, request: Request, kind: Kind) -> int:
         return db.execute(query).scalar() or 0
 
     try:
-        mine, everyone = used(kind, _visitor(request, day)), used(SITE["kind"], SITE["visitor"])
+        mine, same_kind, everyone = (
+            used(kind, _visitor(request, day)), used(kind, SITE["visitor"]), used(SITE["kind"], SITE["visitor"])
+        )
     except SQLAlchemyError:
         db.rollback()
-        mine = everyone = 0  # no table yet, so nothing has been used
-    return max(0, min(limit(kind) - mine, _setting(*SITE_LIMIT) - everyone))
+        mine = same_kind = everyone = 0  # no table yet, so nothing has been used
+    site_most = _setting(*SITE_LIMIT)
+    return max(0, min(limit(kind) - mine, _share(site_most) - same_kind, site_most - everyone))
 
 
 def may_save_pick(db: Session, request: Request) -> bool:

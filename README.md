@@ -110,17 +110,19 @@ Data: [nflverse](https://github.com/nflverse/nflverse-data) and [ffopportunity](
 Set these in `.env` or your host's settings. `.env.example` explains each one.
 
 - `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
-- `ADMIN_TOKEN`: stops visitors from rebuilding the search index and replacing saved scouting reports. In the web app the index buttons then stop working and "Write again" is hidden; [use the token instead](#replacing-a-saved-report).
+- `ADMIN_TOKEN`: stops visitors from rebuilding the search index and replacing saved scouting reports. In the web app the index buttons and "Write again" are then hidden; [use the token instead](#replacing-a-saved-report).
 - `TRUSTED_PROXIES`: not needed on Vercel. Elsewhere, 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
 - `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
+  - Questions can use at most two thirds of `AI_REQUESTS_PER_DAY`, and so can reports and searches together: 200 each of the default 300. If one runs out, the other still works. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use up either part, or both.
+  - A request that Gemini refused or never got isn't counted. Failed reports and searches that Gemini may have charged for count in full. A question that Gemini was too slow to answer counts for the site, but not for the visitor.
 - A paid Gemini key. The free tier allowed only 20 requests a day for each model in December 2026, and one question takes about two. The log names the model that replied and the tokens it used.
 
 Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs.
 
 ### Replacing a saved report
 
-The first report written for a player and season is kept. Later visitors get that one, and it doesn't count toward their limit. Two texts that no AI wrote are the exception: the short profile made for the search index, and the template used when Gemini fails. Any visitor can have those replaced by an AI report.
+The first report written for a player and season is kept, also when it was written for a PDF. Later visitors get that one, and it doesn't count toward their limit. Two texts that no AI wrote are the exception: the short profile made for the search index, and the template used when Gemini fails. Any visitor can have those replaced by an AI report, with the button or by downloading the PDF. So the first PDF of a player who only has such a text costs one AI report, and later ones are free. If the AI fails or a limit is reached, the PDF uses the saved text.
 
 You can replace any report, for example when new games have made its numbers old:
 ```bash

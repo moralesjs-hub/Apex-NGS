@@ -775,3 +775,33 @@ def test_track_record_grades_only_pairs_who_both_played(league):
         (4, "Player A", "Player B", 20.0, 10.0, True),
     ]
     assert picks.track_record(league.db, "half")["picks"] == []
+
+
+def test_track_record_counts_a_pair_once_however_often_it_was_saved(league):
+    for player_id, points in {"a": 20.0, "b": 10.0, "c": 5.0}.items():
+        league.player(player_id, f"Player {player_id.upper()}", weeks=())
+        league.play(player_id, 4, base_points=points)
+
+    def saved(week, players, pick, runner_up, minute, label="Lean", scoring="ppr"):
+        league.add(FantasyPick(
+            season=SEASON, week=week, scoring=scoring, players=players, pick=pick, runner_up=runner_up,
+            average_rule_pick=pick, label=label, updated_at=NOW + timedelta(minutes=minute),
+        ))
+
+    for week in (4, 5):
+        for number in range(200):
+            saved(week, f"a,b,filler{number:03}", "a", "b", number % 50)
+        saved(week, "a,b", "b", "a", 60, "Toss-up")  # the latest, and the other way round
+        saved(week, "a,b,z", "a", "b", 60)  # just as late: the first set of players counts
+    saved(4, "a,c", "a", "c", 0)
+    saved(4, "a,b", "a", "b", 90, scoring="half")
+    league.db.commit()
+
+    record = picks.track_record(league.db, "ppr")
+
+    assert (record["graded"], record["formula_right"], record["average_right"], record["waiting"]) == (2, 1, 1, 1)
+    assert [(p["week"], p["pick"], p["over"], p["label"], p["right"]) for p in record["picks"]] == [
+        (5, "Player B", "Player A", "Toss-up", None),
+        (4, "Player B", "Player A", "Toss-up", False),
+        (4, "Player A", "Player C", "Lean", True),
+    ]
