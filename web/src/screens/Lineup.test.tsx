@@ -7,6 +7,7 @@ import { App } from "../App";
 import type { PickPlayer } from "../fantasy";
 import type { HistoryTotals, Lineup, LineupHistory } from "../lineup";
 import { reportHeadline } from "./LineupHistory";
+import { readScreenshots } from "../rosterImage";
 import { sureness, totalLabel, whyEmpty } from "./LineupResult";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -69,6 +70,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+vi.mock("../rosterImage", () => ({ readScreenshots: vi.fn() }));
+const picture = () => new File(["x"], "team.png", { type: "image/png" });
 
 let url: URLSearchParams;
 function Url() {
@@ -237,7 +241,54 @@ it("closes the paste box when everybody was found", async () => {
   await user.paste("Josh Allen, Bijan Robinson");
   await user.click(screen.getByRole("button", { name: "Add these players" }));
   expect(screen.queryByRole("textbox", { name: /^Names/ })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Paste a roster" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: /^Your best lineup/ })));
+});
+
+it("starts with nothing but the ways to add players", async () => {
+  open();
+  await screen.findByRole("button", { name: "Add from a screenshot" });
+  expect(screen.getByRole("heading", { name: "Add your players" })).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Week" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Lineup spots/ })).toBeNull();
+});
+
+it("adds the players in a screenshot and asks about unclear ones", async () => {
+  vi.mocked(readScreenshots).mockResolvedValueOnce({ found: [all[0]!, all[3]!], unclear: [{ text: "d smith", options: [all[7]!, all[6]!] }] });
+  const user = open("?roster=10001");
+  await user.upload(await screen.findByLabelText("Screenshots of your team"), [picture(), picture()]);
+  expect(await screen.findByText("Found 2 players.")).toBeTruthy();
+  expect(vi.mocked(readScreenshots).mock.lastCall![0]).toHaveLength(2);
+  await waitFor(() => expect(url.get("roster")).toBe("10001.10004"));
+  await user.click(within(screen.getByRole("group", { name: 'Which player is "d smith"?' })).getByRole("button", { name: /DeVonta Smith/ }));
+  await waitFor(() => expect(url.get("roster")).toBe("10001.10004.10008"));
+  expect(screen.queryByRole("group", { name: /d smith/ })).toBeNull();
+});
+
+it("says when a screenshot has no players or can't be read", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(readScreenshots).mockResolvedValueOnce({ found: [], unclear: [] }).mockRejectedValueOnce(new Error("offline"));
+  const user = open();
+  const input = await screen.findByLabelText("Screenshots of your team");
+  await user.upload(input, picture());
+  expect(await screen.findByText(/^No players were found/)).toBeTruthy();
+  await user.upload(input, picture());
+  expect(await screen.findByText(/^That picture couldn't be read/)).toBeTruthy();
+  expect(url.get("roster")).toBeNull();
+});
+
+it("shows the lineup first on a phone, and the roster when asked", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("scrollTo", vi.fn());
+  const user = open(`?roster=${FULL}`);
+  await title();
+  expect(screen.queryByRole("combobox", { name: "Add a player" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Edit roster" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Your roster" })));
+  await user.click(screen.getByRole("button", { name: "Remove Travis Kelce" }));
+  expect(screen.getByRole("combobox", { name: "Add a player" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "See my lineup" }));
+  expect(screen.queryByRole("combobox", { name: "Add a player" })).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: /^Your best lineup/ })));
 });
 
 it("grades itself on the roster, in a chart and a table", async () => {

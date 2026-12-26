@@ -197,6 +197,9 @@ export const utc = (time: string) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(time) ?
 export const localTime = (time: string) =>
   utc(time).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+/** Short, for a page about a single week. */
+export const gameTime = (time: string) => utc(time).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+
 export const zone = (time: string) =>
   new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(utc(time)).find((part) => part.type === "timeZoneName")?.value;
 

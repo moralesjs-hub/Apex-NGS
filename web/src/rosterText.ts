@@ -14,7 +14,7 @@ export interface PastedRoster {
 }
 
 const SUFFIX = /^(jr|sr|ii|iii|iv|v)$/;
-const POSITION: Record<string, string> = { qb: "QB", rb: "RB", hb: "RB", fb: "RB", wr: "WR", te: "TE" };
+export const POSITION: Record<string, string> = { qb: "QB", rb: "RB", hb: "RB", fb: "RB", wr: "WR", te: "TE" };
 /** Lineup spots, positions and statuses that sites print beside a name. */
 const SPOT = /^(qb|rb|hb|fb|wr|te|flex|flx|superflex|super|sflex|sf|op|util|bench|bn|be|ir|res|taxi|starters?|roster)\d?$/;
 const STATUS = /^(q|d|o|p|out|gtd|ir|pup|sus|dtd|questionable|doubtful|probable|bye|active|na|\d+)$/;
@@ -22,14 +22,14 @@ const STATUS = /^(q|d|o|p|out|gtd|ir|pup|sus|dtd|questionable|doubtful|probable|
 const GAME = /^(vs|at|sun|mon|tue|wed|thu|fri|sat|am|pm|et)$/;
 const UNCOVERED = /^(k|pk|dst|def|defense)\d?$/;
 /** Other sites' codes for teams that this site writes differently. */
-const TEAM_ALIASES: Record<string, string> = {
+export const TEAM_ALIASES: Record<string, string> = {
   jac: "JAX", lar: "LA", stl: "LA", wsh: "WAS", was: "WAS", oak: "LV", lvr: "LV", sd: "LAC", gnb: "GB", kan: "KC", nwe: "NE", nor: "NO",
   sfo: "SF", tam: "TB", arz: "ARI", blt: "BAL", clv: "CLE", hst: "HOU",
 };
-const MAX_OPTIONS = 6;
+export const MAX_OPTIONS = 6;
 
 /** Words without case, accents and punctuation. "A.J." is one word, and "Amon-Ra" is two. */
-const wordsOf = (text: string) =>
+export const wordsOf = (text: string) =>
   text
     .normalize("NFD")
     .replace(/[\u0300-\u036f.'’‘`]/g, "")
@@ -42,7 +42,7 @@ const wordsOf = (text: string) =>
     .split(" ")
     .filter(Boolean);
 
-const isSuffix = (word: string) => SUFFIX.test(word);
+export const isSuffix = (word: string) => SUFFIX.test(word);
 const nameKey = (words: string[]) => words.filter((w, i) => i === 0 || !isSuffix(w)).join("");
 const suffixOf = (words: string[]) => words.slice(1).find(isSuffix);
 

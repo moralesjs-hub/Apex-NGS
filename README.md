@@ -109,6 +109,8 @@ Data: [nflverse](https://github.com/nflverse/nflverse-data) and [ffopportunity](
 
 Enter a roster of up to 25 players and the slots of your league, and the page fills in the best legal lineup for the week, with reasons for the closest calls. It uses the start/sit projections, no AI, and saves nothing on the server.
 
+**From a screenshot.** Players can be typed, pasted or read from a screenshot of a fantasy app. Reading happens in the browser with [Tesseract.js](https://github.com/naptha/tesseract.js) and the picture isn't uploaded. The reader is about 7 MB, comes from this site, and is only downloaded when someone uses it.
+
 - Players who are on a bye, ruled out or already playing are never put in. Players who haven't been playing lately only start if nobody else fits.
 - Among running backs, receivers and tight ends, the latest game goes to the flex slot, so there is still someone to swap in late.
 - Players marked as already started keep their place, and count with the points they scored once results are loaded.

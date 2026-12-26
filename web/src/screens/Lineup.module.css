@@ -10,8 +10,12 @@
 .side { gap: 12px; }
 .answer { transition: opacity 0.15s 0.2s; }
 .answer[aria-busy="true"] { opacity: 0.55; }
-.invite p { max-width: 52ch; color: var(--muted); }
-.invite { padding-block: 28px; }
+.layout[data-alone] { grid-template-columns: minmax(0, 560px); }
+.promise { width: 100%; color: var(--muted); text-wrap: pretty; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bar p { display: grid; }
+.bar p span { font-size: 13px; }
+.bar button { flex: none; }
 .waiting { min-height: 260px; }
 .waiting h2 { color: var(--muted); }
 
@@ -21,9 +25,11 @@
 .undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-left: 12px; border-left: 3px solid var(--muted); }
 .icon { flex: none; width: 40px; padding: 0; }
 .icon[aria-disabled="true"] { opacity: 0.4; cursor: default; }
-.names summary { padding: 6px 0; color: var(--muted); font-size: 14px; cursor: pointer; }
-.names summary:hover { color: var(--chalk); }
-.names ul { padding: 0; list-style: none; }
+.names { padding: 0; list-style: none; }
+.shots { display: grid; gap: 10px; }
+.shots > button { justify-self: start; }
+.shots > .muted { font-size: 14px; text-wrap: pretty; }
+.done { display: none; }
 .names li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 2px 0; border-top: 1px solid var(--line); }
 .names li .icon { border-color: transparent; color: var(--muted); }
 .names li .icon:hover { color: var(--chalk); }
@@ -65,9 +71,11 @@
 .empty .who b, li[data-unavailable] .who b { color: var(--muted); }
 .game { display: flex; flex-wrap: wrap; gap: 0 14px; color: var(--muted); font-size: 13px; }
 .note { font-size: 13px; font-weight: 560; }
-.toggle { margin-top: 6px; white-space: nowrap; padding: 0 12px 0 10px; }
+.started { display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--radius-small); background: var(--raised); }
+.result h2:focus, .rosterHead h2:focus { outline: none; }
+.toggle { white-space: nowrap; padding: 0 12px 0 10px; }
 .toggle svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.toggle[aria-pressed="true"] { background: var(--raised); border-color: var(--muted); }
+.toggle[aria-pressed="true"] { background: var(--chalk); border-color: var(--chalk); color: var(--turf); }
 .points { display: grid; align-content: start; justify-items: end; color: var(--muted); font-size: 13px; line-height: 1.35; white-space: nowrap; }
 .points b { color: var(--chalk); font-size: 18px; font-weight: 620; line-height: 22px; }
 li[data-unavailable] .points b { color: var(--muted); }
@@ -77,14 +85,21 @@ li[data-unavailable] .points b { color: var(--muted); }
 .calls li { display: grid; gap: 6px; align-content: start; padding-top: 12px; border-top: 1px solid var(--line); }
 .calls p { max-width: 68ch; text-wrap: pretty; }
 .sure { font-weight: 560; }
+.calls summary { justify-self: start; width: fit-content; padding: 6px 0; color: var(--muted); cursor: pointer; }
+.calls summary:hover { color: var(--chalk); }
+.calls details p { padding-bottom: 6px; }
+.calls details a { display: inline-block; }
 .calls a { justify-self: start; padding: 8px 0; font-weight: 560; text-underline-offset: 3px; }
 
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
+  .done { display: grid; position: sticky; bottom: 0; margin: 0 -20px -20px; padding: 12px 20px max(12px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); }
+  .done button { min-height: 48px; font-size: 16px; }
 }
 @media (max-width: 760px) {
   .icon { width: 44px; }
-  .names summary { padding-block: 12px; }
+  .calls summary { padding-block: 10px; }
+  .shots > button { justify-self: stretch; min-height: 48px; font-size: 16px; }
   .players > li { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 0 10px; }
   .slot { padding-left: 7px; font-size: 12px; }
   .calls a { padding-block: 11px; }

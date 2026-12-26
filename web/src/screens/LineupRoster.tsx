@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { FantasyPlayer } from "../fantasy";
 import { countPlayers, describeSlots, exampleRoster, MAX_ROSTER, SLOTS, USUAL_SLOTS, writeSlots, type Slot, type Slots } from "../lineup";
-import { readPasted, type PastedRoster } from "../rosterText";
+import { readScreenshots } from "../rosterImage";
+import type { ReadRoster } from "../rosterScreen";
+import { readPasted, type PastedRoster, type Unclear } from "../rosterText";
 import { PlayerPicker } from "../ui/PlayerPicker";
 import { Cross, useListed } from "./StartSitShared";
 import css from "./Lineup.module.css";
@@ -10,8 +12,14 @@ const ORDER = ["QB", "RB", "WR", "TE"];
 /** "A", "A and B" or "A, B and C". */
 const listed = (names: string[]) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/** Whether the roster stands beside the lineup instead of above it. */
-export const isWide = () => window.matchMedia?.("(min-width: 1001px)").matches ?? true;
+const wide = () => window.matchMedia?.("(min-width: 1001px)");
+/** Whether the roster stands beside the lineup. On a phone it is only there while it is being changed. */
+export const useWide = () =>
+  useSyncExternalStore((onChange) => {
+    const query = wide();
+    query?.addEventListener("change", onChange);
+    return () => query?.removeEventListener("change", onChange);
+  }, () => wide()?.matches ?? true);
 
 interface Props {
   /** Every player there is. */
@@ -19,18 +27,19 @@ interface Props {
   roster: string[];
   /** What the last change was, and how to take it back. */
   undo: { text: string; run: () => void } | null;
-  /** Whether the list of names is open when the page opens. */
-  open: boolean;
+  /** The league's lineup spots, which belong to the roster. */
+  spots: ReactNode;
   /** `said` is for screen readers, and `undo` for a change that can be taken back. */
   onChange: (update: (roster: string[]) => string[], said: string, undo?: string) => void;
   onExample: (roster: string[]) => void;
+  /** The roster is complete, and the visitor wants to see the lineup. */
+  onDone: () => void;
 }
 
-export function LineupRoster({ all, roster, undo, open, onChange, onExample }: Props) {
+export function LineupRoster({ all, roster, undo, spots, onChange, onExample, onDone }: Props) {
   const root = useRef<HTMLElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
   const pasteButton = useRef<HTMLButtonElement>(null);
-  const [shown, setShown] = useState(open);
   const [pasting, setPasting] = useState(false);
   const pasteId = useId();
 
@@ -50,9 +59,6 @@ export function LineupRoster({ all, roster, undo, open, onChange, onExample }: P
     wanted.current.find()?.focus();
     wanted.current = null;
   });
-
-  /** On a phone a whole roster at once would push the lineup far down. */
-  const makeRoom = () => { if (!isWide()) setShown(false); };
 
   function remove(id: string) {
     const at = shownRoster.indexOf(id);
@@ -74,9 +80,10 @@ export function LineupRoster({ all, roster, undo, open, onChange, onExample }: P
   return (
     <section ref={root} className={`panel ${css.roster}`} aria-labelledby="roster-title">
       <div className={css.rosterHead}>
-        <h2 id="roster-title">Your roster</h2>
-        <span className="muted">{roster.length} of {MAX_ROSTER}</span>
+        <h2 id="roster-title" tabIndex={-1}>{roster.length === 0 ? "Add your players" : "Your roster"}</h2>
+        {roster.length > 0 && <span className="muted">{countPlayers(roster.length)}</span>}
       </div>
+      <Screenshots all={all} roster={roster} onChange={onChange} />
       {full ? (
         <p className="muted">That's the most this page can take. Remove someone to add another player.</p>
       ) : (
@@ -92,7 +99,7 @@ export function LineupRoster({ all, roster, undo, open, onChange, onExample }: P
         <button ref={pasteButton} type="button" className="button" aria-expanded={pasting} aria-controls={pasteId} onClick={() => setPasting(!pasting)}>
           Paste a roster
         </button>
-        {example.length >= 8 && <button type="button" className="button" onClick={() => { onExample(example); makeRoom(); pasteButton.current?.focus(); }}>Try an example roster</button>}
+        {example.length >= 8 && <button type="button" className="button" onClick={() => { onExample(example); onDone(); }}>See an example</button>}
         {roster.length > 0 && <button type="button" className="button" onClick={clear}>Clear</button>}
       </div>
       <div id={pasteId} hidden={!pasting}>
@@ -101,8 +108,7 @@ export function LineupRoster({ all, roster, undo, open, onChange, onExample }: P
             all={all}
             roster={roster}
             onChange={onChange}
-            onAdded={makeRoom}
-            onDone={() => { setPasting(false); pasteButton.current?.focus(); }}
+            onDone={() => { setPasting(false); pasteButton.current?.focus(); onDone(); }}
           />
         )}
       </div>
@@ -113,23 +119,135 @@ export function LineupRoster({ all, roster, undo, open, onChange, onExample }: P
         </p>
       )}
       {roster.length > 0 && (
-        <details className={css.names} open={shown} onToggle={(e) => setShown(e.currentTarget.open)}>
-          <summary>{shown ? "Hide names" : `Show ${countPlayers(roster.length)}`}</summary>
-          <ul>
-            {shownRoster.map((id) => (
-              <li key={id}>
-                <span className={css.position}>{known.get(id)?.position ?? ""}</span>
-                <span>{nameOf(id)} <span className="muted">{known.get(id)?.team}</span></span>
-                <button type="button" data-remove className={`button ${css.icon}`} aria-label={`Remove ${nameOf(id)}`} onClick={() => remove(id)}>
-                  <Cross />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
+        <ul className={css.names} aria-label="Players on your roster">
+          {shownRoster.map((id) => (
+            <li key={id}>
+              <span className={css.position}>{known.get(id)?.position ?? ""}</span>
+              <span>{nameOf(id)} <span className="muted">{known.get(id)?.team}</span></span>
+              <button type="button" data-remove className={`button ${css.icon}`} aria-label={`Remove ${nameOf(id)}`} onClick={() => remove(id)}>
+                <Cross />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
+      {roster.length > 0 && spots}
       <p className={`muted ${css.fine}`}>Kickers and defenses aren't covered. Your roster is saved on this device only.</p>
+      {roster.length > 0 && (
+        <div className={css.done}><button type="button" className="button primary" onClick={onDone}>See my lineup</button></div>
+      )}
     </section>
+  );
+}
+
+interface WhichProps { unclear: Unclear[]; roster: string[]; onChange: Props["onChange"]; onSettled: (at: number) => void }
+
+/** Asks about names that can be several players. */
+function WhichOne({ unclear, roster, onChange, onSettled }: WhichProps) {
+  function settle(at: number, player: FantasyPlayer | null) {
+    onSettled(at);
+    if (player && !roster.includes(player.player_id)) onChange((now) => [...now, player.player_id], `${player.player_name} added.`);
+  }
+  return unclear.map(({ text: written, options }, at) => (
+    <fieldset key={`${written}-${options[0]!.player_id}`} className={css.unclear}>
+      <legend>{options.length > 1 ? `Which player is "${written}"?` : `Is "${written}" this player?`}</legend>
+      {options.map((p) => {
+        const on = roster.includes(p.player_id);
+        return (
+          <button
+            key={p.player_id}
+            type="button"
+            className="button"
+            aria-disabled={(!on && roster.length >= MAX_ROSTER) || undefined}
+            onClick={() => { if (on || roster.length < MAX_ROSTER) settle(at, p); }}
+          >
+            {p.player_name}, {p.position}, {p.team}{on && " (added)"}
+          </button>
+        );
+      })}
+      <button type="button" className="button" onClick={() => settle(at, null)}>{options.length > 1 ? "None of them" : "No"}</button>
+    </fieldset>
+  ));
+}
+
+type Reading = { state: "reading"; share: number } | { state: "failed" } | ({ state: "read"; added: number } & ReadRoster);
+
+/** The quickest way in on a phone, where fantasy apps don't let anyone copy a team. */
+function Screenshots({ all, roster, onChange }: Pick<Props, "all" | "roster" | "onChange">) {
+  const file = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const [reading, setReading] = useState<Reading | null>(null);
+  const busy = reading?.state === "reading";
+  // The roster can change while a picture is being read.
+  const latest = useRef({ roster, onChange });
+  useEffect(() => { latest.current = { roster, onChange }; });
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+
+  async function read(files: File[]) {
+    if (files.length === 0) return;
+    setReading({ state: "reading", share: 0 });
+    try {
+      const result = await readScreenshots(files, all, (share) => { if (here.current) setReading({ state: "reading", share }); });
+      if (!here.current) return;
+      const now = latest.current;
+      const added = result.found.filter((p) => !now.roster.includes(p.player_id)).slice(0, MAX_ROSTER - now.roster.length);
+      if (added.length > 0) now.onChange((ids) => [...ids, ...added.map((p) => p.player_id)], `${countPlayers(added.length)} added.`, `Added ${countPlayers(added.length)}.`);
+      setReading({ state: "read", added: added.length, ...result });
+    } catch (error) {
+      console.error(error);
+      if (here.current) setReading({ state: "failed" });
+    }
+  }
+
+  return (
+    <div className={css.shots}>
+      <input
+        ref={file}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        aria-label="Screenshots of your team"
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          // Or choosing the same picture again would do nothing.
+          e.target.value = "";
+          void read(files);
+        }}
+      />
+      <button ref={button} type="button" className={`button ${roster.length === 0 ? "primary" : ""}`} aria-disabled={busy || undefined} onClick={() => { if (!busy) file.current?.click(); }}>
+        {busy ? `Reading, ${Math.round(reading.share * 100)}%` : "Add from a screenshot"}
+      </button>
+      {roster.length === 0 && !reading && (
+        <p className="muted">Take a screenshot of your team in your fantasy app and choose it here. It's read on your device and never uploaded.</p>
+      )}
+      <div role="status" className={css.pasted}>
+        {reading?.state === "failed" && <p>That picture couldn't be read. Check your connection and try again, or type the names below.</p>}
+        {reading?.state === "read" && (
+          reading.found.length + reading.unclear.length === 0 ? (
+            <p>No players were found. Use a screenshot of your own team's page, or type the names below.</p>
+          ) : (
+            <p>
+              <strong>Found {countPlayers(reading.found.length)}.</strong>{" "}
+              {reading.added < reading.found.length && `${reading.added === 0 ? "Nobody" : `Only ${reading.added}`} had to be added. `}
+              Check the names below. If someone is missing, add another screenshot or type the name.
+            </p>
+          )
+        )}
+      </div>
+      {reading?.state === "read" && (
+        <WhichOne
+          unclear={reading.unclear}
+          roster={roster}
+          onChange={onChange}
+          onSettled={(at) => {
+            setReading({ ...reading, unclear: reading.unclear.filter((_, i) => i !== at) });
+            button.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -137,12 +255,11 @@ interface PasteProps {
   all: FantasyPlayer[];
   roster: string[];
   onChange: Props["onChange"];
-  onAdded: () => void;
   /** Everybody was added and there is nothing left to say here. */
   onDone: () => void;
 }
 
-function Paste({ all, roster, onChange, onAdded, onDone }: PasteProps) {
+function Paste({ all, roster, onChange, onDone }: PasteProps) {
   const id = useId();
   const [text, setText] = useState("");
   const [result, setResult] = useState<(PastedRoster & { added: number; already: number; over: FantasyPlayer[] }) | null>(null);
@@ -160,13 +277,10 @@ function Paste({ all, roster, onChange, onAdded, onDone }: PasteProps) {
     const toSay = pasted.read.length + pasted.unclear.length + pasted.missing.length + pasted.uncovered.length;
     if (clean && toSay === 0) onDone();
     else if (pasted.missing.length > 0) box.current?.focus();
-    if (added.length > 0) onAdded();
   }
 
-  function settle(at: number, player: FantasyPlayer | null) {
-    if (!result) return;
-    setResult({ ...result, unclear: result.unclear.filter((_, i) => i !== at) });
-    if (player && !roster.includes(player.player_id)) onChange((now) => [...now, player.player_id], `${player.player_name} added.`);
+  function settle(at: number) {
+    if (result) setResult({ ...result, unclear: result.unclear.filter((_, i) => i !== at) });
     box.current?.focus({ preventScroll: true });
   }
 
@@ -202,26 +316,7 @@ function Paste({ all, roster, onChange, onAdded, onDone }: PasteProps) {
           </>
         )}
       </div>
-      {result?.unclear.map(({ text: written, options }, at) => (
-        <fieldset key={`${written}-${options[0]!.player_id}`} className={css.unclear}>
-          <legend>{options.length > 1 ? `Which player is "${written}"?` : `Is "${written}" this player?`}</legend>
-          {options.map((p) => {
-            const on = roster.includes(p.player_id);
-            return (
-              <button
-                key={p.player_id}
-                type="button"
-                className="button"
-                aria-disabled={(!on && roster.length >= MAX_ROSTER) || undefined}
-                onClick={() => { if (on || roster.length < MAX_ROSTER) settle(at, p); }}
-              >
-                {p.player_name}, {p.position}, {p.team}{on && " (added)"}
-              </button>
-            );
-          })}
-          <button type="button" className="button" onClick={() => settle(at, null)}>{options.length > 1 ? "None of them" : "No"}</button>
-        </fieldset>
-      ))}
+      {result && <WhichOne unclear={result.unclear} roster={roster} onChange={onChange} onSettled={settle} />}
     </form>
   );
 }

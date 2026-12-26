@@ -10,7 +10,7 @@ import { useAddressNow, useUrlState } from "../state";
 import { Message } from "../ui/Message";
 import { LineupHistoryCard } from "./LineupHistory";
 import { LineupCalls, LineupResult } from "./LineupResult";
-import { isWide, LineupRoster, LineupSpots } from "./LineupRoster";
+import { LineupRoster, LineupSpots, useWide } from "./LineupRoster";
 import { askedFor, DataFooter, isStatus, NotLoaded, Settings, WeekNotice } from "./StartSitShared";
 import css from "./Lineup.module.css";
 
@@ -58,6 +58,25 @@ export function Lineup() {
     if (pinRoster) set({ roster: writeRoster(roster), slots: slotsParam(slots) });
     else if (roster.length > 0 && (pinWeek !== null || pinScoring)) set({ scoring, ...(pinWeek !== null && { week: pinWeek }) });
   });
+
+  const wide = useWide();
+  /** Only matters on a phone, where the lineup comes first and the roster is closed until it is asked for. */
+  const [editing, setEditing] = useState(false);
+  const rosterOpen = wide || editing || roster.length === 0;
+  const [turnTo, setTurnTo] = useState<"lineup" | "roster" | null>(null);
+  useEffect(() => {
+    if (turnTo === null) return;
+    // The lineup of a new roster takes a moment to load.
+    const title = document.getElementById(`${turnTo}-title`);
+    if (!title) return;
+    title.focus({ preventScroll: true });
+    if (!wide) window.scrollTo({ top: 0 });
+    setTurnTo(null);
+  });
+  function finishRoster() {
+    setEditing(false);
+    setTurnTo("lineup");
+  }
 
   const [said, setSaid] = useState("");
   const [undo, setUndo] = useState<{ text: string; run: () => void } | null>(null);
@@ -124,6 +143,7 @@ export function Lineup() {
     const savedBefore = savedNow.current;
     const next = [...new Set(update(before.roster))].slice(0, MAX_ROSTER);
     change({ ...before, roster: next });
+    setEditing(true);
     setSaid(`${text} ${countPlayers(next.length)} on the roster.`);
     setUndo(undoText ? {
       text: undoText,
@@ -171,13 +191,29 @@ export function Lineup() {
   const isExample = players.data !== undefined && roster.length > 0 && sameRoster(roster, exampleRoster(players.data));
   const foreign = roster.length > 0 && saved.roster.length > 0 && !sameRoster(roster, saved.roster);
 
-  let answer: ReactNode;
+  const spotsEditor = (
+    <LineupSpots
+      slots={slots}
+      onStep={(slot, by) => {
+        const current = now();
+        const count = Math.min(slotInfo(slot).most, Math.max(0, current.slots[slot] + by));
+        const next = { ...current.slots, [slot]: count };
+        if (Object.values(next).every((n) => n === 0)) return;
+        change({ ...current, slots: next });
+        setUndo(null);
+        setSaid(`${count} ${slotInfo(slot).label}`);
+      }}
+      onReset={() => {
+        change({ ...now(), slots: USUAL_SLOTS });
+        setUndo(null);
+        setSaid(describeSlots(USUAL_SLOTS));
+      }}
+    />
+  );
+
+  let answer: ReactNode = null;
   if (roster.length === 0) {
-    answer = (
-      <div className={`panel ${css.invite}`}>
-        <p>Add your players once. You get the best lineup for the week, the calls that are close, and how this tool would have done with your roster so far.</p>
-      </div>
-    );
+    // The first step stands alone.
   } else if (lineup.data) {
     answer = (
       <div className={css.answer} aria-busy={lineup.isPlaceholderData}>
@@ -209,14 +245,18 @@ export function Lineup() {
     <>
       <header className={css.top}>
         <h1>Set my lineup</h1>
-        <Settings
-          status={status.data}
-          week={week}
-          scoring={scoring}
-          // Who has started is about one week.
-          onWeek={(next) => set({ week: next, started: null })}
-          onScoring={(next) => { rememberScoring(next); set({ scoring: next }); }}
-        />
+        {roster.length > 0 ? (
+          <Settings
+            status={status.data}
+            week={week}
+            scoring={scoring}
+            // Who has started is about one week.
+            onWeek={(next) => set({ week: next, started: null })}
+            onScoring={(next) => { rememberScoring(next); set({ scoring: next }); }}
+          />
+        ) : (
+          <p className={css.promise}>Add your players once and get your best lineup every week, the close calls, and how this tool would have done with your team.</p>
+        )}
       </header>
       <p role="status" className="sr-only">{said}</p>
       <WeekNotice
@@ -248,38 +288,30 @@ export function Lineup() {
           )}
         </div>
       )}
-      <div className={css.layout}>
-        <div className={css.side}>
+      {!rosterOpen && (
+        <div className={css.bar}>
+          <p><b>{countPlayers(roster.length)}</b> <span className="muted">{describeSlots(slots)}</span></p>
+          <button type="button" className="button" onClick={() => { setEditing(true); setTurnTo("roster"); }}>Edit roster</button>
+        </div>
+      )}
+      <div className={css.layout} data-alone={roster.length === 0 || undefined}>
+        {rosterOpen && <div className={css.side}>
           {players.data ? (
             <LineupRoster
               all={players.data}
               roster={roster}
               undo={undo}
-              open={!enough || isWide()}
+              spots={spotsEditor}
               onChange={changeRoster}
               onExample={showExample}
+              onDone={finishRoster}
             />
           ) : players.error ? (
             <Message title={players.error.message} onRetry={() => void players.refetch()}>The list of players didn't load.</Message>
           ) : (
             <div className={`panel ${css.waiting}`} role="status" aria-busy="true"><h2>Your roster</h2><p className="muted">Loading players</p></div>
           )}
-          <LineupSpots slots={slots} onStep={(slot, by) => {
-              const current = now();
-              const count = Math.min(slotInfo(slot).most, Math.max(0, current.slots[slot] + by));
-              const next = { ...current.slots, [slot]: count };
-              if (Object.values(next).every((n) => n === 0)) return;
-              change({ ...current, slots: next });
-              setUndo(null);
-              setSaid(`${count} ${slotInfo(slot).label}`);
-            }}
-            onReset={() => {
-              change({ ...now(), slots: USUAL_SLOTS });
-              setUndo(null);
-              setSaid(describeSlots(USUAL_SLOTS));
-            }}
-           />
-        </div>
+        </div>}
         {answer}
       </div>
       {roster.length > 0 && players.data && (lineup.data || !enough) && (
