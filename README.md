@@ -20,6 +20,8 @@ Copy the example environment file and fill in your keys:
 cp .env.example .env
 ```
 
+`DATABASE_URL` is required: the API, ingestion, and seeding scripts stop with an error if it is not set. Never commit real credentials; `.env` is git-ignored.
+
 ### 2. Run Database & Services
 ```bash
 docker compose up -d
