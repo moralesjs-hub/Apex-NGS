@@ -1,9 +1,9 @@
-import { Link } from "react-router";
 import { useQuarterbacks, useTrend, type Quarterback, type QuarterbackWeek } from "../api";
-import { useScreenLink, useSeason } from "../state";
+import { useSeason } from "../state";
 import { Dossier } from "../ui/Dossier";
 import { Explorer, type ExplorerConfig } from "../ui/Explorer";
 import { Figures, Weekly } from "../ui/PlayerDetail";
+import { ScreenLink } from "../ui/ScreenLink";
 import type { Measure } from "../ui/Scatter";
 
 const fixed = (digits: number) => (value: number) => value.toFixed(digits);
@@ -44,7 +44,6 @@ export function Quarterbacks() {
 }
 
 function Detail({ player }: { player: Quarterback }) {
-  const link = useScreenLink();
   const { player_id: id, season } = player;
   const trend = useTrend<QuarterbackWeek>(id, season);
   return (
@@ -56,7 +55,7 @@ function Detail({ player }: { player: Quarterback }) {
       />
       <Dossier key={`${id} ${season}`} player={player} kind="qb" season={season} />
       <nav className="row" aria-label="More on this player">
-        <Link className="button" to={link("/compare", { a: id, pos: "qb" })}>Compare</Link>
+        <ScreenLink className="button" path="/compare" extra={{ a: id, pos: "qb" }}>Compare</ScreenLink>
       </nav>
     </>
   );

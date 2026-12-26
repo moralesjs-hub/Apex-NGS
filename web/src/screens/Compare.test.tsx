@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -59,8 +59,9 @@ function Host() {
     </SeasonContext>
   );
 }
+let client: QueryClient;
 function open(url = "/compare") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><Host /></MemoryRouter></QueryClientProvider>);
   return userEvent.setup();
 }
@@ -152,7 +153,46 @@ test("after a season switch, players missing from the season give way to default
   await user.click(screen.getByRole("button", { name: "Go to 2025" }));
   await summary("Old Oz ranks higher on all 5 measures");
   expect(picked()).toEqual(["Old Oz", "Mid Max"]);
+  expect(screen.getByText("A player you had selected has no 2025 figures, so Old Oz and Mid Max are compared instead.")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   const asked = vi.mocked(fetch).mock.calls.map(([path]) => String(path));
   expect(asked.some((path) => path.includes("w1") && path.includes("2025"))).toBe(false);
+});
+
+test("says which chosen players it had to replace, until others are picked", async () => {
+  const user = open("/compare?a=gone&b=w9");
+  const note = "Barely Used has too few plays in 2026 to be ranked, and a player you had selected has no 2026 figures, so Top Tom and Mid Max are compared instead.";
+  expect(await screen.findByText(note)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Swap" }));
+  expect(screen.queryByText(/compared instead/)).toBeNull();
+  cleanup();
+
+  open("/compare?a=gone&b=lost");
+  expect(await screen.findByText("The players you had selected have no 2026 figures, so Top Tom and Mid Max are compared instead.")).toBeTruthy();
+  cleanup();
+
+  // The player brought along from another screen counts as chosen, unless player one was picked here.
+  open("/compare?wr=gone");
+  expect(await screen.findByText(/^A player you had selected has no 2026 figures/)).toBeTruthy();
+  cleanup();
+  open("/compare?a=w1&wr=gone");
+  await screen.findByRole("listitem", { name: /^Separation\. Low Lou/ });
+  expect(screen.queryByText(/you had selected/)).toBeNull();
+  cleanup();
+  open();
+  await summary("Each ranks higher on 2 of 5 measures");
+  expect(screen.queryByText(/you had selected/)).toBeNull();
+});
+
+test("keeps the ranks when loading them again in the background fails", async () => {
+  open();
+  await summary("Each ranks higher on 2 of 5 measures");
+  vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+  await act(async () => {
+    await client.refetchQueries();
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+  });
+  expect(client.getQueryCache().getAll().every((q) => q.isDisabled() || q.state.status === "error")).toBe(true);
+  await summary("Each ranks higher on 2 of 5 measures");
+  expect(screen.queryByRole("alert")).toBeNull();
 });

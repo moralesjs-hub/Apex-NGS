@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import type { Receiver } from "../api";
@@ -39,9 +39,11 @@ function Spy() {
   search = useLocation().search;
   return null;
 }
+let client: QueryClient;
 async function open(url = "/", ready = true) {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <SeasonContext value={2025}><Receivers /><Spy /></SeasonContext>
       </MemoryRouter>
@@ -151,4 +153,20 @@ test("a season without players says so", async () => {
   data = [];
   await open("/", false);
   expect(await screen.findByText("No receivers for 2025")).toBeTruthy();
+});
+
+test("keeps what is loaded when loading it again in the background fails", async () => {
+  await open();
+  await panel().findByText(/No single week/);
+  await panel().findByText(/No report has been written/);
+  vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+  await act(async () => {
+    await client.refetchQueries();
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+  });
+  expect(client.getQueryCache().getAll().every((q) => q.isDisabled() || q.state.status === "error")).toBe(true);
+  expect(screen.getByRole("table")).toBeTruthy();
+  expect(panel().getByText(/No single week/)).toBeTruthy();
+  expect(panel().getByText(/No report has been written/)).toBeTruthy();
+  expect(screen.queryByText("Can't reach the API.")).toBeNull();
 });

@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { pdfUrl, useMatchup, useReceivers, type Matchup, type Receiver, type Scheme } from "../api";
+import { useMatchup, useReceivers, type Matchup, type Receiver, type Scheme } from "../api";
 import { useSeason, useUrlState } from "../state";
 import { Field } from "../ui/Field";
 import { Message } from "../ui/Message";
+import { PdfExport } from "../ui/PdfExport";
 import { PlayerPicker } from "../ui/PlayerPicker";
 import { ShellGlyph } from "../ui/ShellGlyph";
 import { Stat } from "../ui/Stat";
@@ -46,7 +47,8 @@ export function Coverage() {
   const { get, set } = useUrlState();
   const receivers = useReceivers(season);
   const players = receivers.data ?? [];
-  const player = players.find((r) => r.player_id === get("wr")) ?? highestRsi(players);
+  const askedId = get("wr");
+  const player = players.find((r) => r.player_id === askedId) ?? highestRsi(players);
 
   // While a new season's list loads, `player` still comes from the old one, so don't ask for it yet.
   const matchup = useMatchup(receivers.isPlaceholderData ? undefined : player?.player_id, season);
@@ -62,7 +64,7 @@ export function Coverage() {
       </header>
       {receivers.isPending ? (
         <Message title="Loading receivers" busy />
-      ) : receivers.isError ? (
+      ) : receivers.isError && !receivers.data ? (
         <Message title={receivers.error.message} onRetry={() => void receivers.refetch()}>The receiver list didn't load.</Message>
       ) : !player ? (
         <Message title={`No receivers for ${season}`}>Pick another season at the top of the page.</Message>
@@ -79,11 +81,15 @@ export function Coverage() {
               <Stat label="Average air yards" value={player.air_yards.toFixed(1)} note="yd" />
               <Stat label="Separation index (RSI)" value={player.route_separation_index.toFixed(2)} />
             </dl>
-            <a className="button" href={pdfUrl(player.player_id, player.season)} title="This can take a few seconds">
-              Export PDF report
-            </a>
+            <PdfExport playerId={player.player_id} season={player.season} />
+            {askedId && player.player_id !== askedId && (
+              <p className={`muted ${css.replaced}`}>
+                The player you had selected has no {player.season} figures, so this is {player.player_name}, who has the highest
+                separation index.
+              </p>
+            )}
           </section>
-          {matchup.isError ? (
+          {matchup.isError && !matchup.data ? (
             <Message title={matchup.error.message} onRetry={() => void matchup.refetch()}>
               The coverage projections for {player.player_name} didn't load.
             </Message>

@@ -1,13 +1,13 @@
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
 import {
   ApiError, postJson, useQuarterbacks, useReceivers, useStatus,
   type SearchMatch, type SearchResponse,
 } from "../api";
-import { useScreenLink, useSeason, useUrlState } from "../state";
+import { useSeason, useUrlState } from "../state";
 import { Message } from "../ui/Message";
 import { Prose } from "../ui/Prose";
+import { ScreenLink } from "../ui/ScreenLink";
 import css from "./Search.module.css";
 
 const PRESETS = [
@@ -31,13 +31,18 @@ export function Search() {
   const status = useStatus();
   const client = useQueryClient();
 
+  const canIndex = status.data?.can_index === true;
   const hasKey = status.data?.gemini_configured === true;
-  const indexed = status.data?.indexed_dossiers[String(season)] ?? 0;
+  // Not every season has reports. Without any for the one on screen, search the newest that has some.
+  const counts = status.data?.indexed_dossiers ?? {};
+  const withReports = Object.keys(counts).map(Number).filter((year) => counts[String(year)]);
+  const searched = withReports.includes(season) ? season : Math.max(...withReports, 0);
+  const indexed = counts[String(searched)] ?? 0;
 
   const search = useQuery({
-    queryKey: ["search", query, season],
+    queryKey: ["search", query, searched],
     queryFn: () =>
-      postJson<SearchResponse>("/api/analytics/semantic-search", { query, limit: LIMIT, season }, SEARCH_TIMEOUT_MS),
+      postJson<SearchResponse>("/api/analytics/semantic-search", { query, limit: LIMIT, season: searched }, SEARCH_TIMEOUT_MS),
     enabled: hasKey && indexed > 0 && query !== "",
     placeholderData: keepPreviousData,
     // Each try can take 30 seconds and uses Gemini quota, so the user decides whether to repeat it.
@@ -77,19 +82,21 @@ export function Search() {
             </button>
           ))}
         </div>
-        <div className={css.index}>
-          <p className="muted" id="index-help">
-            Indexing makes the 6 most-targeted receivers and the 4 highest-rated quarterbacks of {season} searchable. It
-            replaces any report already saved for them.
-          </p>
-          <button
-            type="button" className="button" aria-describedby="index-help"
-            disabled={!hasKey || indexing} data-busy={indexing || undefined}
-            onClick={() => index.mutate(season)}
-          >
-            {indexing ? "Indexing players" : "Index top players"}
-          </button>
-        </div>
+        {canIndex && (
+          <div className={css.index}>
+            <p className="muted" id="index-help">
+              Indexing makes the 6 most-targeted receivers and the 4 highest-rated quarterbacks of {season} searchable. It
+              replaces any report already saved for them.
+            </p>
+            <button
+              type="button" className="button" aria-describedby="index-help"
+              disabled={!hasKey || indexing} data-busy={indexing || undefined}
+              onClick={() => index.mutate(season)}
+            >
+              {indexing ? "Indexing players" : "Index top players"}
+            </button>
+          </div>
+        )}
         <div role="status" className={css.outcome}>
           {indexing ? (
             <p>Indexing players. This can take up to 3 minutes.</p>
@@ -108,6 +115,9 @@ export function Search() {
         </div>
       </section>
 
+      {hasKey && indexed > 0 && searched !== season && (
+        <p>No {season} reports yet, so this searches the {indexed === 1 ? "only one" : indexed} from {searched}.</p>
+      )}
       {status.isPending ? (
         <Message title="Checking what can be searched" busy />
       ) : !status.data ? (
@@ -121,23 +131,33 @@ export function Search() {
         </Message>
       ) : indexed === 0 ? (
         !indexing && (
-          <Message title={`No ${season} reports to search yet`}>
-            Use “Index top players” above to add the first ones{query && ", and your search will run"}. Reports you write
-            on a player’s screen are added too.
+          <Message title="No reports to search yet">
+            {canIndex ? (
+              <>
+                Use “Index top players” above to add the first ones{query && ", and your search will run"}. Reports you write
+                on a player’s screen are added too.
+              </>
+            ) : (
+              "Write a scouting report on a player’s screen, and you can find it here."
+            )}
           </Message>
         )
       ) : query === "" ? (
-        <p className="muted">{reports(indexed)} from {season} ready to search.</p>
-      ) : search.isError ? (
-        <Message title={search.error.message} onRetry={() => void search.refetch()}>
-          {search.error instanceof ApiError && search.error.status === 400
-            ? "Gemini could not read the search text. Check that the key is valid and has quota left."
-            : "The search did not finish."}
-        </Message>
-      ) : !search.data ? (
-        <Message title="Searching" busy />
+        searched === season && <p className="muted">{reports(indexed)} from {season} ready to search.</p>
       ) : (
-        <Results data={search.data} season={season} stale={search.isPlaceholderData} />
+        <>
+          {search.isError ? (
+            <Message title={search.error.message} onRetry={() => void search.refetch()}>
+              {search.error instanceof ApiError && search.error.status === 400
+                ? "Gemini could not read the search text. Check that the key is valid and has quota left."
+                : "The search did not finish."}
+            </Message>
+          ) : (
+            !search.data && <Message title="Searching" busy />
+          )}
+          {/* Results from an earlier try stay when a repeat fails. */}
+          {search.data && <Results data={search.data} season={searched} stale={search.isPlaceholderData} />}
+        </>
       )}
     </div>
   );
@@ -169,14 +189,18 @@ function SearchForm({ query, disabled, busy, onSubmit }: FormProps) {
   );
 }
 
+interface Destination { name: string; path: string; extra: Record<string, string> }
+
 function Results({ data, season, stale }: { data: SearchResponse; season: number; stale: boolean }) {
   const receivers = useReceivers(season).data;
   const quarterbacks = useQuarterbacks(season).data;
-  const link = useScreenLink();
+  const onScreen = useSeason();
+  // The player may have no figures in the season on screen, so open the one the report is about.
+  const inSeason: Record<string, string> = season === onScreen ? {} : { season: String(season) };
 
-  const screenFor = (id: string) => {
-    if (receivers?.some((p) => p.player_id === id)) return { name: "Receivers", to: link("/", { wr: id }) };
-    if (quarterbacks?.some((p) => p.player_id === id)) return { name: "Quarterbacks", to: link("/quarterbacks", { qb: id }) };
+  const screenFor = (id: string): Destination | null => {
+    if (receivers?.some((p) => p.player_id === id)) return { name: "Receivers", path: "/", extra: { ...inSeason, wr: id } };
+    if (quarterbacks?.some((p) => p.player_id === id)) return { name: "Quarterbacks", path: "/quarterbacks", extra: { ...inSeason, qb: id } };
     return null;
   };
 
@@ -195,7 +219,7 @@ function Results({ data, season, stale }: { data: SearchResponse; season: number
   );
 }
 
-function Result({ match, screen }: { match: SearchMatch; screen: { name: string; to: string } | null }) {
+function Result({ match, screen }: { match: SearchMatch; screen: Destination | null }) {
   const share = Math.min(Math.max(match.similarity_score, 0), 1);
   return (
     <li className={css.result}>
@@ -206,9 +230,9 @@ function Result({ match, screen }: { match: SearchMatch; screen: { name: string;
           <div className={css.bar} aria-hidden="true"><div style={{ width: `${share * 100}%` }} /></div>
         </div>
         {screen && (
-          <Link className={css.open} to={screen.to}>
+          <ScreenLink className={css.open} path={screen.path} extra={screen.extra}>
             Open in {screen.name}<span className="sr-only">: {match.player_name}</span>
-          </Link>
+          </ScreenLink>
         )}
       </div>
       <Prose text={match.dossier} level={3} lines={6} about={`the report on ${match.player_name}`} />

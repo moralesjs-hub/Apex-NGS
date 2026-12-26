@@ -1,10 +1,10 @@
-import { Link } from "react-router";
 import { useReceivers, useTrend, type Receiver, type ReceiverWeek } from "../api";
-import { useScreenLink, useSeason } from "../state";
+import { useSeason } from "../state";
 import { Dossier } from "../ui/Dossier";
 import { Explorer, type ExplorerConfig } from "../ui/Explorer";
 import { Field } from "../ui/Field";
 import { Figures, Weekly } from "../ui/PlayerDetail";
+import { ScreenLink } from "../ui/ScreenLink";
 import type { Measure } from "../ui/Scatter";
 
 const fixed = (digits: number) => (value: number) => value.toFixed(digits);
@@ -39,7 +39,6 @@ export function Receivers() {
 }
 
 function Detail({ player }: { player: Receiver }) {
-  const link = useScreenLink();
   const { player_id: id, season } = player;
   const trend = useTrend<ReceiverWeek>(id, season);
   return (
@@ -52,8 +51,8 @@ function Detail({ player }: { player: Receiver }) {
       />
       <Dossier key={`${id} ${season}`} player={player} kind="receiver" season={season} />
       <nav className="row" aria-label="More on this player">
-        <Link className="button" to={link("/compare", { a: id, pos: "wr" })}>Compare</Link>
-        <Link className="button" to={link("/coverage", { wr: id })}>Coverage matchups</Link>
+        <ScreenLink className="button" path="/compare" extra={{ a: id, pos: "wr" }}>Compare</ScreenLink>
+        <ScreenLink className="button" path="/coverage" extra={{ wr: id }}>Coverage matchups</ScreenLink>
       </nav>
     </>
   );

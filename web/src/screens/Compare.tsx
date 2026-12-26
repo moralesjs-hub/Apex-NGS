@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import { ApiError, usePercentiles, useQuarterbacks, useReceivers } from "../api";
 import type { Percentiles, Player, Quarterback, Receiver } from "../api";
-import { useScreenLink, useSeason, useUrlState } from "../state";
+import { useSeason, useUrlState } from "../state";
 import { Message } from "../ui/Message";
 import { PlayerPicker } from "../ui/PlayerPicker";
 import { ordinal, Radar } from "../ui/Radar";
+import { ScreenLink } from "../ui/ScreenLink";
 import { useTween } from "../ui/useTween";
 import css from "./Compare.module.css";
 
@@ -40,6 +40,17 @@ export function choosePair(ranked: Player[], asked: { a: string | null; b: strin
   const a = [asked.a, asked.selected === wantedB ? null : asked.selected].find((id) => id && has(id)) ?? best(wantedB);
   const b = wantedB && wantedB !== a ? wantedB : best(a);
   return { a, b };
+}
+
+/** Says which chosen players the season can't show, or null. `players` includes those with too few plays to be ranked. */
+function explainReplaced(players: Player[], ranked: Player[], asked: (string | null)[], season: number): string | null {
+  const gone = [...new Set(asked)].filter((id) => id && !ranked.some((p) => p.player_id === id));
+  const known = gone.flatMap((id) => players.find((p) => p.player_id === id)?.player_name ?? []);
+  const unknown = gone.length - known.length;
+  const reasons = known.map((name) => `${name} has too few plays in ${season} to be ranked`);
+  if (unknown === 1) reasons.push(`${reasons.length ? "a" : "A"} player you had selected has no ${season} figures`);
+  if (unknown > 1) reasons.push(`The players you had selected have no ${season} figures`);
+  return reasons.join(", and ") || null;
 }
 
 /** Percentile points between two ranks as shown on screen. Ranks that differ never round down to a tie. */
@@ -115,6 +126,7 @@ function Pair<P extends Player & { season: number }>({ position, query, rank, ra
 
   const ranked = [...players].sort((x, y) => rank(y) - rank(x));
   const { a, b } = choosePair(ranked, { a: get("a"), b: get("b"), selected: get(position) });
+  const replaced = explainReplaced(query.data ?? [], ranked, [get("a") ?? get(position), get("b")], season);
   const first = useProfile(a, season);
   const second = useProfile(b, season);
 
@@ -148,6 +160,9 @@ function Pair<P extends Player & { season: number }>({ position, query, rank, ra
         </button>
         <PlayerPicker label="Player two" tone="defense" players={players} value={b} onChange={(id) => pick("b", id)} />
       </div>
+      {replaced && (
+        <p className="muted">{replaced}, so {b ? `${nameOf(a)} and ${nameOf(b)} are compared` : `${nameOf(a)} is shown`} instead.</p>
+      )}
       {problems.map(({ id, profile }) =>
         profile.error instanceof ApiError && profile.error.status === 404 ? (
           <Message key={id} title={`${nameOf(id)} isn't ranked in ${season}`}>Too few plays that season. Pick another player to compare.</Message>
@@ -175,11 +190,13 @@ function Pair<P extends Player & { season: number }>({ position, query, rank, ra
 function useProfile(id: string | undefined, season: number) {
   const query = usePercentiles(id, season);
   const [last, setLast] = useState<Percentiles>();
-  const keep = query.error ? undefined : (query.data ?? last);
+  // A failed refresh keeps the ranks it has.
+  const error = query.data ? null : query.error;
+  const keep = error ? undefined : (query.data ?? last);
   if (keep !== last) setLast(keep);
   return {
     data: id ? keep : undefined,
-    error: query.error,
+    error,
     loading: !!id && query.isPending,
     retry: () => void query.refetch(),
   };
@@ -296,13 +313,12 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
 }
 
 function PlayerLink({ profile, tone, position }: { profile: Percentiles; tone: Tone; position: Position }) {
-  const link = useScreenLink();
   return (
-    <Link to={link(POSITIONS[position].screen, { [position]: profile.player_id })} className={css.player}>
+    <ScreenLink path={POSITIONS[position].screen} extra={{ [position]: profile.player_id }} className={css.player}>
       <span className={css.key} data-tone={tone} aria-hidden="true" />
       <span>{profile.player_name}</span>
       <span className="sr-only">, open full profile</span>
-    </Link>
+    </ScreenLink>
   );
 }
 

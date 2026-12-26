@@ -47,7 +47,7 @@ it("loads the saved report and does not write one by itself", async () => {
   expect(await screen.findByText("Saved text")).toBeTruthy();
   expect(screen.getByRole("heading", { level: 4 })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Write again" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Export PDF report" }).getAttribute("href")).toBe("/api/scout/export-pdf/a?season=2026");
+  expect(screen.getByRole("button", { name: "Export PDF report" })).toBeTruthy();
   expect(posts()).toEqual([]);
 });
 
@@ -55,7 +55,7 @@ it("writes a report, then explains why it is not searchable", async () => {
   let finish!: (r: Response) => void;
   write = () => new Promise((resolve) => { finish = resolve; });
   show({ player: A, kind: "qb", season: 2026 });
-  expect(screen.queryByRole("link", { name: /PDF/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /PDF/ })).toBeNull();
   await userEvent.click(await screen.findByRole("button", { name: "Write scouting report" }));
   expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Writing" })).disabled).toBe(true);
   expect(posts()).toEqual(["/api/scout/qb/a?season=2026"]);
@@ -73,7 +73,7 @@ it("offers no rewrite of a saved report to a visitor", async () => {
   expect(await screen.findByText("New text")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Write|Writing/ })).toBeNull();
   expect((await screen.findByText(/could not be added to the search index/)).textContent).not.toContain("Write it again");
-  expect(screen.getByRole("link", { name: "Export PDF report" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Export PDF report" })).toBeTruthy();
 });
 
 it("says nothing about search when the report was indexed", async () => {

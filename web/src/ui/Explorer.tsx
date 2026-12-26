@@ -54,24 +54,20 @@ type Drafts = Partial<Record<(typeof LIVE)[number], string>>;
 
 /**
  * The search text and minimum. They answer at once, but reach the URL only after a pause,
- * because browsers limit how often a page may rewrite its address. One timer writes both,
- * since two URL writes in the same tick would undo each other.
+ * because browsers limit how often a page may rewrite its address.
  */
 function useLiveFilters() {
   const { get, set } = useUrlState();
   const [drafts, setDrafts] = useState<Drafts>({});
-  const latestSet = useRef(set);
-  useEffect(() => {
-    latestSet.current = set;
-  }, [set]);
   const stored = { q: get("q") ?? "", min: get("min") ?? "" };
   const { q = stored.q, min = stored.min } = drafts;
   const unsaved = q !== stored.q || min !== stored.min;
   useEffect(() => {
     if (!unsaved) return setDrafts((d) => (LIVE.some((key) => key in d) ? {} : d));
-    const timer = setTimeout(() => latestSet.current({ q, min }), 250);
+    const timer = setTimeout(() => set({ q, min }), 250);
     return () => clearTimeout(timer);
-  }, [q, min, unsaved]);
+    // `set` changes with the address, so a filter dropped on the way to another screen is saved when the visitor turns back.
+  }, [q, min, unsaved, set]);
   const change = (next: Drafts) => setDrafts((d) => ({ ...d, ...next }));
   return { q, min, change };
 }
@@ -92,7 +88,7 @@ export function Explorer<T extends SeasonRow>({ config, query, children }: Props
       </header>
       {query.isPending ? (
         <Message title={`Loading ${config.noun}`} busy />
-      ) : query.isError ? (
+      ) : query.isError && !query.data ? (
         <Message title={query.error.message} onRetry={() => void query.refetch()}>
           The {season} {config.noun} could not be loaded.
         </Message>

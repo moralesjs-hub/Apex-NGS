@@ -60,6 +60,16 @@ it("notices on Check again that the API went away, and came back", async () => {
   await waitFor(() => expect(value("API")).toBe("Reachable"));
 });
 
+it("keeps the counts it has when the API goes away", async () => {
+  open();
+  await waitFor(() => expect(value("Receivers in 2026")).toBe("3"));
+  await waitFor(() => expect(value("Writing model")).toBe("model-a"));
+  vi.stubGlobal("fetch", async () => { throw new TypeError("refused"); });
+  await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(value("API")).toContain("Not reachable"));
+  expect(value("Receivers in 2026")).toBe("3");
+});
+
 it("still shows the rest when the status call fails", async () => {
   statusOk = false;
   open();

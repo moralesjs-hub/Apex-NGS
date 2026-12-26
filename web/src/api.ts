@@ -74,6 +74,8 @@ export interface SystemStatus {
   /** Searchable dossiers by season, keyed by the year as a string. */
   indexed_dossiers: Record<string, number>;
   gemini_configured: boolean;
+  /** Whether this visitor may rebuild the search index. Older versions of the API leave it out. */
+  can_index?: boolean;
   primary_model: string;
   fallback_model: string;
 }
@@ -84,20 +86,30 @@ export class ApiError extends Error {
   }
 }
 
+function unreachable(err: unknown) {
+  const timedOut = err instanceof DOMException && err.name === "TimeoutError";
+  return new ApiError(timedOut ? "The API took too long to answer." : "Can't reach the API.", 0);
+}
+
 /** Throws ApiError on every failure; status 0 means the API could not be reached or timed out. */
-export async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<T> {
+async function send(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(path, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
-    const timedOut = err instanceof DOMException && err.name === "TimeoutError";
-    throw new ApiError(timedOut ? "The API took too long to answer." : "Can't reach the API.", 0);
+    throw unreachable(err);
   }
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
     const detail = body && typeof body === "object" && "detail" in body ? body.detail : null;
     throw new ApiError(typeof detail === "string" ? detail : `The API answered with error ${res.status}.`, res.status);
   }
+  return res;
+}
+
+/** Reads JSON. Fails the same way as `send`. */
+export async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<T> {
+  const res = await send(path, init, timeoutMs);
   try {
     return (await res.json()) as T;
   } catch {
@@ -115,8 +127,34 @@ export const postJson = <T>(path: string, body?: unknown, timeoutMs?: number) =>
 /** Next Gen Stats only lists players above its own volume cutoff, so this loads the whole cohort. */
 const WHOLE_COHORT = 0;
 
-export const pdfUrl = (playerId: string, season: number) =>
-  `/api/scout/export-pdf/${encodeURIComponent(playerId)}?season=${season}`;
+/** A player without a saved report gets one first: up to 65 seconds to write it and 16 to make it searchable. */
+const PDF_TIMEOUT_MS = 120_000;
+
+/** The name a Content-Disposition header gives a file, or null. `filename*` can hold any letter, so it wins. */
+export function fileNameFrom(disposition: string | null): string | null {
+  const encoded = /filename\*\s*=\s*UTF-8'[^']*'([^;\s]+)/i.exec(disposition ?? "")?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      // Badly encoded, so use the plain name.
+    }
+  }
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(disposition ?? "");
+  return (plain?.[1] ?? plain?.[2])?.trim() || null;
+}
+
+/** Saves a player's report to the visitor's device. */
+export async function downloadPdf(playerId: string, season: number) {
+  const res = await send(`/api/scout/export-pdf/${encodeURIComponent(playerId)}?season=${season}`, {}, PDF_TIMEOUT_MS);
+  const file = await res.blob().catch((err: unknown) => { throw unreachable(err); });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = fileNameFrom(res.headers.get("Content-Disposition")) ?? "scouting-report.pdf";
+  link.click();
+  // Safari on iOS asks the visitor first, and only then reads the file.
+  setTimeout(() => URL.revokeObjectURL(link.href), 40_000);
+}
 
 export const useSeasons = () =>
   useQuery({
@@ -164,3 +202,6 @@ export const useTrend = <W extends ReceiverWeek | QuarterbackWeek>(playerId: str
 
 export const useStatus = () =>
   useQuery({ queryKey: ["status"], queryFn: () => request<SystemStatus>("/api/system/status") });
+
+/** Names the writing of one report, so other parts of the page can tell that it is under way. */
+export const writeDossierKey = (kind: "receiver" | "qb", playerId: string, season: number) => ["write-dossier", kind, playerId, season];

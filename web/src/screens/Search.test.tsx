@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -11,11 +11,12 @@ const match = (id: string, name: string, score: number) =>
   ({ player_id: id, player_name: name, season: 2026, dossier: `Report on ${name}`, similarity_score: score });
 
 let gemini: boolean;
+let canIndex: boolean | undefined;
 let indexed: Record<string, number>;
 let search: () => Promise<Response>;
 let index: () => Promise<Response>;
 const fetchMock = vi.fn(async (url: string, _init: RequestInit = {}) => {
-  if (url === "/api/system/status") return json({ seasons: [2026], indexed_dossiers: indexed, gemini_configured: gemini });
+  if (url === "/api/system/status") return json({ seasons: [2026], indexed_dossiers: indexed, gemini_configured: gemini, can_index: canIndex });
   if (url.startsWith("/api/analytics/receivers")) return json({ data: [{ player_id: "w", player_name: "Jakobi Meyers" }] });
   if (url.startsWith("/api/analytics/qbs")) return json({ data: [{ player_id: "q", player_name: "Jared Goff" }] });
   if (url.startsWith("/api/scout/batch-index")) return index();
@@ -26,6 +27,7 @@ const searches = () =>
 
 beforeEach(() => {
   gemini = true;
+  canIndex = true;
   indexed = { "2026": 10 };
   search = async () => json({ results: [], total_indexed: 10 });
   fetchMock.mockClear();
@@ -93,7 +95,7 @@ it("invites indexing, then runs the waiting search", async () => {
   };
   search = async () => json({ results: [match("w", "Jakobi Meyers", 0.7)], total_indexed: 10 });
   open("/search?q=burner");
-  expect(await screen.findByText("No 2026 reports to search yet")).toBeTruthy();
+  expect(await screen.findByText("No reports to search yet")).toBeTruthy();
   expect(searches()).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: "Index top players" }));
   expect(await screen.findByText("Indexed 10 players for 2026.")).toBeTruthy();
@@ -107,8 +109,44 @@ it("says that finished players are kept when indexing times out", async () => {
     throw new DOMException("timed out", "TimeoutError");
   };
   open();
-  await screen.findByText("No 2026 reports to search yet");
+  await screen.findByText("No reports to search yet");
   await userEvent.click(screen.getByRole("button", { name: "Index top players" }));
   expect(await screen.findByText(/too long to answer\. Players finished before then are kept\./)).toBeTruthy();
   expect(await screen.findByText("4 reports from 2026 ready to search.")).toBeTruthy();
+});
+
+it("searches the newest season with reports when the one on screen has none, and links to it", async () => {
+  indexed = { "2023": 5, "2024": 172, "2025": 0 };
+  canIndex = undefined;
+  search = async () => json({ results: [match("w", "Jakobi Meyers", 0.7), match("q", "Jared Goff", 0.6)], total_indexed: 172 });
+  open("/search?season=2026&qb=old");
+  const note = "No 2026 reports yet, so this searches the 172 from 2024.";
+  expect(await screen.findByText(note)).toBeTruthy();
+  await userEvent.type(screen.getByLabelText("Kind of player"), "burner{Enter}");
+  expect(await screen.findByText("0.70 match")).toBeTruthy();
+  expect(searches()).toEqual([{ query: "burner", limit: 6, season: 2024 }]);
+  expect(screen.getByText(note)).toBeTruthy();
+  expect(screen.getByText(/^Searched 172 reports from 2024\./)).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/?season=2024&qb=old&wr=w", "/quarterbacks?season=2024&qb=q"]));
+});
+
+it("offers indexing only to someone who may do it", async () => {
+  indexed = {};
+  canIndex = undefined;
+  open();
+  const message = (await screen.findByText("No reports to search yet")).closest(".message")!;
+  expect(message.textContent).toContain("on a player’s screen");
+  expect(message.textContent).not.toContain("Index");
+  expect(screen.queryByRole("button", { name: "Index top players" })).toBeNull();
+  expect(screen.queryByText(/Indexing makes/)).toBeNull();
+});
+
+it("keeps the results beside the error when searching again fails", async () => {
+  search = async () => json({ results: [match("w", "Jakobi Meyers", 0.7)], total_indexed: 10 });
+  open("/search?q=burner");
+  await screen.findByText("0.70 match");
+  search = async () => json({ detail: "Too many searches." }, 429);
+  await userEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText("Too many searches.")).toBeTruthy();
+  expect(screen.getByText("0.70 match")).toBeTruthy();
 });
