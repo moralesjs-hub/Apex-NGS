@@ -105,6 +105,16 @@ The tests only include players who took the field, stop at week 17, and use fina
 
 Data: [nflverse](https://github.com/nflverse/nflverse-data) and [ffopportunity](https://github.com/ffverse/ffopportunity).
 
+### Lineup builder
+
+Enter a roster of up to 25 players and the slots of your league, and the page fills in the best legal lineup for the week, with reasons for the closest calls. It uses the start/sit projections, no AI, and saves nothing on the server.
+
+- Players who are on a bye, ruled out or already playing are never put in. Players who haven't been playing lately only start if nobody else fits.
+- Among running backs, receivers and tight ends, the latest game goes to the flex slot, so there is still someone to swap in late.
+- Players marked as already started keep their place, and count with the points they scored once results are loaded.
+
+**Report card.** For every finished week of the season it shows what three lineups from that roster would have scored: this builder's, one by season average, and the best one possible. The first two only use what was known before the week. Players listed as Out or Doubtful are left out of all three. Anyone else who sat out can still be chosen, and then counts zero, because that wasn't known in advance. The data doesn't say when a player went on the reserve list, so that counts as a surprise too. Projections are only stored for past weeks a player took part in; for other weeks his latest earlier projection stands in. Like the accuracy tests, it uses final betting lines.
+
 ## Before Going Public
 
 Set these in `.env` or your host's settings. `.env.example` explains each one.

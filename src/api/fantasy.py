@@ -8,14 +8,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.api import limits
 from src.db.models import FantasyFormula, FantasyPlayer
 from src.db.session import get_db
-from src.fantasy import chat, lookups, picks
+from src.fantasy import chat, lineup, lookups, picks
 from src.fantasy.scoring import Scoring
 
 logger = logging.getLogger(__name__)
@@ -24,10 +24,15 @@ NOT_LOADED = "Start/sit data hasn't been loaded on this site yet."
 UNKNOWN_PLAYER = "We don't have data for one of those players."
 NO_KEY = "AI answers aren't set up on this site. Picks still work without them."
 
+TOO_LARGE = "That request is too large. Send up to 25 players."
+LINEUP_BYTES = 10_000  # a full roster takes about 1,500
+
 WHAT_TO_FIX = {
     "week": "Choose a week from 1 to 18.",
     "scoring": "Choose PPR, half PPR or standard scoring.",
     "question": "Write a question of up to 300 characters.",
+    "slots": "Choose up to 2 QB, 4 RB, 5 WR, 3 TE, 4 flex and 2 superflex slots, and at least one slot in all.",
+    "started": "Only players on this roster can already be in the lineup.",
     "history": "This conversation is too long to continue. Start a new one.",
 }
 
@@ -35,10 +40,30 @@ WHAT_TO_FIX = {
 def _what_to_fix(error: RequestValidationError, path: str) -> str:
     fields = [part for problem in error.errors() for part in problem["loc"] if isinstance(part, str)]
     if "player_ids" in fields:
+        if path.startswith(f"{router.prefix}/lineup"):
+            return "Choose 1 to 25 different players."
         return "Choose up to 4 different players." if path.endswith("/ask") else "Choose 2 to 4 different players."
     # A bad history item also has a field called "question", so the outer field is checked first.
     field = next((name for name in ("history", *WHAT_TO_FIX) if name in fields), None)
     return WHAT_TO_FIX.get(field, "Something in that request wasn't filled in correctly.")
+
+
+def _at_most(request: Request, limit: int) -> Request:
+    """The same request, refused before it is read or parsed if its body is larger than the limit."""
+    length = request.headers.get("content-length", "")
+    if length.isdecimal() and int(length) > limit:
+        raise HTTPException(status_code=413, detail=TOO_LARGE)
+    left = limit
+
+    async def receive():  # a body sent in chunks does not say how long it is
+        nonlocal left
+        message = await request.receive()
+        left -= len(message.get("body", b""))
+        if left < 0:
+            raise HTTPException(status_code=413, detail=TOO_LARGE)
+        return message
+
+    return Request(request.scope, receive)
 
 
 class PlainErrorRoute(APIRoute):
@@ -49,6 +74,8 @@ class PlainErrorRoute(APIRoute):
 
         async def handler(request: Request):
             try:
+                if self.path.startswith(f"{router.prefix}/lineup"):
+                    request = _at_most(request, LINEUP_BYTES)
                 return await handle(request)
             except RequestValidationError as error:
                 status, detail = 422, _what_to_fix(error, self.path)
@@ -76,17 +103,18 @@ PlayerId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,20}$")]
 Question = Annotated[str, BeforeValidator(_one_line), StringConstraints(min_length=1, max_length=300)]
 
 
+def _different(ids: List[str]) -> List[str]:
+    if len(set(ids)) != len(ids):
+        raise ValueError("the same player twice")
+    return ids
+
+
 class PickRequest(BaseModel):
     player_ids: List[PlayerId] = Field(min_length=2, max_length=4)
     week: Optional[int] = Field(default=None, ge=1, le=18)
     scoring: Scoring = "ppr"
 
-    @field_validator("player_ids")
-    @classmethod
-    def different(cls, ids):
-        if len(set(ids)) != len(ids):
-            raise ValueError("the same player twice")
-        return ids
+    different = field_validator("player_ids")(_different)
 
 
 class Exchange(BaseModel):
@@ -98,6 +126,44 @@ class AskRequest(PickRequest):
     player_ids: List[PlayerId] = Field(default=[], max_length=4)
     question: Question
     history: List[Exchange] = Field(default=[], max_length=3)
+
+
+class Slots(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a kicker slot must not be ignored silently
+
+    QB: int = Field(default=1, ge=0, le=2)
+    RB: int = Field(default=2, ge=0, le=4)
+    WR: int = Field(default=2, ge=0, le=5)
+    TE: int = Field(default=1, ge=0, le=3)
+    FLEX: int = Field(default=1, ge=0, le=4)
+    SUPERFLEX: int = Field(default=0, ge=0, le=2)
+
+    @model_validator(mode="after")
+    def at_least_one(self):
+        if not any(self.model_dump().values()):
+            raise ValueError("no slots")
+        return self
+
+
+class RosterRequest(BaseModel):
+    player_ids: List[PlayerId] = Field(min_length=1, max_length=25)
+    scoring: Scoring = "ppr"
+    slots: Slots = Slots()
+
+    different = field_validator("player_ids")(_different)
+
+
+class LineupRequest(RosterRequest):
+    week: Optional[int] = Field(default=None, ge=1, le=18)
+    started: List[PlayerId] = Field(default=[], max_length=25)
+
+    @field_validator("started")
+    @classmethod
+    def on_the_roster(cls, started, info):
+        # A roster that is wrong itself is reported on its own.
+        if not set(started) <= set(info.data.get("player_ids", started)):
+            raise ValueError("not on the roster")
+        return started
 
 
 def _choose_week(db: Session, week: Optional[int], now: datetime) -> int:
@@ -170,6 +236,19 @@ def post_pick(body: PickRequest, request: Request, db: Session = Depends(get_db)
             db.rollback()
             logger.warning("Could not save a pick (%s)", type(error).__name__)
     return pick
+
+
+@router.post("/lineup", dependencies=[Depends(limits.own_pages_only)])
+def post_lineup(body: LineupRequest, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
+    try:
+        return lineup.build(db, body.player_ids, body.week, body.scoring, body.slots.model_dump(), body.started, now)
+    except lineup.UnknownWeek as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/lineup/history", dependencies=[Depends(limits.own_pages_only)])
+def post_lineup_history(body: RosterRequest, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
+    return lineup.report_card(db, body.player_ids, body.scoring, body.slots.model_dump(), now)
 
 
 @router.post("/ask", dependencies=[Depends(limits.own_pages_only)])
