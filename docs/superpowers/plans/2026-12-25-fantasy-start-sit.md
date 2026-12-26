@@ -1,6 +1,6 @@
 # Fantasy Start/Sit Implementation Plan
 
-> **For agentic workers:** execute inline with superpowers:executing-plans, one task at a time.
+> **For agentic workers:** tasks 2 to 6 run in parallel, one agent each, against the Contracts section. The lead integrates, commits and reviews.
 
 **Goal:** A public Start/Sit page that picks which fantasy player to start, explains why, and answers questions using only numbers from the database.
 
@@ -56,3 +56,121 @@ Each task: write the failing test, run it, implement, run it again, commit.
 - [ ] **6. Page.** Tests: pick from the URL; excluded player; ask, limit reached and no key. Screenshots at desktop and phone sizes.
 - [ ] **7. Fifty questions.** Run the design's 50-question set with a scripted model that also invents numbers, on real data. Real Gemini needs a key and is run by the owner.
 - [ ] **8. README, full test run, pull request.**
+
+## Contracts
+
+Parallel work meets only here. Names and shapes are fixed; ask the lead before changing one.
+
+### Python
+
+```python
+# src/fantasy/formula.py            (agent: formula)
+@dataclass
+class Result: projections: pd.DataFrame; accuracy: dict
+def run(weeks, games, players, scoring: str) -> Result
+#   projections: columns of FantasyProjection for every week of the latest season (played weeks: those who
+#   played; other weeks: everyone in `players` whose last_season is the latest or the one before and whose team has a game).
+#   accuracy: the Accuracy object below.
+def label_for(gap: float) -> str     # "Toss-up" | "Lean" | "Good" | "Strong"
+
+# src/fantasy/ingest.py             (agent: formula)
+def save(db, sources) -> None        # replaces the given seasons and all projections in one transaction
+def main(argv=None) -> None          # python -m src.fantasy.ingest [seasons]; default 2022 to 2026
+
+# src/fantasy/picks.py              (agent: picks)
+class NotLoaded(Exception)           # no projections, or the tables do not exist
+class UnknownPlayer(Exception)
+def current_week(db, now) -> tuple[int, int]            # latest season; first week with a game not yet kicked off, else its last week
+def weeks(db, now) -> list[dict]                        # [{"week": 4, "upcoming": False}, ...] weeks that have projections
+def make_pick(db, player_ids, week, scoring, now) -> dict       # the Pick object below; never writes
+def save_pick(db, pick: dict, now) -> bool              # False if not allowed (a game started, fewer than two candidates)
+def track_record(db, scoring) -> dict                   # the TrackRecord object below
+
+# src/fantasy/lookups.py            (agent: lookups)
+@dataclass(frozen=True)
+class Context: season: int; week: int; scoring: str; player_ids: tuple[str, ...]; now: datetime
+class LookupFailed(Exception)        # message is safe to show to the model and the visitor
+DECLARATIONS: list[dict]             # Gemini functionDeclarations, one per lookup
+def run(db, name: str, args: dict, ctx: Context) -> dict        # a Table; raises LookupFailed
+
+# src/fantasy/chat.py               (agent: chat)
+class ChatUnavailable(Exception)
+def configured() -> bool             # a real GEMINI_API_KEY is set
+def answer(db, question, ctx, history, transport: httpx.BaseTransport | None = None) -> dict   # Answer without questions_left
+
+# src/api/limits.py                 (agent: chat)
+def spend(db, request, kind: Literal["question", "report"]) -> int   # what is left; raises HTTPException 429
+def left(db, request, kind) -> int
+```
+
+All datetimes are UTC without a timezone. `now` is always passed in below the route layer. Percentages are 0 to 100.
+
+### JSON
+
+```ts
+type Scoring = "ppr" | "half" | "standard"
+type Label = "Toss-up" | "Lean" | "Good" | "Strong"
+
+// percentages of pairs where the choice outscored the other player
+interface Accuracy {
+  seasons: number[]; pairs: number; close_pairs: number
+  formula: number; average: number; formula_close: number; average_close: number
+  labels: Record<Label, number>
+  by_season: Record<string, { formula_close: number; average_close: number; labels: Record<Label, number> }>
+}
+
+// GET /api/fantasy/status   (200 with loaded:false and nulls when there is no data)
+interface Status {
+  loaded: boolean; season: number | null; week: number | null
+  weeks: { week: number; upcoming: boolean }[]
+  updated_at: string | null                       // "2026-12-26T02:00:00Z"
+  questions: { enabled: boolean; left: number; limit: number }
+}
+// GET /api/fantasy/players  -> players who played this season or last, by name
+interface Players { players: { player_id: string; player_name: string; position: string; team: string }[] }
+
+// POST /api/fantasy/pick  { player_ids: string[2..4], week: number | null, scoring: Scoring }
+interface Pick {
+  season: number; week: number; scoring: Scoring; upcoming: boolean
+  pick: string | null; runner_up: string | null   // player ids; runner_up null when only one can play
+  label: Label | null; chance: number | null      // null when there is nobody to compare with, or too little data
+  headline: string                                // "Start Ja'Marr Chase"
+  reasons: string[]; other_side: string[]; would_change: string[]   // plain sentences, at most 3 each
+  players: {
+    player_id: string; player_name: string; position: string; team: string | null
+    opponent: string | null; home: boolean | null; kickoff: string | null
+    points: number | null; season_average: number | null
+    status: "ok" | "bye" | "out" | "started" | "no_data"
+    note: string | null                           // "Ruled out (ankle)", "Questionable (knee)", "On a bye"
+    actual: number | null                         // fantasy points scored, once played
+  }[]                                             // best first, unavailable players last
+}
+
+// POST /api/fantasy/ask  { question: string (1..300), player_ids: string[0..4], week, scoring, history: {question, answer}[0..3] }
+interface Table { title: string; columns: string[]; rows: (string | number | null)[][]; note: string | null }
+interface Answer {
+  kind: "answer" | "numbers" | "cannot"
+  answer: string | null                           // set for "answer": plain text, no markdown
+  message: string | null                          // set for "numbers" and "cannot"
+  sources: Table[]                                // the lookups used, in order
+  questions_left: number
+}
+
+// GET /api/fantasy/track-record?scoring=ppr
+interface TrackRecord {
+  scoring: Scoring; accuracy: Accuracy
+  graded: number; formula_right: number; average_right: number; waiting: number
+  picks: { season: number; week: number; pick: string; over: string; label: Label   // names; newest first, at most 20
+           pick_points: number | null; over_points: number | null; right: boolean | null }[]
+}
+```
+
+Errors are `{"detail": "a sentence for the visitor"}`: 404 unknown player or week, 422 bad input, 429 limit reached, 503 not loaded or Gemini unavailable.
+
+### Rules for picks
+
+- `out`: game status Out or Doubtful for that week (Doubtful players took the field in 1 of 230 cases since 2022), or a roster status of reserve, unable to perform, cut or retired. `bye`: the team has no game. `started`: kicked off, in a week that still has games to come. `no_data`: no projection.
+- Questionable stays a candidate with a note; 61% of Questionable players have played since 2022.
+- Compare with `points` only when every candidate has it, otherwise `points_without_lines` for all.
+- Fewer than 3 games this season for either of the top two: no `chance`, and the label is at most Lean.
+- A week that is fully played is a replay: nobody is `started`, and `actual` is filled in.
