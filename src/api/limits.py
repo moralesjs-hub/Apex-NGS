@@ -124,7 +124,8 @@ def from_this_network(request: Request) -> bool:
     """True if the request comes from this computer or its private network, Docker's included.
 
     Behind a proxy everyone arrives from a private address. So every address the proxies report has to be private too,
-    and the site must have been opened by a local name, which catches a proxy that reports nothing.
+    and the site must have been opened by a local name. That is not proof: a caller can invent the Host header, and some
+    proxies replace it. A public site has to set ADMIN_TOKEN.
     """
     hops = _hops(request)
     if len(hops) < _setting("TRUSTED_PROXIES", 0) or {"forwarded", "x-real-ip"} & set(request.headers):
@@ -264,6 +265,12 @@ def spend(db: Session, request: Request, kind: Kind, amount: int = 1) -> int:
         return mine, everyone
 
     mine, everyone = _with_table(db, take)
+    if amount > min(most, site_most):
+        raise HTTPException(
+            status_code=429,
+            detail=f"This counts as {amount} AI requests, more than this site allows in a day. "
+                   "The site's owner can raise the limits.",
+        )
     if amount > 1 and (mine is None or everyone is None):
         raise HTTPException(
             status_code=429,

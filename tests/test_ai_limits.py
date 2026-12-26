@@ -316,3 +316,10 @@ def test_nothing_is_counted_without_a_key(client, two_seasons, monkeypatch, key)
     monkeypatch.setattr(main, "get_agent", lambda: CountingAgent(api_key=key))
     assert client.post("/api/scout/receiver/wr1").status_code == 200
     assert counts(two_seasons) == {}
+
+
+def test_a_charge_above_the_daily_limit_does_not_say_to_wait(db, monkeypatch):
+    monkeypatch.setenv("AI_REPORTS_PER_VISITOR", "5")
+    with pytest.raises(HTTPException) as error:
+        limits.spend(db, visitor(), "report", 10)
+    assert "more than this site allows in a day" in error.value.detail

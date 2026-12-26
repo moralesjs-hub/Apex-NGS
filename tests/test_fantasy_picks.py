@@ -437,6 +437,21 @@ def test_a_starting_quarterback_back_from_one_missed_game_is_not_flagged(league)
     assert league.pick("star", "other")["pick"] == "other"
 
 
+def test_a_starting_quarterback_who_left_his_last_game_early_is_not_flagged_once_he_practices_in_full(league):
+    quarterback(league, "star", "Star Starter", 25.0, {1: 30, 2: 30, 3: 30, 4: 5})
+    quarterback(league, "sub", "Sub Guy", 10.0, {4: 25})
+    quarterback(league, "other", "Other Guy", 15.0, {1: 30, 2: 30, 3: 30, 4: 30}, team="CIN")
+    flagged = league.pick("star", "other")
+    assert flagged["pick"] == "other"
+    assert "below players with a steadier job" in flagged["notice"]
+    assert "can't tell who will start" in flagged["notice"]
+
+    league.add(FantasyInjury(player_id="star", season=SEASON, week=WEEK, injury="Elbow",
+                             practice="Full Participation in Practice"))
+    league.db.commit()
+    assert (league.pick("star", "other")["pick"], league.pick("star", "other")["notice"]) == ("star", None)
+
+
 def test_a_replay_does_not_warn_about_who_had_been_playing(pair):
     pair.player("back", "Back Again", 25.0, weeks=(1, 2, 3))
     for row in pair.db.query(FantasyWeek).filter_by(player_id="back", week=3):

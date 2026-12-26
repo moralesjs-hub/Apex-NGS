@@ -74,6 +74,7 @@ class Candidate:
     note: Optional[str] = None
     risk: Optional[Tuple[str, str]] = None  # why he might not play after all, and what would settle it
     idle: Optional[str] = None  # why he cannot be counted on to play, such as "has not played since week 8"
+    lost_job: bool = False  # he did play last time, but behind another quarterback
     instead: Optional[str] = None  # who has been playing in his place, for a quarterback
     points: Optional[float] = None
 
@@ -324,6 +325,7 @@ def _set_idle(entry: Candidate, calendar: Calendar, week: int, passers: Passers)
         passer = passers.get((team, latest))
         if passer and passer[0] != entry.player.player_id and not _is_back(entry, last, latest, passers):
             entry.idle = f"{'did not play' if missed else 'was not the main quarterback'} in week {latest}"
+            entry.lost_job = not missed
     if entry.idle is None:
         return
     if quarterback:
@@ -337,13 +339,13 @@ def _set_idle(entry: Candidate, calendar: Calendar, week: int, passers: Passers)
 
 
 def _is_back(entry: Candidate, last: Optional[FantasyWeek], missed: int, passers: Passers) -> bool:
-    """A starting quarterback who sat out one game hurt and has practiced in full since."""
+    """The usual starter who missed or left one game hurt and has practiced in full since."""
     report = entry.latest_report
-    return (
-        last is not None and passers.get((last.team, last.week), ("",))[0] == entry.player.player_id
-        and entry.missed is not None and entry.missed.week == missed
-        and report.week > missed and not report.game_status and (report.practice or "").startswith("Full")
-    )
+    if last is None or report is None or report.week <= missed or report.game_status:
+        return False
+    before = [passer for (team, week), (passer, _) in passers.items() if team == last.team and week < missed]
+    usual = before.count(entry.player.player_id) * 2 > len(before)
+    return usual and (report.practice or "").startswith("Full")
 
 
 def _load(db: Session, player_ids: Sequence[str], calendar: Calendar, week: int, scoring: str,
@@ -734,7 +736,8 @@ def _idle_warning(able: Sequence[Candidate]) -> Optional[str]:
     else:
         text = _list([f"{entry.player.player_name} {entry.idle}" for entry in idle])
     if len(idle) < len(able):
-        return f"{text}, so {'he ranks' if len(idle) == 1 else 'they rank'} below players who have been playing"
+        steady = "with a steadier job" if any(entry.lost_job for entry in idle) else "who have been playing"
+        return f"{text}, so {'he ranks' if len(idle) == 1 else 'they rank'} below players {steady}"
     return f"{text}, so check that {'he' if len(idle) == 1 else 'the one you start'} is playing"
 
 
@@ -755,7 +758,8 @@ def _untested(able: Sequence[Candidate], week: int, replay: bool, up_to_date: bo
     if not up_to_date:
         tests.append("always had the results of every earlier week")
     if any(entry.idle for entry in able):
-        tests.append("only cover players who took the field")
+        tests.append("can't tell who will start" if any(entry.lost_job for entry in able)
+                     else "only cover players who took the field")
     if len(able) > 2:
         tests.append("compare two players at a time")
     if week > LAST_TEST_WEEK:

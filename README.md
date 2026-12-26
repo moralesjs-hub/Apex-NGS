@@ -116,6 +116,7 @@ Set these in `.env` or your host's settings. `.env.example` explains each one.
 - `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
 - `ADMIN_TOKEN`: stops visitors from rebuilding the search index. The index buttons then stop working; use `python seed_index.py`.
 - `TRUSTED_PROXIES`: 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
-- `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take up to 5 Gemini calls, so also set a spending limit in your Google account.
+- `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
+- `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
 
-Don't expose the Streamlit dashboard on port 8501. It calls the API from the server, so all its visitors share one limit and count as local. Start `uvicorn` with `--no-access-log`, as the Docker image does, to keep visitor addresses out of the logs. Any visitor can still replace a saved scouting report by generating a new one.
+Don't expose the Streamlit dashboard on port 8501. It calls the API from the server, so all its visitors share one limit and count as local. Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs. Any visitor can still replace a saved scouting report by generating a new one.

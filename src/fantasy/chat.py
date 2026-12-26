@@ -210,6 +210,8 @@ BEHIND_BY = re.compile(
     rf"|behind|(?:fewer|less|lower|worse) than) (?P<other>{NAME})"
 )
 BEATS_BY = re.compile(rf"\b(?:beats|edges|tops|leads|outscores) (?P<other>{NAME}) by $")
+FAVORED_BY = re.compile(rf"(?P<ahead>{NAME})[^\d.;]{{0,30}}?\b(?:favored|ahead|leads?|wins?|up) by $")
+AVERAGED = re.compile(r"\baverag(?:es|ed|ing) (?:about |around |only |just )?$", re.IGNORECASE)
 LOSING = re.compile(r"\b(?:trail\w*|behind|less|fewer|lower|worse|below|lag\w*|under|sit|bench)\b", re.IGNORECASE)
 NOT_THAT_WEEK = re.compile(r"\b(?:since|after|through|before|until|by|into|from|entering|past)(?: \w+)? $", re.IGNORECASE)
 
@@ -546,8 +548,11 @@ def _named_weeks(text: str, claims: List[Claim], number: Claim) -> set:
 
 def _wrong_way(text: str, claim: Claim, facts: List[Fact], names: _Names) -> bool:
     """True if the gap to the best pick is told the wrong way round, as in "Mayfield is 3.0 points ahead of Lawrence"."""
-    match = BEHIND_BY.match(text, claim.end) or BEATS_BY.search(text[:claim.start])
     trailing = [fact.owners for fact in facts if "behind" in fact.units and fact.value and _same(claim, fact)]
+    favored = FAVORED_BY.search(text[:claim.start])
+    if favored and len(re.findall(NAME, text[:claim.start])) == 1:
+        return any(owners & names.who(favored["ahead"]) for owners in trailing)
+    match = BEHIND_BY.match(text, claim.end) or BEATS_BY.search(text[:claim.start])
     if not match or not trailing:
         return False
     other = names.who(match["other"])
@@ -571,7 +576,7 @@ def _problems(text: str, tables: List[dict], ctx: lookups.Context, names: _Names
     listed = {len(table["rows"]) for table in tables if "Player" in table["columns"]}
     missing, misplaced = [], []
 
-    def check(claim: Claim, owners: FrozenSet[str], weeks: set) -> None:
+    def check(claim: Claim, owners: FrozenSet[str], weeks: set, averaged: bool = False) -> None:
         # The season and week are known, but only as a season and a week.
         if (claim.unit, claim.value) == ("week", ctx.week) or claim.shown == str(ctx.season):
             return
@@ -590,7 +595,9 @@ def _problems(text: str, tables: List[dict], ctx: lookups.Context, names: _Names
                 missing.append(claim.shown)
             return
         found = [fact for fact in found if not owners or not fact.owners or fact.owners & owners]
-        if not found:
+        if averaged and found and all(fact.week is not None for fact in found):
+            misplaced.append(f"{claim.shown} is from one game, not an average")
+        elif not found:
             misplaced.append(f"{claim.shown} is not a number for {' or '.join(sorted(owners))}")
         elif weeks and all(fact.week and fact.week not in weeks and weeks & fact.weeks for fact in found):
             misplaced.append(f"{claim.shown} is not from week {min(weeks)}")
@@ -603,7 +610,8 @@ def _problems(text: str, tables: List[dict], ctx: lookups.Context, names: _Names
             if claim.unit in ("week", "time"):
                 check(claim, NOBODY, set())
             elif not (claim.unit == "games" and _part_of_the_games(sentence, claim, facts)):
-                check(claim, owner, _named_weeks(sentence, claims, claim))
+                averaged = bool(AVERAGED.search(sentence[:claim.start]))
+                check(claim, owner, _named_weeks(sentence, claims, claim), averaged)
                 if _wrong_way(sentence, claim, facts, names):
                     misplaced.append(f"the {claim.shown} is the other way round")
 

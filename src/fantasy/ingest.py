@@ -73,6 +73,13 @@ def _refuse_to_empty(db: Session, fresh: Dict[type, pd.DataFrame], seasons: Sequ
         if lost:
             raise formula.NotEnoughData(f"The download has no {what} for {', '.join(map(str, lost))}, but the database "
                                         "does. Nothing was changed. Try again later.")
+    stored = select(FantasyWeek.season, FantasyWeek.week).where(FantasyWeek.season.in_(seasons)).distinct()
+    weeks = fresh[FantasyWeek]
+    lost = sorted({tuple(row) for row in db.execute(stored)} - set(zip(weeks.season, weeks.week)))
+    if lost:
+        named = ", ".join(f"week {week} of {season}" for season, week in lost[:3])
+        raise formula.NotEnoughData(f"The download is missing statistics that the database has, such as {named}. "
+                                    "Nothing was changed. Try again later.")
 
 
 def _merge_players(db: Session, fresh: pd.DataFrame, weeks: pd.DataFrame) -> pd.DataFrame:

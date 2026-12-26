@@ -138,6 +138,18 @@ def test_snaps_without_any_statistics_do_not_replace_stored_rows(db):
     assert contents(db) == before
 
 
+def test_a_download_that_lost_a_stored_week_is_refused(db):
+    data = league()
+    ingest.save(db, data)
+    before = contents(db)
+    last = data.weeks[data.weeks.season == 2024].week.max()
+    data.weeks = data.weeks[(data.weeks.season != 2024) | (data.weeks.week != last)]
+    with pytest.raises(formula.NotEnoughData, match=f"week {last} of 2024"):
+        ingest.save(db, data)
+
+    assert contents(db) == before
+
+
 def test_a_first_load_without_any_statistics_is_refused(db):
     data = league()
     with pytest.raises(formula.NotEnoughData):
