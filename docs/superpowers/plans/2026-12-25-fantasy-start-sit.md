@@ -135,6 +135,7 @@ interface Pick {
   pick: string | null; runner_up: string | null   // player ids; runner_up null when only one can play
   label: Label | null; chance: number | null      // null when there is nobody to compare with, or too little data
   headline: string                                // "Start Ja'Marr Chase"
+  notice: string | null                           // why there is no percentage, or why to be careful; shown next to the headline
   reasons: string[]; other_side: string[]; would_change: string[]   // plain sentences, at most 3 each
   players: {
     player_id: string; player_name: string; position: string; team: string | null
@@ -174,3 +175,13 @@ Errors are `{"detail": "a sentence for the visitor"}`: 404 unknown player or wee
 - Compare with `points` only when every candidate has it, otherwise `points_without_lines` for all.
 - Fewer than 3 games this season for either of the top two: no `chance`, and the label is at most Lean.
 - A week that is fully played is a replay: nobody is `started`, and `actual` is filled in.
+
+### Changes after review
+
+- `chance` is only given when it was measured for that case: two candidates, weeks up to 17, both with 3 or more games this season, both playing lately, and data that is up to date. Otherwise it is null and `notice` says why in one or two sentences. The page shows `notice` and never makes up its own reason.
+- **Not playing lately:** outside replays, a candidate who took no snap in his team's last two or more games stays `ok` with the note "Has not played since week N" (or "Has not played this season"), and ranks below every candidate who has been playing. If that decides the pick, `label` and `chance` are null.
+- **Old data:** an earlier week of the season has kicked off but its results are not loaded. `notice` says so.
+- With three or four players, right and wrong mean "against the runner-up", on the page and in the track record.
+- `lookups.py` uses the defense ranking and the replay rule from `picks.py` (`defense_ranks`, `is_replay`), so page and chat cannot disagree.
+- A question is refunded only if Gemini never returned a reply. At most 8 questions run at once; the ninth gets a 503 before anything is spent.
+- Stored questions are deleted after 90 days.
