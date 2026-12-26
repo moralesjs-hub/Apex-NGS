@@ -3,8 +3,9 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
-from src.agents.scouting_writer import ScoutingAgent
+from src.agents.scouting_writer import FALLBACK_MODEL, PRIMARY_MODEL, ScoutingAgent
 from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
@@ -12,8 +13,10 @@ from src.analytics.metrics import (
     calculate_qb_pressure_profile,
     calculate_receiver_efficiency,
     find_player_record,
+    find_weekly_trend,
     latest_season,
 )
+from src.api.web import mount_web
 from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
 from src.services.pdf_report import generate_scouting_pdf
@@ -54,6 +57,25 @@ class SearchQuery(BaseModel):
 @app.get("/health")
 def health_check():
     return {"status": "online", "system": "Apex-NGS Core"}
+
+
+@app.get("/api/system/status")
+def system_status(db: Session = Depends(get_db)):
+    """What is loaded and configured, so the web app can explain a missing feature."""
+    indexed = (
+        db.query(ScoutingDossier.season, func.count(ScoutingDossier.id))
+        .filter(ScoutingDossier.embedding.is_not(None))
+        .group_by(ScoutingDossier.season)
+        .all()
+    )
+    return {
+        "seasons": available_seasons(db),
+        "indexed_dossiers": {str(season): count for season, count in indexed},
+        # .env.example ships a placeholder, which is not a key.
+        "gemini_configured": get_agent().api_key not in (None, "", "your_gemini_api_key_here"),
+        "primary_model": PRIMARY_MODEL,
+        "fallback_model": FALLBACK_MODEL,
+    }
 
 
 @app.get("/api/analytics/seasons")
@@ -131,6 +153,13 @@ def get_player_percentiles(player_id: str, season: Optional[int] = None, db: Ses
     raise HTTPException(status_code=404, detail="Player not found in active cohort.")
 
 
+@app.get("/api/analytics/player-trend/{player_id}")
+def get_player_trend(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+    """Week-by-week metrics. Weeks below the Next Gen Stats volume cutoff are absent, not zero."""
+    season = season if season is not None else latest_season(db)
+    return {"player_id": player_id, "season": season, "weeks": find_weekly_trend(db, player_id, season)}
+
+
 @app.get("/api/analytics/matchup-simulation/{player_id}")
 def get_matchup_simulation(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Simulates coverage scheme matchup metrics for a receiver."""
@@ -192,6 +221,23 @@ def export_scouting_packet_pdf(player_id: str, season: Optional[int] = None, db:
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+
+@app.get("/api/scout/dossier/{player_id}")
+def get_saved_dossier(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+    """The dossier already saved for a player, without generating one. `dossier` is null if there is none."""
+    season = season if season is not None else latest_season(db)
+    saved = (
+        db.query(ScoutingDossier)
+        .filter(ScoutingDossier.player_id == player_id, ScoutingDossier.season == season)
+        .first()
+    )
+    return {
+        "player_id": player_id,
+        "season": season,
+        "dossier": saved.dossier_text if saved else None,
+        "indexed": saved is not None and saved.embedding is not None,
+    }
 
 
 @app.post("/api/scout/receiver/{player_id}", response_model=DossierResponse)
@@ -398,3 +444,6 @@ def semantic_search(payload: SearchQuery, db: Session = Depends(get_db)):
         })
 
     return {"results": results, "total_indexed": total_indexed}
+
+
+mount_web(app)

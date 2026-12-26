@@ -1,0 +1,72 @@
+import type { ReactNode } from "react";
+import { NavLink, Route, Routes } from "react-router";
+import { useSeasons } from "./api";
+import { SeasonContext, useScreenLink, useUrlState } from "./state";
+import { Compare } from "./screens/Compare";
+import { Coverage } from "./screens/Coverage";
+import { Quarterbacks } from "./screens/Quarterbacks";
+import { Receivers } from "./screens/Receivers";
+import { Search } from "./screens/Search";
+import { Status } from "./screens/Status";
+import { Message } from "./ui/Message";
+
+const SCREENS: { path: string; label: string; element: ReactNode }[] = [
+  { path: "/", label: "Receivers", element: <Receivers /> },
+  { path: "/quarterbacks", label: "Quarterbacks", element: <Quarterbacks /> },
+  { path: "/compare", label: "Compare", element: <Compare /> },
+  { path: "/coverage", label: "Coverage", element: <Coverage /> },
+  { path: "/search", label: "Search", element: <Search /> },
+  { path: "/status", label: "Status", element: <Status /> },
+];
+
+export function App() {
+  const seasons = useSeasons();
+  const { get, set } = useUrlState();
+  const link = useScreenLink();
+
+  const loaded = seasons.data?.seasons ?? [];
+  const asked = Number(get("season"));
+  const season = loaded.includes(asked) ? asked : (seasons.data?.default ?? null);
+
+  return (
+    <>
+      <header className="topbar">
+        <NavLink to={link("/")} className="brand" aria-label="Apex-NGS home">Apex-NGS</NavLink>
+        <nav aria-label="Screens">
+          {SCREENS.map((s) => (
+            <NavLink key={s.path} to={link(s.path)} end>{s.label}</NavLink>
+          ))}
+        </nav>
+        {season !== null && (
+          <div className="segmented" role="group" aria-label="Season">
+            {loaded.map((year) => (
+              <button key={year} type="button" aria-pressed={year === season} onClick={() => set({ season: year })}>
+                {year}
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+      <main>
+        {seasons.isPending ? (
+          <Message title="Loading seasons" busy />
+        ) : seasons.isError ? (
+          <Message title={seasons.error.message} onRetry={() => void seasons.refetch()}>
+            Start the API with <code>uvicorn src.api.main:app --port 8000</code>, then try again.
+          </Message>
+        ) : season === null ? (
+          <Message title="No data loaded yet" onRetry={() => void seasons.refetch()}>
+            Load it with <code>python -m src.ingestion.ngs_loader</code>, then check again.
+          </Message>
+        ) : (
+          <SeasonContext value={season}>
+            <Routes>
+              {SCREENS.map((s) => <Route key={s.path} path={s.path} element={s.element} />)}
+              <Route path="*" element={<Message title="There is no page here">Pick a screen from the menu above.</Message>} />
+            </Routes>
+          </SeasonContext>
+        )}
+      </main>
+    </>
+  );
+}

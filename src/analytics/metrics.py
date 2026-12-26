@@ -33,6 +33,31 @@ def find_player_record(
     )
 
 
+def find_weekly_trend(db: Session, player_id: str, season: Optional[int]) -> List[Dict[str, Any]]:
+    """A player's weekly rows in week order, without the season total. Empty if the player has none."""
+    fields = {
+        NGSRecipientMetric: {
+            "targets": "targets", "separation": "avg_separation", "cushion": "avg_cushion",
+        },
+        NGSPassingMetric: {
+            "attempts": "attempts", "time_to_throw": "avg_time_to_throw", "passer_rating": "passer_rating",
+        },
+    }
+    for model, columns in fields.items():
+        rows = (
+            db.query(model)
+            .filter(model.player_id == player_id, model.season == season, model.week > 0)
+            .order_by(model.week)
+            .all()
+        )
+        if rows:
+            return [
+                {"week": row.week, **{name: getattr(row, column) for name, column in columns.items()}}
+                for row in rows
+            ]
+    return []
+
+
 def calculate_receiver_efficiency(
     db: Session, min_targets: int = 15, season: Optional[int] = None
 ) -> List[Dict[str, Any]]:

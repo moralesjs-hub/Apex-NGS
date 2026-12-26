@@ -5,3 +5,5 @@ __pycache__/
 *.pyc
 *.pem
 test_dossier.pdf
+web/node_modules/
+web/dist/

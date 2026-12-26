@@ -1,0 +1,165 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+
+export interface Receiver {
+  player_id: string;
+  player_name: string;
+  team: string;
+  season: number;
+  targets: number;
+  receptions: number;
+  cushion: number;
+  separation: number;
+  catch_pct: number;
+  air_yards: number;
+  route_separation_index: number;
+  cushion_delta: number;
+}
+
+export interface Quarterback {
+  player_id: string;
+  player_name: string;
+  team: string;
+  season: number;
+  attempts: number;
+  time_to_throw: number;
+  aggressiveness: number;
+  cpoe: number;
+  passer_rating: number;
+  pressure_risk_index: number;
+}
+
+export type Player = Pick<Receiver, "player_id" | "player_name" | "team">;
+
+export interface Percentiles extends Player {
+  position: "WR/TE" | "QB";
+  /** Labels, in the same order as `keys`. */
+  categories: string[];
+  keys: string[];
+  /** 0 to 100, by key. */
+  percentiles: Record<string, number>;
+  raw: Record<string, number | string>;
+}
+
+export interface Scheme {
+  scheme: string;
+  projected_separation: number;
+  baseline_diff: number;
+  win_rate: number;
+  leverage_rating: "OFFENSIVE ADVANTAGE" | "NEUTRAL" | "DEFENSIVE LOCKDOWN";
+  coaching_mandate: string;
+}
+
+export interface Matchup extends Player {
+  season: number;
+  baseline_separation: number;
+  baseline_cushion: number;
+  air_yards: number;
+  route_separation_index: number;
+  schemes: Scheme[];
+}
+
+/** Weeks below the Next Gen Stats volume cutoff are missing, so week numbers can skip. */
+export interface ReceiverWeek { week: number; targets: number; separation: number | null; cushion: number | null }
+export interface QuarterbackWeek { week: number; attempts: number; time_to_throw: number | null; passer_rating: number | null }
+
+export interface SavedDossier { player_id: string; season: number; dossier: string | null; indexed: boolean }
+export interface GeneratedDossier { player_id: string; player_name: string; position_type: string; dossier: string; indexed: boolean }
+
+export interface SearchMatch { player_id: string; player_name: string; season: number; dossier: string; similarity_score: number }
+export interface SearchResponse { results: SearchMatch[]; total_indexed: number }
+
+export interface SystemStatus {
+  seasons: number[];
+  /** Searchable dossiers by season, keyed by the year as a string. */
+  indexed_dossiers: Record<string, number>;
+  gemini_configured: boolean;
+  primary_model: string;
+  fallback_model: string;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/** Throws ApiError on every failure; status 0 means the API could not be reached or timed out. */
+export async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    const timedOut = err instanceof DOMException && err.name === "TimeoutError";
+    throw new ApiError(timedOut ? "The API took too long to answer." : "Can't reach the API.", 0);
+  }
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => null);
+    const detail = body && typeof body === "object" && "detail" in body ? body.detail : null;
+    throw new ApiError(typeof detail === "string" ? detail : `The API answered with error ${res.status}.`, res.status);
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new ApiError("The API sent an answer that isn't JSON.", res.status);
+  }
+}
+
+export const postJson = <T>(path: string, body?: unknown, timeoutMs?: number) =>
+  request<T>(
+    path,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) },
+    timeoutMs,
+  );
+
+/** Next Gen Stats only lists players above its own volume cutoff, so this loads the whole cohort. */
+const WHOLE_COHORT = 0;
+
+export const pdfUrl = (playerId: string, season: number) =>
+  `/api/scout/export-pdf/${encodeURIComponent(playerId)}?season=${season}`;
+
+export const useSeasons = () =>
+  useQuery({
+    queryKey: ["seasons"],
+    queryFn: () => request<{ seasons: number[]; default: number | null }>("/api/analytics/seasons"),
+  });
+
+export const useReceivers = (season: number) =>
+  useQuery({
+    queryKey: ["receivers", season],
+    queryFn: async () =>
+      (await request<{ data: Receiver[] }>(`/api/analytics/receivers?min_targets=${WHOLE_COHORT}&season=${season}`)).data,
+    placeholderData: keepPreviousData,
+  });
+
+export const useQuarterbacks = (season: number) =>
+  useQuery({
+    queryKey: ["qbs", season],
+    queryFn: async () =>
+      (await request<{ data: Quarterback[] }>(`/api/analytics/qbs?min_attempts=${WHOLE_COHORT}&season=${season}`)).data,
+    placeholderData: keepPreviousData,
+  });
+
+export const usePercentiles = (playerId: string | undefined, season: number) =>
+  useQuery({
+    queryKey: ["percentiles", playerId, season],
+    queryFn: () => request<Percentiles>(`/api/analytics/player-percentiles/${encodeURIComponent(playerId!)}?season=${season}`),
+    enabled: !!playerId,
+  });
+
+export const useMatchup = (playerId: string | undefined, season: number) =>
+  useQuery({
+    queryKey: ["matchup", playerId, season],
+    queryFn: () => request<Matchup>(`/api/analytics/matchup-simulation/${encodeURIComponent(playerId!)}?season=${season}`),
+    enabled: !!playerId,
+  });
+
+export const useTrend = <W extends ReceiverWeek | QuarterbackWeek>(playerId: string | undefined, season: number) =>
+  useQuery({
+    queryKey: ["trend", playerId, season],
+    queryFn: async () =>
+      (await request<{ weeks: W[] }>(`/api/analytics/player-trend/${encodeURIComponent(playerId!)}?season=${season}`)).weeks,
+    enabled: !!playerId,
+  });
+
+export const useStatus = () =>
+  useQuery({ queryKey: ["status"], queryFn: () => request<SystemStatus>("/api/system/status") });
