@@ -171,15 +171,19 @@ def own_pages_only(request: Request) -> None:
         )
 
 
-def owner_only(request: Request) -> None:
-    """Lets in whoever sends ADMIN_TOKEN. Without one set, only this computer and its private network."""
+def is_owner(request: Request) -> bool:
+    """True for whoever sends ADMIN_TOKEN. Without one set, for this computer and its private network."""
     token = os.getenv("ADMIN_TOKEN", "").strip()
     if token:
-        if hmac.compare_digest(request.headers.get("x-admin-token", "").encode(), token.encode()):
-            return
-        detail = "Only the site's owner can do this. Send the ADMIN_TOKEN setting in an X-Admin-Token header."
-    elif from_this_network(request):
+        return hmac.compare_digest(request.headers.get("x-admin-token", "").encode(), token.encode())
+    return from_this_network(request)
+
+
+def owner_only(request: Request) -> None:
+    if is_owner(request):
         return
+    if os.getenv("ADMIN_TOKEN", "").strip():
+        detail = "Only the site's owner can do this. Send the ADMIN_TOKEN setting in an X-Admin-Token header."
     else:
         detail = (
             "This only works from the computer or private network the site runs on. To allow it from elsewhere, set "

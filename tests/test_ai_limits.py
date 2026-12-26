@@ -255,7 +255,7 @@ def test_building_the_index_is_for_the_owner(client, two_seasons, monkeypatch):
 
 
 @pytest.mark.parametrize("local, proxies, host, peer, forwarded", [
-    (True, "0", "127.0.0.1:8000", "127.0.0.1", []),  # Streamlit, or the Vite dev proxy
+    (True, "0", "127.0.0.1:8000", "127.0.0.1", []),  # the Vite dev proxy
     (True, "0", "localhost:8000", "172.18.0.1", []),  # a browser, through Docker
     (True, "0", "192.168.1.20:8000", "192.168.1.31", []),
     (True, "1", "localhost", "172.18.0.1", ["192.168.1.31"]),

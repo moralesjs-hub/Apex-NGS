@@ -35,7 +35,6 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/apex_ngs
     ports:
       - "8000:8000"
-      - "8501:8501"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 15s

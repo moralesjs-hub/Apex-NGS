@@ -11,6 +11,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
+from src.analytics.matchups import ESTIMATE_NOTE
 
 
 def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[str, Any]], dossier_text: str) -> BytesIO:
@@ -136,14 +137,15 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
 
     # Defensive Scheme Vulnerability Matrix
     elements.append(Paragraph("DEFENSIVE SCHEME MATCHUP VULNERABILITY MATRIX", section_heading))
+    elements.append(Paragraph(ESTIMATE_NOTE, body_style))
     elements.append(Spacer(1, 6))
 
     scheme_rows = [
         [
             Paragraph("Coverage Scheme", table_header),
-            Paragraph("Projected Sep", table_header),
+            Paragraph("Est. Sep", table_header),
             Paragraph("Delta", table_header),
-            Paragraph("Win Rate", table_header),
+            Paragraph("Est. Win Rate", table_header),
             Paragraph("Leverage Rating", table_header),
             Paragraph("Secondary Coaching Mandate", table_header),
         ]
