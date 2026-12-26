@@ -1,15 +1,19 @@
 import argparse
+from collections import defaultdict
 from datetime import date
-from typing import List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 import nfl_data_py as nfl
 import pandas as pd
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from src.analytics.metrics import main_team
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.db.session import SessionLocal, init_db
 
 # Add a year here once nflverse publishes it, or pass seasons on the command line.
 DEFAULT_SEASONS = (2024, 2025, 2026)
+OLD_TEAM_CODES = {"LAR": "LA"}  # nflverse has used both for the Rams
+VOLUMES = {NGSRecipientMetric: "targets", NGSPassingMetric: "attempts"}
 LOCK = 20260911  # any number no other program uses for an advisory lock on this database
 
 
@@ -37,6 +41,31 @@ def safe_int(val, default=0):
         return default
 
 
+def _right_teams(model, rows: Sequence[Any]) -> List[str]:
+    """The team each row should have. The source gives season totals (week 0) a player's latest team, even one he
+    joined after that season, so they get the team he had the most targets or attempts for."""
+    teams = [OLD_TEAM_CODES.get(row.team, row.team) for row in rows]
+    weeks = defaultdict(list)
+    for row, team in zip(rows, teams):
+        weeks[row.season, row.player_id].append((row.week, team, getattr(row, VOLUMES[model])))
+    return [
+        (main_team(weeks[row.season, row.player_id]) or team) if row.week == 0 else team
+        for row, team in zip(rows, teams)
+    ]
+
+
+def _correct_teams(model, rows: Sequence[Any]) -> None:
+    for row, team in zip(rows, _right_teams(model, rows)):
+        row.team = team
+
+
+def _correct_stored_teams(db: Session, model, season: int) -> None:
+    """For a season the source no longer has, which would otherwise be chosen for a refresh every time."""
+    _wait_for_other_loads(db)
+    _correct_teams(model, db.query(model).filter(model.season == season).all())
+    db.commit()
+
+
 def ingest_receiving_ngs(season: int, db: Session = None):
     close_session = False
     if db is None:
@@ -49,6 +78,7 @@ def ingest_receiving_ngs(season: int, db: Session = None):
 
         if df is None or df.empty:
             print(f"No receiving data returned for {season}.", flush=True)
+            _correct_stored_teams(db, NGSRecipientMetric, season)
             return 0
 
         _wait_for_other_loads(db)
@@ -79,6 +109,7 @@ def ingest_receiving_ngs(season: int, db: Session = None):
             )
             records.append(metric)
 
+        _correct_teams(NGSRecipientMetric, records)
         db.bulk_save_objects(records)
         db.commit()
         print(f"--> Ingested {len(records)} receiving records for {season}.", flush=True)
@@ -104,6 +135,7 @@ def ingest_passing_ngs(season: int, db: Session = None):
 
         if df is None or df.empty:
             print(f"No passing data returned for {season}.", flush=True)
+            _correct_stored_teams(db, NGSPassingMetric, season)
             return 0
 
         _wait_for_other_loads(db)
@@ -134,6 +166,7 @@ def ingest_passing_ngs(season: int, db: Session = None):
             )
             records.append(metric)
 
+        _correct_teams(NGSPassingMetric, records)
         db.bulk_save_objects(records)
         db.commit()
         print(f"--> Ingested {len(records)} passing records for {season}.", flush=True)
@@ -154,12 +187,22 @@ def ingest_seasons(seasons: Sequence[int] = DEFAULT_SEASONS, db: Optional[Sessio
         ingest_passing_ngs(season, db=db)
 
 
+def _seasons_with_wrong_teams(db: Session) -> set:
+    """Loading a season corrects its teams, so no season is found twice."""
+    wrong = set()
+    for model, volume in VOLUMES.items():
+        rows = db.query(model.player_id, model.season, model.week, model.team, getattr(model, volume)).all()
+        wrong.update(row.season for row, team in zip(rows, _right_teams(model, rows)) if row.team != team)
+    return wrong
+
+
 def seasons_to_refresh(db: Session, today: date) -> List[int]:
-    """The season being played, or the last one played, plus any earlier one that isn't fully loaded yet."""
+    """The season being played, or the last one played, plus any earlier one that isn't fully loaded or has wrong teams."""
     current = today.year if today.month >= 9 else today.year - 1
-    loaded = [set(db.scalars(select(model.season).distinct())) for model in (NGSRecipientMetric, NGSPassingMetric)]
+    loaded = [set(db.scalars(select(model.season).distinct())) for model in VOLUMES]
+    wrong = _seasons_with_wrong_teams(db)
     return [season for season in range(DEFAULT_SEASONS[0], current + 1)
-            if season == current or not all(season in seasons for seasons in loaded)]
+            if season == current or season in wrong or not all(season in seasons for seasons in loaded)]
 
 
 def parse_seasons(argv: Optional[Sequence[str]] = None) -> List[int]:
