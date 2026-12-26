@@ -16,6 +16,7 @@ const screen = (load: () => Promise<ComponentType>) =>
   );
 const Compare = screen(async () => (await import("./screens/Compare")).Compare);
 const Coverage = screen(async () => (await import("./screens/Coverage")).Coverage);
+const Lineup = screen(async () => (await import("./screens/Lineup")).Lineup);
 const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks")).Quarterbacks);
 const Receivers = screen(async () => (await import("./screens/Receivers")).Receivers);
 const Search = screen(async () => (await import("./screens/Search")).Search);
@@ -24,6 +25,7 @@ const Status = screen(async () => (await import("./screens/Status")).Status);
 /** `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
 const SCREENS: { path: string; label: string; element: ReactNode; ownData?: boolean }[] = [
   { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
+  { path: "/lineup", label: "Lineup", element: <Lineup />, ownData: true },
   { path: "/", label: "Receivers", element: <Receivers /> },
   { path: "/quarterbacks", label: "Quarterbacks", element: <Quarterbacks /> },
   { path: "/compare", label: "Compare", element: <Compare /> },

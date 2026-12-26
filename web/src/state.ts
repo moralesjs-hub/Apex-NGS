@@ -52,7 +52,10 @@ export function useUrlState() {
 }
 
 /** Keys that only their own screen understands. Its menu link brings them back; links to other screens never hold them. */
-const OWN: Record<string, string[]> = { "/start-sit": ["p", "week", "scoring"] };
+const OWN: Record<string, string[]> = {
+  "/start-sit": ["p", "week", "scoring"],
+  "/lineup": ["roster", "slots", "started", "week", "scoring"],
+};
 
 /** What each screen in OWN last had in its URL, for its menu link. Lasts until the page is reloaded. */
 export function useOwnParams(path: string): Record<string, Record<string, string>> {

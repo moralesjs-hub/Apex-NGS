@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api";
 import {
-  askQuestion, readScoring, rememberScoring, SCORINGS, useFantasyPlayers, useFantasyStatus, usePick, useQuestionsLeft,
-  useTrackRecord, utc,
-  type FantasyPlayer, type FantasyStatus, type Pick, type Scoring,
+  askQuestion, readScoring, rememberScoring, useFantasyPlayers, useFantasyStatus, usePick, useQuestionsLeft,
+  useTrackRecord,
+  type FantasyPlayer, type Pick,
 } from "../fantasy";
 import { useUrlState } from "../state";
 import { Message } from "../ui/Message";
@@ -11,6 +11,7 @@ import { PlayerPicker } from "../ui/PlayerPicker";
 import { StartSitAsk, type Exchange } from "./StartSitAsk";
 import { StartSitPick } from "./StartSitPick";
 import { StartSitRecord } from "./StartSitRecord";
+import { askedFor, Cross, DataFooter, isStatus, NotLoaded, Settings, useListed, WeekNotice } from "./StartSitShared";
 import css from "./StartSit.module.css";
 
 const MIN = 2;
@@ -59,8 +60,6 @@ export function findExamples(players: FantasyPlayer[]) {
   }).slice(0, 2);
 }
 
-const isStatus = (error: unknown, status: number) => error instanceof ApiError && error.status === status;
-
 export function StartSit() {
   const { get, set } = useUrlState();
   const status = useFantasyStatus();
@@ -70,10 +69,7 @@ export function StartSit() {
   const slots = parseSlots(get("p"));
   const chosen = slots.filter(Boolean);
   const scoring = readScoring(get("scoring"));
-  const askedWeek = /^\d+$/.test(get("week") ?? "") ? Number(get("week")) : null;
-  const weeks = status.data?.weeks;
-  const unknownWeek = askedWeek !== null && weeks !== undefined && !weeks.some((w) => w.week === askedWeek);
-  const week = unknownWeek ? null : askedWeek;
+  const { week, askedWeek, unknown: unknownWeek } = askedFor(get("week"), status.data);
 
   const pick = usePick(chosen, week, scoring);
   const record = useTrackRecord(scoring);
@@ -127,14 +123,11 @@ export function StartSit() {
     return (
       <>
         <h1>Who should I start?</h1>
-        <Message title="Fantasy data isn't loaded yet" onRetry={() => queries.forEach((q) => q.isEnabled && void q.refetch())}>
-          If you run this site, load it with <code>python -m src.fantasy.ingest</code>, then try again.
-        </Message>
+        <NotLoaded onRetry={() => queries.forEach((q) => q.isEnabled && void q.refetch())} />
       </>
     );
   }
 
-  const replay = (week === null ? null : weeks?.find((w) => w.week === week)?.upcoming === false) ?? false;
   const seasons = record.data?.accuracy.seasons;
   const ready = chosen.length >= MIN;
 
@@ -193,21 +186,14 @@ export function StartSit() {
           onScoring={(next) => { rememberScoring(next); set({ scoring: next }); }}
         />
       </header>
-      {(replay || unknownWeek) && (
-        <div className={css.notice}>
-          {unknownWeek ? (
-            <p>Week {askedWeek} isn't available, so this shows week {fresh?.week ?? status.data?.week}.</p>
-          ) : (
-            <p>
-              <strong>Replay of week {week}.</strong> Those games are over. The pick uses only what came before them, and you can see what
-              each player scored.
-            </p>
-          )}
-          {replay && status.data?.week && status.data.week !== week && (
-            <button type="button" className="button" onClick={() => set({ week: status.data.week })}>Go to week {status.data.week}</button>
-          )}
-        </div>
-      )}
+      <WeekNotice
+        status={status.data}
+        week={week}
+        unknown={unknownWeek ? askedWeek : null}
+        shown={fresh?.week}
+        subject="pick"
+        onWeek={(next) => set({ week: next })}
+      />
       {players.data ? (
         <Pickers players={players.data} slots={slots} onChange={(next) => { chose.current = true; set({ p: writeSlots(next) }); }} />
       ) : players.error ? (
@@ -217,53 +203,12 @@ export function StartSit() {
       )}
       {result}
       {!(ready && pick.data) && trackRecord}
-      <footer className={css.footer}>
-        <p>
-          {status.data?.updated_at && <>Data updated <time dateTime={status.data.updated_at}>{updated(status.data.updated_at)}</time>. </>}
-          Injury news isn't live, so check who is inactive before kickoff.
-        </p>
-        <p>
-          Data: <a href="https://github.com/nflverse">nflverse</a> and{" "}
-          <a href="https://github.com/ffverse/ffopportunity">ffopportunity</a>
-        </p>
-      </footer>
+      <DataFooter updatedAt={status.data?.updated_at} />
     </>
   );
 }
 
 const threadKey = (pick: Pick) => [...pick.players.map((p) => p.player_id).sort(), pick.season, pick.week, pick.scoring].join();
-
-const updated = (time: string) =>
-  utc(time).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
-interface SettingsProps {
-  status: FantasyStatus | undefined;
-  week: number | null;
-  scoring: Scoring;
-  onWeek: (week: number) => void;
-  onScoring: (scoring: Scoring) => void;
-}
-
-function Settings({ status, week, scoring, onWeek, onScoring }: SettingsProps) {
-  const value = week ?? status?.week ?? "";
-  const option = ({ week: n }: { week: number }) => <option key={n} value={n}>Week {n}</option>;
-  const past = status?.weeks.filter((w) => !w.upcoming).sort((a, b) => b.week - a.week) ?? [];
-  const next = status?.weeks.filter((w) => w.upcoming) ?? [];
-  return (
-    <div className={css.settings}>
-      <select className={`input ${css.week}`} aria-label="Week" value={value} disabled={!status} onChange={(e) => onWeek(Number(e.target.value))}>
-        {!status && <option value={value}>{week ? `Week ${week}` : "This week"}</option>}
-        {next.length > 0 && <optgroup label="Games to come">{next.map(option)}</optgroup>}
-        {past.length > 0 && <optgroup label="Replays of past weeks">{past.map(option)}</optgroup>}
-      </select>
-      <div className={`segmented ${css.scoring}`} role="group" aria-label="Scoring">
-        {SCORINGS.map((s) => (
-          <button key={s.value} type="button" aria-pressed={s.value === scoring} onClick={() => onScoring(s.value)}>{s.label}</button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 interface PickersProps { players: FantasyPlayer[]; slots: string[]; onChange: (slots: string[]) => void }
 
@@ -284,11 +229,7 @@ function Pickers({ players, slots, onChange }: PickersProps) {
     wanted.current = null;
   }, [slots.length]);
 
-  // The picker shows and searches the team text, so the position goes there too.
-  const [listed, setListed] = useState<{ from?: FantasyPlayer[]; list: FantasyPlayer[] }>({ list: [] });
-  if (listed.from !== players) {
-    setListed({ from: players, list: players.map((p) => ({ ...p, team: `${p.position}, ${p.team}` })) });
-  }
+  const listed = useListed(players);
 
   const nameOf = (id: string) => players.find((p) => p.player_id === id)?.player_name;
   const examples = slots.some(Boolean) ? [] : findExamples(players);
@@ -301,7 +242,7 @@ function Pickers({ players, slots, onChange }: PickersProps) {
             <PlayerPicker
               label={`Player ${ORDINALS[i]}`}
               tone={i === 0 ? "offense" : i === 1 ? "defense" : undefined}
-              players={listed.list}
+              players={listed}
               value={id || undefined}
               onChange={(next) => onChange(choose(slots, i, next))}
             />
@@ -312,9 +253,7 @@ function Pickers({ players, slots, onChange }: PickersProps) {
                 aria-label={`Remove ${nameOf(id) ?? `player ${ORDINALS[i]}`}`}
                 onClick={() => resize(slots.filter((_, at) => at !== i), "add")}
               >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M1.5 1.5l9 9m0-9l-9 9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-                </svg>
+                <Cross />
               </button>
             )}
           </div>

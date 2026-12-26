@@ -193,6 +193,13 @@ export function rememberScoring(scoring: Scoring) {
 /** API times are UTC, with or without the Z. */
 export const utc = (time: string) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(time) ? time : `${time}Z`);
 
+/** In the visitor's own time zone. */
+export const localTime = (time: string) =>
+  utc(time).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+export const zone = (time: string) =>
+  new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(utc(time)).find((part) => part.type === "timeZoneName")?.value;
+
 export const formatPoints = (value: number, digits = 1) =>
   value.toFixed(digits).replace("-", "\u2212").replace(/^\u2212(0\.0+)$/, "$1");
 

@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { formatPoints, formatResults, utc, type Pick, type PickPlayer } from "../fantasy";
+import { formatPoints, formatResults, localTime, zone, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
 import css from "./StartSit.module.css";
 
@@ -110,12 +110,6 @@ function Points({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-const kickoffTime = (time: string) =>
-  utc(time).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
-const zone = (time: string) =>
-  new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(utc(time)).find((part) => part.type === "timeZoneName")?.value;
-
 function PlayerTable({ pick, slots }: { pick: Pick; slots: string[] }) {
   const scored = pick.players.some((p) => p.actual !== null);
   const kickoff = pick.players.find((p) => p.kickoff)?.kickoff;
@@ -146,7 +140,7 @@ function PlayerTable({ pick, slots }: { pick: Pick; slots: string[] }) {
                 {[p.position, p.team].filter(Boolean).join(", ")}
                 {p.opponent && ` ${p.home === false ? "at" : "vs"} ${p.opponent}`}
               </span>
-              {p.kickoff && <span className={css.game}>{kickoffTime(p.kickoff)}</span>}
+              {p.kickoff && <span className={css.game}>{localTime(p.kickoff)}</span>}
               {statusNote(p) && <span className={css.note}>{statusNote(p)}</span>}
             </th>
             <td>{number(p.points)}</td>

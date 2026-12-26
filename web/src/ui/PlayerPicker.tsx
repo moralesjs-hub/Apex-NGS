@@ -10,6 +10,8 @@ export interface PlayerPickerProps {
   onChange: (playerId: string) => void;
   /** Colour key for the player this picker controls. */
   tone?: "offense" | "defense";
+  /** For adding several players one after another: focus stays here on a touch screen too. */
+  adding?: boolean;
 }
 
 /** Ignores accents and punctuation, so "aj" finds "A.J." and "st brown" finds "St. Brown". */
@@ -29,7 +31,7 @@ export function findPlayers(players: Player[], query: string): Player[] {
 
 const MAX_HEIGHT = 340;
 
-export function PlayerPicker({ label, players, value, onChange, tone }: PlayerPickerProps) {
+export function PlayerPicker({ label, players, value, onChange, tone, adding }: PlayerPickerProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -55,6 +57,7 @@ export function PlayerPicker({ label, players, value, onChange, tone }: PlayerPi
     if (!player) return;
     setOpen(false);
     if (player.player_id !== value) onChange(player.player_id);
+    if (adding) return;
     // On a touch screen, leaving the input puts the keyboard away. A mouse or keyboard user can go on typing.
     if (touched.current || window.matchMedia?.("(pointer: coarse)").matches) input.current?.blur();
   }
