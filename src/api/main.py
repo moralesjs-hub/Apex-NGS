@@ -5,6 +5,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from src.agents.scouting_writer import ScoutingAgent
+from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
     calculate_qb_pressure_profile,
@@ -287,10 +288,9 @@ def scout_qb(player_id: str, db: Session = Depends(get_db)):
 
 @app.post("/api/scout/batch-index")
 def batch_index_leaders(db: Session = Depends(get_db)):
-    """Indexes top 6 WRs and 4 QBs with immediate commit per player."""
+    """Indexes the 6 most-targeted receivers and 4 highest-rated QBs with immediate commit per player."""
     agent = get_agent()
-    receivers = calculate_receiver_efficiency(db=db, min_targets=15)[:6]
-    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20)[:4]
+    receivers, qbs = select_index_leaders(db)
 
     indexed_count = 0
 

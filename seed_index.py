@@ -1,9 +1,6 @@
 import sys
 from src.agents.scouting_writer import ScoutingAgent
-from src.analytics.metrics import (
-    calculate_qb_pressure_profile,
-    calculate_receiver_efficiency,
-)
+from src.analytics.leaders import select_index_leaders
 from src.db.models import ScoutingDossier
 from src.db.session import SessionLocal
 
@@ -13,8 +10,7 @@ def seed():
     db = SessionLocal()
     agent = ScoutingAgent()
 
-    receivers = calculate_receiver_efficiency(db=db, min_targets=15)[:6]
-    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20)[:4]
+    receivers, qbs = select_index_leaders(db)
 
     total = len(receivers) + len(qbs)
     print(f"Targeting {len(receivers)} WRs and {len(qbs)} QBs ({total} total)...\n", flush=True)

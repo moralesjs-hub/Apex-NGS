@@ -591,7 +591,12 @@ with tabs[4]:
         run_search = st.button("🔍 Search Vector Index", type="primary", use_container_width=True)
     with col_s3:
         st.markdown("<div style='height: 28px'></div>", unsafe_allow_html=True)
-        run_batch = st.button("🚀 Re-Index Top Players", type="secondary", use_container_width=True)
+        run_batch = st.button(
+            "🚀 Re-Index Top Players",
+            type="secondary",
+            use_container_width=True,
+            help="Indexes the 6 most-targeted receivers and the 4 quarterbacks with the highest passer rating.",
+        )
 
     if run_batch:
         with st.spinner("Embedding and indexing player profiles into PostgreSQL pgvector..."):
