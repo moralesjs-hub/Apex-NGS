@@ -64,7 +64,7 @@ docker compose up -d --wait db
 
 python3.11 -m venv .venv         # Windows: py -3.11 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 
 python -m src.ingestion.ngs_loader
 python -m src.fantasy.ingest
