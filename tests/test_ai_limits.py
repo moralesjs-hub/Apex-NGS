@@ -330,3 +330,13 @@ def test_a_question_gemini_may_have_charged_for_still_counts_for_the_site(db):
     limits.spend(db, request, "question")
     limits.refund(db, request, site=False)
     assert counts(db) == {("question", False): 0, ("all", True): 1}
+
+
+def test_on_vercel_its_proxy_is_trusted_without_a_setting(monkeypatch):
+    request = visitor("127.0.0.1", "198.51.100.4")
+    assert limits.client_address(request) == "127.0.0.1"
+
+    monkeypatch.setenv("VERCEL", "1")
+    assert limits.client_address(request) == "198.51.100.4"
+    monkeypatch.setenv("TRUSTED_PROXIES", "0")
+    assert limits.client_address(request) == "127.0.0.1"

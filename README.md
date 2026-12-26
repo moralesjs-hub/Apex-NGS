@@ -115,9 +115,26 @@ Set these in `.env` or your host's settings. `.env.example` explains each one.
 
 - `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
 - `ADMIN_TOKEN`: stops visitors from rebuilding the search index. The index buttons then stop working; use `python seed_index.py`.
-- `TRUSTED_PROXIES`: 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
+- `TRUSTED_PROXIES`: not needed on Vercel. Elsewhere, 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
 - `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
 - A paid Gemini key. The free tier allowed only 20 requests a day for each model in December 2026, and one question takes about two. The log names the model that replied and the tokens it used.
 
 Don't expose the Streamlit dashboard on port 8501. It calls the API from the server, so all its visitors share one limit and count as local. Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs. Any visitor can still replace a saved scouting report by generating a new one.
+
+## Hosting on Vercel
+
+Vercel builds the web app, runs the API as one function (`index.py`) and refreshes the data itself, as set in `vercel.json`. The free Hobby plan is enough for personal, non-commercial use. Every push to `main` deploys.
+
+**Settings.** Add these to the Vercel project for the Production environment, then redeploy:
+
+| Name | Value |
+| --- | --- |
+| `DATABASE_URL` | A PostgreSQL database with `pgvector`. On Neon, use the *pooled* connection string. |
+| `GEMINI_API_KEY` | Optional, for the AI features. Use a paid key with a spending limit. |
+| `CRON_SECRET` | Long random text. The data refresh refuses to run without it. |
+| `VISITOR_SALT`, `ADMIN_TOKEN` | See [Before Going Public](#before-going-public). |
+
+**Data refresh.** Vercel calls `/api/cron/refresh` at about 6 AM, noon and 6 PM New York time. Each run replaces the fantasy data and the current Next Gen Stats season. It also creates missing tables and loads missing seasons, so an empty database fills itself. To fill it right after the first deployment, open the project's Observability tab, then Schedules, and run `refresh-data`. Failed runs show there and leave the old data in place; the next run tries again.
+
+The refresh doesn't build the search index. Run `python seed_index.py` with the same `DATABASE_URL` and a Gemini key.

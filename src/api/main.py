@@ -18,7 +18,7 @@ from src.analytics.metrics import (
     find_weekly_trend,
     latest_season,
 )
-from src.api import fantasy, limits
+from src.api import fantasy, limits, refresh
 from src.api.web import mount_web
 from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
@@ -484,6 +484,7 @@ def semantic_search(payload: SearchQuery, request: Request, db: Session = Depend
 
 
 app.include_router(fantasy.router)
+app.include_router(refresh.router)
 
 # Last, because it adds a catch-all route.
 mount_web(app)

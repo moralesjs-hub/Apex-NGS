@@ -149,17 +149,22 @@ def parse_seasons(argv: Optional[Sequence[str]] = None) -> List[int]:
     return sorted(set(parser.parse_args(argv).seasons))
 
 
+def refresh(seasons: Sequence[int] = ()) -> None:
+    """Downloads and saves the given seasons, or every open one. Raises, with nothing changed, if anything fails."""
+    with SessionLocal() as db:
+        _lock(db)  # before downloading, and so that two first loads do not create the tables at the same time
+        init_db()
+    print(f"--> Downloading {', '.join(map(str, seasons)) or 'all seasons'}...", flush=True)
+    data = sources.load(seasons, datetime.utcnow())
+    with SessionLocal() as db:
+        save(db, data)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> None:
     seasons = parse_seasons(argv)
     started = time.monotonic()
     try:
-        with SessionLocal() as db:
-            _lock(db)  # before downloading, and so that two first loads do not create the tables at the same time
-            init_db()
-        print(f"--> Downloading {', '.join(map(str, seasons)) or 'all seasons'}...", flush=True)
-        data = sources.load(seasons, datetime.utcnow())
-        with SessionLocal() as db:
-            save(db, data)
+        refresh(seasons)
     except httpx.HTTPStatusError as error:
         sys.exit(f"Download failed with status {error.response.status_code}: {error.request.url}. Nothing was changed.")
     except httpx.HTTPError as error:

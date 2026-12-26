@@ -7,3 +7,5 @@ __pycache__/
 test_dossier.pdf
 web/node_modules/
 web/dist/
+
+.vercel/

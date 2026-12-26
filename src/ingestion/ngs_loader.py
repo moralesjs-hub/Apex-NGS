@@ -1,13 +1,22 @@
 import argparse
+from datetime import date
 from typing import List, Optional, Sequence
 import nfl_data_py as nfl
 import pandas as pd
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.db.session import SessionLocal, init_db
 
 # Add a year here once nflverse publishes it, or pass seasons on the command line.
 DEFAULT_SEASONS = (2024, 2025, 2026)
+LOCK = 20260911  # any number no other program uses for an advisory lock on this database
+
+
+def _wait_for_other_loads(db: Session) -> None:
+    """Until this transaction ends, so that two loads at once can't both insert a season. SQLite is only used in tests."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(select(func.pg_advisory_xact_lock(LOCK)))
 
 
 def safe_float(val, default=0.0):
@@ -42,6 +51,7 @@ def ingest_receiving_ngs(season: int, db: Session = None):
             print(f"No receiving data returned for {season}.", flush=True)
             return 0
 
+        _wait_for_other_loads(db)
         db.query(NGSRecipientMetric).filter(NGSRecipientMetric.season == season).delete()
 
         records = []
@@ -96,6 +106,7 @@ def ingest_passing_ngs(season: int, db: Session = None):
             print(f"No passing data returned for {season}.", flush=True)
             return 0
 
+        _wait_for_other_loads(db)
         db.query(NGSPassingMetric).filter(NGSPassingMetric.season == season).delete()
 
         records = []
@@ -141,6 +152,14 @@ def ingest_seasons(seasons: Sequence[int] = DEFAULT_SEASONS, db: Optional[Sessio
     for season in seasons:
         ingest_receiving_ngs(season, db=db)
         ingest_passing_ngs(season, db=db)
+
+
+def seasons_to_refresh(db: Session, today: date) -> List[int]:
+    """The season being played, or the last one played, plus any earlier one that isn't fully loaded yet."""
+    current = today.year if today.month >= 9 else today.year - 1
+    loaded = [set(db.scalars(select(model.season).distinct())) for model in (NGSRecipientMetric, NGSPassingMetric)]
+    return [season for season in range(DEFAULT_SEASONS[0], current + 1)
+            if season == current or not all(season in seasons for seasons in loaded)]
 
 
 def parse_seasons(argv: Optional[Sequence[str]] = None) -> List[int]:
