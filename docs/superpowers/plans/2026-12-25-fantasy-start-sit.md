@@ -1,0 +1,58 @@
+# Fantasy Start/Sit Implementation Plan
+
+> **For agentic workers:** execute inline with superpowers:executing-plans, one task at a time.
+
+**Goal:** A public Start/Sit page that picks which fantasy player to start, explains why, and answers questions using only numbers from the database.
+
+**Architecture:** A loader downloads five public data sources, trains a ridge formula per position and scoring format on earlier seasons, and stores projections plus measured hit rates. The API reads those rows, so a pick never trains or downloads anything. Gemini picks from ten fixed lookups; every number in its answer is checked against the lookup results.
+
+**Tech Stack:** Existing only: FastAPI, SQLAlchemy, pandas, numpy, httpx, React, react-query. Gemini is called over REST with httpx because the pinned `google-genai` 0.2.1 drops the thought signatures Gemini 3 needs for function calling, and newer releases conflict with the pinned pydantic.
+
+**Spec:** https://claude.ai/artifact/XyVL3zQYbbmXM29nRsBhsg (approved 2026-12-25, option "open to the public")
+
+## Global Constraints
+
+- QB, RB, WR, TE only. Formats `ppr`, `half`, `standard`. Two to four players per pick.
+- Season N is always predicted by a formula trained on seasons before N, using only games before that week.
+- Labels by projected gap: under 1 Toss-up, under 4 Lean, under 6 Good, else Strong. The percentage shown is the measured hit rate of that label.
+- A close call is a pair whose season averages are within 3 points.
+- Picks work without a Gemini key.
+- Visitor addresses are never stored, only a salted hash that changes daily.
+- Every table is created by the loader (`init_db`); before it runs the API says no data is loaded.
+
+## Review Focus
+
+1. A player on a bye, ruled out, or whose game has started: excluded with the reason, never recommended.
+2. The current week is partly played, and betting lines are missing for later weeks: projections still work, using the formula without lines for everyone compared.
+3. Two players with the same name, or a nickname or missing punctuation: ask which one, never guess.
+4. Gemini is down, slow, over quota, or invents a number: show the plain lookup numbers, no AI text.
+5. A visitor spoofs `X-Forwarded-For` to dodge the limit: ignored unless `TRUSTED_PROXIES` says a proxy is in front.
+
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| `src/db/models.py` | New tables `fantasy_players`, `fantasy_weeks`, `fantasy_games`, `fantasy_injuries`, `fantasy_projections`, `fantasy_formulas`, `fantasy_picks`, `fantasy_questions`, `ai_usage` |
+| `src/fantasy/scoring.py` | Formats and points |
+| `src/fantasy/sources.py` | Download and tidy the five sources into data frames |
+| `src/fantasy/formula.py` | Features, ridge, projections, accuracy test |
+| `src/fantasy/ingest.py` | `python -m src.fantasy.ingest [seasons]` |
+| `src/fantasy/picks.py` | Current week, candidate status, pick, reasons, saving and grading |
+| `src/fantasy/lookups.py` | The ten lookups, each returning one table |
+| `src/fantasy/chat.py` | Gemini loop and number check |
+| `src/api/limits.py` | Per-visitor and site-wide daily AI limits |
+| `src/api/fantasy.py` | `/api/fantasy/*` routes |
+| `web/src/fantasy.ts`, `web/src/screens/StartSit.tsx` | Page |
+
+## Tasks
+
+Each task: write the failing test, run it, implement, run it again, commit.
+
+- [ ] **1. Data.** `sources.load(seasons) -> Sources(weeks, games, players, injuries)`; `ingest.save(db, sources)` replaces the given seasons in one transaction. Tests: points per format from a hand-worked stat line; a player with snaps but no stats gets a zero row; reloading does not duplicate. Check against published box scores.
+- [ ] **2. Formula.** `formula.build_features(weeks, games, targets, fmt)`, `formula.run(weeks, games, targets, fmt) -> Result(projections, accuracy)`. Tests: changing a later game never changes an earlier feature; a week with no line gets a no-lines projection only; ridge matches the closed form. Acceptance on real data: beats the season average on close calls in 2024, 2025 and 2026, each label within 5 points per season.
+- [ ] **3. Picks.** `picks.make_pick(db, player_ids, week, fmt, now)`, `picks.track_record(db, fmt)`. Tests: each line of Review Focus 1 and 2; a pick is saved only before the first kickoff; grading ignores pairs where someone did not play.
+- [ ] **4. Lookups and chat.** `lookups.run(db, name, args, ctx) -> Table`, `chat.answer(db, question, ctx, history) -> Answer`. Tests: Review Focus 3 and 4; every lookup on a small database; a made-up number triggers one retry, then the plain numbers.
+- [ ] **5. Limits and routes.** `limits.spend(db, request, kind)`. Applies to `/api/fantasy/ask` and to the existing endpoints that call Gemini, because a public site exposes those too. Tests: 429 after the limit; site-wide cap; Review Focus 5.
+- [ ] **6. Page.** Tests: pick from the URL; excluded player; ask, limit reached and no key. Screenshots at desktop and phone sizes.
+- [ ] **7. Fifty questions.** Run the design's 50-question set with a scripted model that also invents numbers, on real data. Real Gemini needs a key and is run by the owner.
+- [ ] **8. README, full test run, pull request.**
