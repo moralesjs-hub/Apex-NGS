@@ -1,0 +1,6 @@
+# Everything for development, data loading, the Streamlit dashboard and tests.
+-r requirements.txt
+nfl-data-py==0.3.1
+plotly==5.24.1
+streamlit==1.39.0
+pytest==8.3.3
