@@ -78,7 +78,10 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
     elements = []
 
     # Header Banner
-    elements.append(Paragraph("APEX-NGS | TACTICAL SCOUTING DOSSIER", subtitle_style))
+    banner = "APEX-NGS | TACTICAL SCOUTING DOSSIER"
+    if player_data.get("season"):
+        banner += f" | {player_data['season']} SEASON"
+    elements.append(Paragraph(banner, subtitle_style))
     elements.append(Spacer(1, 4))
     player_name = player_data.get("player_name", "Target Player")
     team = player_data.get("team", "NFL")

@@ -1,6 +1,6 @@
 from datetime import datetime
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Column, DateTime, Float, Integer, String, Text
+from sqlalchemy import JSON, Column, Date, DateTime, Float, Integer, String, Text
 from src.db.session import Base
 
 
@@ -56,3 +56,136 @@ class ScoutingDossier(Base):
     dossier_text = Column(Text, nullable=False)
     embedding = Column(Vector(768), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class FantasyPlayer(Base):
+    """Quarterbacks, running backs, receivers and tight ends who have played an offensive snap in a loaded season."""
+
+    __tablename__ = "fantasy_players"
+
+    player_id = Column(String(20), primary_key=True)
+    player_name = Column(String(100), nullable=False)
+    search_name = Column(String(100), index=True, nullable=False)
+    position = Column(String(5), nullable=False)
+    team = Column(String(5), nullable=True)
+    roster_status = Column(String(5), nullable=True)
+    last_season = Column(Integer, nullable=False)
+
+
+class FantasyWeek(Base):
+    """One player's game. Players with snaps but no statistics have zeros; players who sat out have no row."""
+
+    __tablename__ = "fantasy_weeks"
+
+    player_id = Column(String(20), primary_key=True)
+    season = Column(Integer, primary_key=True)
+    week = Column(Integer, primary_key=True)
+    position = Column(String(5), nullable=False)
+    team = Column(String(5), nullable=False)
+    opponent = Column(String(5), nullable=False)
+    snap_pct = Column(Float, nullable=False)
+    attempts = Column(Integer, nullable=False)
+    pass_yards = Column(Integer, nullable=False)
+    pass_tds = Column(Integer, nullable=False)
+    interceptions = Column(Integer, nullable=False)
+    carries = Column(Integer, nullable=False)
+    rush_yards = Column(Integer, nullable=False)
+    rush_tds = Column(Integer, nullable=False)
+    targets = Column(Integer, nullable=False)
+    receptions = Column(Integer, nullable=False)
+    rec_yards = Column(Integer, nullable=False)
+    rec_tds = Column(Integer, nullable=False)
+    target_share = Column(Float, nullable=False)
+    air_yards_share = Column(Float, nullable=False)
+    # Fantasy points before any points for catches, and the same for an average player given the same chances.
+    base_points = Column(Float, nullable=False)
+    expected_base_points = Column(Float, nullable=False)
+    expected_receptions = Column(Float, nullable=False)
+
+
+class FantasyGame(Base):
+    __tablename__ = "fantasy_games"
+
+    game_id = Column(String(20), primary_key=True)
+    season = Column(Integer, index=True, nullable=False)
+    week = Column(Integer, nullable=False)
+    kickoff = Column(DateTime, nullable=False)  # UTC
+    home_team = Column(String(5), nullable=False)
+    away_team = Column(String(5), nullable=False)
+    home_score = Column(Integer, nullable=True)
+    away_score = Column(Integer, nullable=True)
+    total_line = Column(Float, nullable=True)
+    spread_line = Column(Float, nullable=True)  # points the home team is favored by
+
+
+class FantasyInjury(Base):
+    __tablename__ = "fantasy_injuries"
+
+    player_id = Column(String(20), primary_key=True)
+    season = Column(Integer, primary_key=True)
+    week = Column(Integer, primary_key=True)
+    injury = Column(String(100), nullable=True)
+    game_status = Column(String(20), nullable=True)
+    practice = Column(String(60), nullable=True)
+
+
+class FantasyProjection(Base):
+    __tablename__ = "fantasy_projections"
+
+    player_id = Column(String(20), primary_key=True)
+    season = Column(Integer, primary_key=True)
+    week = Column(Integer, primary_key=True)
+    scoring = Column(String(10), primary_key=True)
+    games = Column(Integer, nullable=False)  # played this season before this week
+    season_average = Column(Float, nullable=False)
+    points = Column(Float, nullable=True)  # empty until the game has a betting line
+    points_without_lines = Column(Float, nullable=False)
+    # Points above or below the average player, split by group: scoring, role, opponent, game.
+    parts = Column(JSON, nullable=False)
+
+
+class FantasyFormula(Base):
+    """How the formula did on past seasons, per scoring format."""
+
+    __tablename__ = "fantasy_formulas"
+
+    scoring = Column(String(10), primary_key=True)
+    accuracy = Column(JSON, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+
+
+class FantasyPick(Base):
+    """The latest pick given before kickoff for a set of players."""
+
+    __tablename__ = "fantasy_picks"
+
+    season = Column(Integer, primary_key=True)
+    week = Column(Integer, primary_key=True)
+    scoring = Column(String(10), primary_key=True)
+    players = Column(String(100), primary_key=True)  # sorted ids, comma separated
+    pick = Column(String(20), nullable=False)
+    runner_up = Column(String(20), nullable=False)
+    average_rule_pick = Column(String(20), nullable=False)
+    label = Column(String(10), nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+
+
+class FantasyQuestion(Base):
+    """Questions no lookup could answer. Nothing about who asked is kept."""
+
+    __tablename__ = "fantasy_questions"
+
+    id = Column(Integer, primary_key=True)
+    question = Column(String(300), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+
+
+class AiUsage(Base):
+    """Daily counts behind the AI limits. `visitor` is a salted hash that changes every day."""
+
+    __tablename__ = "ai_usage"
+
+    day = Column(Date, primary_key=True)
+    kind = Column(String(10), primary_key=True)
+    visitor = Column(String(64), primary_key=True)
+    count = Column(Integer, nullable=False)

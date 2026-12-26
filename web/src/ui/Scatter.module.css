@@ -1,0 +1,25 @@
+.root { display: grid; gap: 12px; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 28px; color: var(--muted); font-size: 13px; }
+.key { display: inline-flex; align-items: center; gap: 8px; }
+.ramp { width: 96px; height: 8px; border-radius: 4px; }
+.bubble { border: 1.5px solid var(--muted); border-radius: 50%; }
+.plot { position: relative; }
+.svg { display: block; cursor: default; }
+.grid { stroke: var(--line); stroke-opacity: 0.55; }
+.average { stroke: var(--muted); stroke-dasharray: 5 5; stroke-opacity: 0.8; }
+.tick { fill: var(--muted); font-size: 12px; }
+.title { fill: var(--muted); font-size: 13px; }
+.dot { cursor: pointer; outline: none; }
+.glide { transition: transform 0.45s var(--ease); }
+.mark { stroke: var(--panel); stroke-width: 2; }
+.selected { fill: var(--offense-bright); stroke: var(--panel); stroke-width: 2; }
+.halo { fill: none; stroke: var(--chalk); stroke-width: 2; }
+.dot:focus-visible .halo { stroke: var(--offense-bright); stroke-width: 3; }
+.labels { pointer-events: none; }
+.labels text { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.label { fill: var(--muted); font-size: 12px; }
+.averageLabel { fill: var(--muted); font-size: 12px; }
+.selectedLabel { fill: var(--chalk); font-size: 13px; font-weight: 650; }
+.facts { margin-top: 4px; }
+.facts div { display: flex; justify-content: space-between; gap: 16px; }
+.facts dt { color: var(--muted); }

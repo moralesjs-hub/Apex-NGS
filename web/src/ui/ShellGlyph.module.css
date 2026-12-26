@@ -1,0 +1,4 @@
+.glyph { display: block; flex: none; }
+.zone { fill: var(--defense); fill-opacity: 0.22; stroke: var(--defense); }
+.defender { fill: var(--defense-bright); }
+.scrimmage { stroke: var(--muted); stroke-width: 1.5; }

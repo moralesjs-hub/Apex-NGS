@@ -1,0 +1,24 @@
+.prose { max-width: 72ch; overflow-wrap: anywhere; }
+.prose > * { margin: 0; }
+.prose > * + * { margin-top: 10px; }
+.prose :is(h3, h4, h5) { font-size: 15px; font-weight: 620; line-height: 1.35; }
+.prose :is(ul, ol) { padding-left: 18px; }
+.prose li + li { margin-top: 6px; }
+.prose li::marker { color: var(--muted); }
+.prose strong { font-weight: 620; }
+.prose em { color: var(--muted); }
+.prose pre { overflow-x: auto; }
+.prose hr { border: 0; border-top: 1px solid var(--line); }
+
+.clamped { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+
+.toggle {
+  min-height: 40px; padding: 0; border: 0; background: transparent; color: var(--chalk);
+  font: 560 14px/1 var(--font); text-decoration: underline; text-decoration-color: var(--muted);
+  text-underline-offset: 4px; cursor: pointer;
+}
+.toggle:hover { text-decoration-color: currentColor; }
+
+@media (max-width: 760px) {
+  .toggle { min-height: 44px; }
+}

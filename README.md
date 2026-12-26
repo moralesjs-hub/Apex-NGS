@@ -7,12 +7,14 @@ NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tra
 - **Database:** PostgreSQL 16 with `pgvector`
 - **Containerization:** Docker & Docker Compose
 - **Core Libraries:** SQLAlchemy, Pandas
+- **Web app:** React, TypeScript, Vite (in `web/`)
 
 ## Getting Started
 
 ### Prerequisites
 - Docker & Docker Compose
-- Python 3.11+
+- Python 3.11 (only for [running without the app container](#local-development))
+- A [Gemini API key](https://aistudio.google.com/apikey) (optional: needed for AI-written dossiers and semantic search)
 
 ### 1. Environment Setup
 Copy the example environment file and fill in your keys:
@@ -20,17 +22,102 @@ Copy the example environment file and fill in your keys:
 cp .env.example .env
 ```
 
+`DATABASE_URL` is required: the API, ingestion, and seeding scripts stop with an error if it is not set. Never commit real credentials; `.env` is git-ignored.
+
 ### 2. Run Database & Services
 ```bash
-docker compose up -d
+docker compose up -d --build --wait
+```
+This starts PostgreSQL with `pgvector` on `localhost:5433`, the web app and API on port 8000, and the older Streamlit dashboard on port 8501. The app container always uses this bundled database, whatever `DATABASE_URL` is set to in `.env`.
+
+### 3. Load Data
+Create the tables and download the Next Gen Stats (needs internet access):
+```bash
+docker compose exec apex-ngs python -m src.ingestion.ngs_loader
 ```
 
-### 3. Seed Data
+Pass specific seasons to refresh only those, for example `python -m src.ingestion.ngs_loader 2026`. The default is 2024, 2025 and 2026.
+
+Then, if you set `GEMINI_API_KEY`, build the semantic search index for the latest loaded season:
 ```bash
-python seed_index.py
+docker compose exec apex-ngs python seed_index.py
 ```
 
-### 4. Run Application
+Load the data for fantasy start/sit (about 10 seconds):
 ```bash
-python app.py
+docker compose exec apex-ngs python -m src.fantasy.ingest
 ```
+
+### 4. Open the App
+- Web app: http://localhost:8000 (start/sit is at http://localhost:8000/start-sit)
+- Older Streamlit dashboard: http://localhost:8501
+- API docs: http://localhost:8000/docs
+
+Stop everything with `docker compose down`. Add `-v` to also delete the loaded data.
+
+## Local Development
+
+To run the app outside Docker, start only the database. If the app container is running, stop it first with `docker compose stop apex-ngs` to free ports 8000 and 8501.
+
+```bash
+docker compose up -d --wait db
+
+python3.11 -m venv .venv         # Windows: py -3.11 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+python -m src.ingestion.ngs_loader
+python -m src.fantasy.ingest
+python seed_index.py             # needs GEMINI_API_KEY
+```
+
+Run the API and the dashboard in separate terminals, with the virtual environment active in both:
+```bash
+uvicorn src.api.main:app --port 8000
+```
+```bash
+streamlit run app.py
+```
+
+The web app needs Node 22 or newer. For development, with the API running, start it with hot reload on http://localhost:5173:
+```bash
+cd web
+npm install
+npm run dev
+```
+
+To have the API serve it on port 8000 instead, as Docker does, run `npm run build` and restart the API. `npm test` runs its tests.
+
+In VS Code, the "Launch Apex-NGS (Full Stack)" configuration starts all three.
+
+## Fantasy Start/Sit
+
+Pick two to four quarterbacks, running backs, receivers or tight ends, and the page says who to start and why. A formula makes the pick. With a Gemini key, visitors can also ask questions; the AI chooses from ten fixed lookups, and its numbers are checked against the results before an answer is shown.
+
+**How accurate it is.** Tested on every pair of relevant same-position players in 2024 to 2026, with each season predicted only from earlier ones. A close call is a pair whose season averages are within 3 points.
+
+| PPR | Formula right | Higher season average right |
+| --- | --- | --- |
+| All pairs | 64.2% | 62.5% |
+| Close calls | 58.2% | 54.6% |
+
+The tests only include players who took the field, stop at week 17, and use final betting lines. The page shows no percentage where they don't apply.
+
+**Keep the data fresh.** Run `python -m src.fantasy.ingest` at least once a day in season, and again after the final injury reports, for example with cron or your host's scheduler. It replaces everything in one step, so visitors never see half-loaded data. The new season appears on its own about two weeks before its first game. The page shows when the data was last updated. Injury news is not live.
+
+**Tables.** The loader creates the new tables. Until it has run, the page says that no data is loaded.
+
+Data: [nflverse](https://github.com/nflverse/nflverse-data) and [ffopportunity](https://github.com/ffverse/ffopportunity).
+
+## Before Going Public
+
+Set these in `.env` or your host's settings. `.env.example` explains each one.
+
+- `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
+- `ADMIN_TOKEN`: stops visitors from rebuilding the search index. The index buttons then stop working; use `python seed_index.py`.
+- `TRUSTED_PROXIES`: 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
+- `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
+- `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
+- A paid Gemini key. The free tier allowed only 20 requests a day for each model in December 2026, and one question takes about two. The log names the model that replied and the tokens it used.
+
+Don't expose the Streamlit dashboard on port 8501. It calls the API from the server, so all its visitors share one limit and count as local. Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs. Any visitor can still replace a saved scouting report by generating a new one.

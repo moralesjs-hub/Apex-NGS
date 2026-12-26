@@ -1,0 +1,32 @@
+.field { margin: 0; display: grid; gap: 10px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0; list-style: none; font-size: 13px; }
+.legend li { display: inline-flex; align-items: center; gap: 7px; }
+.legend i { width: 11px; height: 11px; flex: none; border-radius: 50%; }
+.legend .offense { background: var(--offense); }
+.legend .defense { background: var(--defense); }
+.legend .ghostKey { border: 1.5px dashed var(--defense-bright); }
+.replay { flex: none; }
+
+.strip { background: var(--turf); border-radius: var(--radius-small); overflow: hidden; }
+.strip svg { display: block; }
+.yardLine { stroke: var(--line); }
+.scrimmage { stroke: var(--chalk); stroke-width: 2; }
+.hash { stroke: var(--line); fill: none; }
+.number { fill: var(--muted); }
+
+.offenseRoute, .defenseRoute { fill: none; stroke-width: 2; opacity: 0.45; }
+.offenseRoute { stroke: var(--offense); }
+.defenseRoute { stroke: var(--defense); stroke-dasharray: 5 5; }
+.offenseStart { fill: var(--turf); stroke: var(--offense); stroke-width: 2; }
+.defenseStart { fill: var(--turf); stroke: var(--defense); stroke-width: 2; }
+.offenseDot, .defenseDot { stroke: var(--turf); stroke-width: 2; }
+.offenseDot { fill: var(--offense); }
+.defenseDot { fill: var(--defense); }
+.ghost { fill: none; stroke: var(--defense-bright); stroke-width: 1.5; stroke-dasharray: 3 2.5; }
+
+.dimension { stroke: var(--muted); fill: none; }
+.label { fill: var(--chalk); font-weight: 600; stroke: var(--turf); stroke-width: 4; paint-order: stroke; stroke-linejoin: round; }
+.arrival { opacity: 0; }
+.arrival[data-shown="true"] { opacity: 1; transition: opacity 0.18s var(--ease); }
+.caption { color: var(--muted); font-size: 13px; }

@@ -1,0 +1,93 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api import main
+from src.db.models import ScoutingDossier
+from src.db.session import get_db
+
+
+class OfflineAgent(main.ScoutingAgent):
+    """Real heuristic dossiers, no Gemini calls."""
+
+    def _call_resilient_llm(self, prompt):
+        return None
+
+    def embed_text(self, text):
+        return [0.1] * 768
+
+
+@pytest.fixture
+def client(two_seasons, monkeypatch):
+    monkeypatch.setattr(main, "get_agent", OfflineAgent)
+    main.app.dependency_overrides[get_db] = lambda: two_seasons
+    yield TestClient(main.app)
+    main.app.dependency_overrides.clear()
+
+
+def dossier_seasons(db, player_id):
+    return sorted(s for (s,) in db.query(ScoutingDossier.season).filter(ScoutingDossier.player_id == player_id))
+
+
+def test_lists_loaded_seasons(client):
+    assert client.get("/api/analytics/seasons").json() == {"seasons": [2025, 2024], "default": 2025}
+
+
+@pytest.mark.parametrize("path", ["receivers", "qbs"])
+def test_leaderboards_filter_by_season(client, path):
+    older = client.get(f"/api/analytics/{path}?season=2024").json()
+    latest = client.get(f"/api/analytics/{path}").json()
+
+    assert older["season"] == 2024
+    assert {r["season"] for r in older["data"]} == {2024}
+    assert latest["season"] == 2025
+    assert {r["season"] for r in latest["data"]} == {2025}
+
+
+def test_percentiles_rank_within_the_selected_season(client):
+    older = client.get("/api/analytics/player-percentiles/wr1?season=2024").json()
+    latest = client.get("/api/analytics/player-percentiles/wr1?season=2025").json()
+
+    assert older["percentiles"]["separation"] == 50.0
+    assert latest["percentiles"]["separation"] == 100.0
+    assert client.get("/api/analytics/player-percentiles/wr2?season=2025").status_code == 404
+
+
+def test_matchup_simulation_filters_by_season(client):
+    res = client.get("/api/analytics/matchup-simulation/wr1?season=2024").json()
+
+    assert res["baseline_separation"] == 2.0
+
+
+@pytest.mark.parametrize("position, player_id", [("receiver", "wr1"), ("qb", "qb1")])
+def test_scouting_keeps_one_dossier_per_season(client, two_seasons, position, player_id):
+    for season in (2024, 2025, 2025):
+        assert client.post(f"/api/scout/{position}/{player_id}?season={season}").status_code == 200
+
+    assert dossier_seasons(two_seasons, player_id) == [2024, 2025]
+
+
+def test_batch_index_tags_dossiers_with_the_selected_season(client, two_seasons):
+    assert client.post("/api/scout/batch-index?season=2024").json()["indexed_count"] == 3
+
+    assert dossier_seasons(two_seasons, "wr1") == [2024]
+    assert dossier_seasons(two_seasons, "qb1") == [2024]
+
+
+def test_pdf_uses_the_selected_seasons_metrics_and_dossier(client, two_seasons, monkeypatch):
+    for season in (2024, 2025):
+        two_seasons.add(ScoutingDossier(player_id="wr1", season=season, dossier_text=f"dossier {season}"))
+    two_seasons.commit()
+    captured = {}
+    real_pdf = main.generate_scouting_pdf
+
+    def spy(**kwargs):
+        captured.update(kwargs)
+        return real_pdf(**kwargs)
+
+    monkeypatch.setattr(main, "generate_scouting_pdf", spy)
+    res = client.get("/api/scout/export-pdf/wr1?season=2025")
+
+    assert res.content.startswith(b"%PDF")
+    assert "2025" in res.headers["content-disposition"]
+    assert captured["dossier_text"] == "dossier 2025"
+    assert captured["player_data"]["separation"] == 4.0

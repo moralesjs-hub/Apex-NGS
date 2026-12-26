@@ -1,12 +1,38 @@
 services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: apex-ngs-db
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: apex_ngs
+    ports:
+      # Loopback only: these are development credentials.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h forces TCP, which the image only opens once first-run setup is done.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d apex_ngs"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   apex-ngs:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: apex-ngs-app
     restart: always
+    depends_on:
+      db:
+        condition: service_healthy
     env_file:
       - .env
+    environment:
+      # Overrides .env, where localhost:5433 is only reachable from the host.
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/apex_ngs
     ports:
       - "8000:8000"
       - "8501:8501"
@@ -15,3 +41,6 @@ services:
       interval: 15s
       timeout: 5s
       retries: 3
+
+volumes:
+  db-data:

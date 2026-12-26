@@ -1,0 +1,23 @@
+.radar { display: grid; gap: 8px; }
+.radar svg { display: block; }
+.ring { fill: none; stroke: var(--line); }
+.spoke { stroke: var(--line); }
+.spoke[data-active] { stroke: var(--chalk); stroke-width: 1.5; }
+.shape { fill: var(--offense); stroke: var(--offense); fill-opacity: 0.16; stroke-width: 2; stroke-linejoin: round; }
+.shape[data-tone="defense"] { fill: var(--defense); stroke: var(--defense); }
+.dot { fill: var(--offense); stroke: var(--panel); stroke-width: 2; }
+.dot[data-tone="defense"] { fill: var(--defense); }
+.tick { fill: var(--muted); font-size: 12px; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+
+.axis { outline: none; }
+.axis text { fill: var(--muted); font-size: 13px; }
+.axis[data-active] text { fill: var(--chalk); font-weight: 620; }
+.hit { fill: transparent; }
+.axis:focus-visible .hit { stroke: var(--offense-bright); stroke-width: 2; stroke-linejoin: round; }
+
+.legend { list-style: none; padding: 0; display: grid; justify-content: center; gap: 4px; font-size: 14px; }
+.legend li { display: flex; align-items: center; gap: 8px; }
+/* Always takes its space, so the legend holds still when a measure is highlighted. */
+.rank { min-width: 40px; margin-left: auto; text-align: right; color: var(--muted); }
+.key { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--offense); }
+.key[data-tone="defense"] { background: var(--defense); }

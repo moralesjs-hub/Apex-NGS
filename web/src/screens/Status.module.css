@@ -1,0 +1,14 @@
+.head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; max-width: 860px; }
+.list { max-width: 860px; padding-block: 4px; }
+.row { display: grid; grid-template-columns: 220px 1fr; gap: 2px 24px; padding: 12px 0; }
+.row + .row { border-top: 1px solid var(--line); }
+.row dt { color: var(--muted); }
+.row dd { overflow-wrap: anywhere; }
+.seasons { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0 24px; }
+.link { display: inline-flex; align-items: center; min-height: 40px; margin-block: -9px; text-decoration-color: var(--muted); text-underline-offset: 4px; }
+.link:hover { text-decoration-color: currentColor; }
+
+@media (max-width: 760px) {
+  .row { grid-template-columns: 1fr; }
+  .link { min-height: 44px; margin-block: -6px; }
+}
