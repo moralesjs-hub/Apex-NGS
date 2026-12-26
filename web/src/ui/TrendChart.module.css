@@ -1,0 +1,10 @@
+.root { position: relative; }
+.svg { display: block; }
+.grid { stroke: var(--line); stroke-opacity: 0.55; }
+.average { stroke: var(--muted); stroke-dasharray: 5 5; stroke-opacity: 0.8; }
+.cursor { stroke: var(--muted); }
+.tick { fill: var(--muted); font-size: 12px; }
+.line { fill: none; stroke: var(--offense); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.mark { fill: var(--offense); stroke: var(--panel); stroke-width: 2; }
+.point { outline: none; }
+.point:focus-visible .mark { fill: var(--offense-bright); stroke: var(--chalk); }

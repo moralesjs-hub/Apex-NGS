@@ -7,6 +7,7 @@ NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tra
 - **Database:** PostgreSQL 16 with `pgvector`
 - **Containerization:** Docker & Docker Compose
 - **Core Libraries:** SQLAlchemy, Pandas
+- **Web app:** React, TypeScript, Vite (in `web/`)
 
 ## Getting Started
 
@@ -27,7 +28,7 @@ cp .env.example .env
 ```bash
 docker compose up -d --build --wait
 ```
-This starts PostgreSQL with `pgvector` on `localhost:5433`, the API on port 8000, and the dashboard on port 8501. The app container always uses this bundled database, whatever `DATABASE_URL` is set to in `.env`.
+This starts PostgreSQL with `pgvector` on `localhost:5433`, the web app and API on port 8000, and the older Streamlit dashboard on port 8501. The app container always uses this bundled database, whatever `DATABASE_URL` is set to in `.env`.
 
 ### 3. Load Data
 Create the tables and download the Next Gen Stats (needs internet access):
@@ -43,7 +44,8 @@ docker compose exec apex-ngs python seed_index.py
 ```
 
 ### 4. Open the App
-- Dashboard: http://localhost:8501
+- Web app: http://localhost:8000
+- Older Streamlit dashboard: http://localhost:8501
 - API docs: http://localhost:8000/docs
 
 Stop everything with `docker compose down`. Add `-v` to also delete the loaded data.
@@ -70,5 +72,14 @@ uvicorn src.api.main:app --port 8000
 ```bash
 streamlit run app.py
 ```
+
+The web app needs Node 22 or newer. For development, with the API running, start it with hot reload on http://localhost:5173:
+```bash
+cd web
+npm install
+npm run dev
+```
+
+To have the API serve it on port 8000 instead, as Docker does, run `npm run build` and restart the API. `npm test` runs its tests.
 
 In VS Code, the "Launch Apex-NGS (Full Stack)" configuration starts all three.

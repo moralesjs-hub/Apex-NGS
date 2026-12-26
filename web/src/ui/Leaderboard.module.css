@@ -1,0 +1,30 @@
+.table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.table th, .table td { padding: 0 12px; text-align: right; white-space: nowrap; font-weight: 400; border-bottom: 1px solid var(--line); }
+.table th:first-child, .table .team { text-align: left; }
+.table th:first-child { padding-left: 8px; }
+.table button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; min-height: 40px; cursor: pointer; }
+.table button:focus-visible { outline: 2px solid var(--offense-bright); outline-offset: -2px; border-radius: 4px; }
+
+.table thead th { position: sticky; top: 60px; z-index: 2; background: var(--panel); color: var(--muted); }
+.table thead button { flex-direction: row-reverse; gap: 6px; min-height: 44px; font-weight: 560; }
+.table thead th:first-child button, .table thead .team button { flex-direction: row; }
+.table thead button:hover, .table thead th[aria-sort] { color: var(--chalk); }
+.arrow { flex: none; fill: currentColor; visibility: hidden; }
+.table th[aria-sort] .arrow { visibility: visible; }
+.table thead button:hover .arrow { visibility: visible; }
+
+.table tbody tr { cursor: pointer; }
+.table tbody th, .table tbody td { background: var(--panel); transition: background 0.12s; }
+.table tbody tr[data-highlighted] > * { background: var(--raised); }
+.table tbody th button { font-weight: 560; width: 100%; }
+.table tbody tr[data-selected] > * { background: var(--raised); }
+.table tbody tr[data-selected] th { box-shadow: inset 3px 0 0 var(--offense-bright); }
+
+@media (max-width: 900px) {
+  /* The scroller takes over sideways overflow, so the header can no longer stick to the page. */
+  .scroller { overflow-x: auto; margin: 0 -16px; }
+  .table thead th { position: static; top: auto; }
+  .table button { min-height: 44px; }
+  .table th:first-child { position: sticky; left: 0; z-index: 1; padding-left: 16px; max-width: 170px; }
+  .table tbody th button { white-space: normal; line-height: 1.25; }
+}

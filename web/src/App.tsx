@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { NavLink, Route, Routes } from "react-router";
+import { type ReactNode, useEffect, useRef } from "react";
+import { NavLink, Route, Routes, useLocation } from "react-router";
 import { useSeasons } from "./api";
 import { SeasonContext, useScreenLink, useUrlState } from "./state";
 import { Compare } from "./screens/Compare";
@@ -23,6 +23,15 @@ export function App() {
   const seasons = useSeasons();
   const { get, set } = useUrlState();
   const link = useScreenLink();
+  const { pathname } = useLocation();
+  const nav = useRef<HTMLElement>(null);
+
+  // On a phone the menu scrolls sideways, so bring the current screen's tab into view.
+  useEffect(() => {
+    const tab = nav.current?.querySelector<HTMLElement>("[aria-current]");
+    if (tab && nav.current) nav.current.scrollLeft = tab.offsetLeft - (nav.current.clientWidth - tab.offsetWidth) / 2;
+    document.title = `${SCREENS.find((s) => s.path === pathname)?.label ?? "Not found"} | Apex-NGS`;
+  }, [pathname]);
 
   const loaded = seasons.data?.seasons ?? [];
   const asked = Number(get("season"));
@@ -32,7 +41,7 @@ export function App() {
     <>
       <header className="topbar">
         <NavLink to={link("/")} className="brand" aria-label="Apex-NGS home">Apex-NGS</NavLink>
-        <nav aria-label="Screens">
+        <nav aria-label="Screens" ref={nav}>
           {SCREENS.map((s) => (
             <NavLink key={s.path} to={link(s.path)} end>{s.label}</NavLink>
           ))}
@@ -50,7 +59,7 @@ export function App() {
       <main>
         {seasons.isPending ? (
           <Message title="Loading seasons" busy />
-        ) : seasons.isError ? (
+        ) : seasons.isError && !seasons.data ? (
           <Message title={seasons.error.message} onRetry={() => void seasons.refetch()}>
             Start the API with <code>uvicorn src.api.main:app --port 8000</code>, then try again.
           </Message>
