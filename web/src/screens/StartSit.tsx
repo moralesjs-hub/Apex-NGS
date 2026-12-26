@@ -86,16 +86,26 @@ export function StartSit() {
     if (chosen.length >= MIN && (pinWeek !== null || pinScoring)) set({ scoring, ...(pinWeek !== null && { week: pinWeek }) });
   }, [chosen.length, pinWeek, pinScoring, scoring, set]);
 
+  // On a phone the pick can be below the screen. Whoever just chose a player should see it.
+  const answer = useRef<HTMLDivElement>(null);
+  const chose = useRef(false);
+  useEffect(() => {
+    if (fresh && chose.current) {
+      chose.current = false;
+      answer.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [fresh]);
+
   // One thread for each set of players, week and scoring. An answer that arrives late still lands in its own.
   const [threads, setThreads] = useState<Record<string, Exchange[]>>({});
   const [limitMessage, setLimitMessage] = useState<string | null>(null);
 
-  async function ask(question: string, about: Pick) {
+  async function ask(question: string, about: Pick, retried?: number) {
     const key = threadKey(about);
     const id = Date.now();
     const answered = (threads[key] ?? []).flatMap((e) => (e.answer?.answer ? [{ question: e.question, answer: e.answer.answer.slice(0, HISTORY_LENGTH) }] : []));
     const put = (exchange: Exchange) =>
-      setThreads((all) => ({ ...all, [key]: [...(all[key] ?? []).filter((e) => e.id !== id), exchange] }));
+      setThreads((all) => ({ ...all, [key]: [...(all[key] ?? []).filter((e) => e.id !== id && e.id !== retried), exchange] }));
     put({ id, question });
     try {
       const answer = await askQuestion({
@@ -141,7 +151,7 @@ export function StartSit() {
     const about = pick.data;
     result = (
       <div className={css.layout} aria-busy={pick.isPlaceholderData}>
-        <StartSitPick pick={about} slots={slots} seasons={seasons} />
+        <StartSitPick ref={answer} pick={about} slots={slots} seasons={seasons} />
         {/* While another pick loads this is still about the last one, so it can't be used. */}
         <div className={css.beside} inert={pick.isPlaceholderData}>
           <StartSitAsk
@@ -150,7 +160,7 @@ export function StartSit() {
             thread={threads[threadKey(about)] ?? []}
             questions={status.data?.questions}
             limitMessage={limitMessage}
-            onAsk={(question) => void ask(question, about)}
+            onAsk={(question, retried) => void ask(question, about, retried)}
           />
           {trackRecord}
         </div>
@@ -199,7 +209,7 @@ export function StartSit() {
         </div>
       )}
       {players.data ? (
-        <Pickers players={players.data} slots={slots} onChange={(next) => set({ p: writeSlots(next) })} />
+        <Pickers players={players.data} slots={slots} onChange={(next) => { chose.current = true; set({ p: writeSlots(next) }); }} />
       ) : players.error ? (
         <Message title={players.error.message} onRetry={retry}>The list of players didn't load.</Message>
       ) : (

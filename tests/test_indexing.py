@@ -14,6 +14,7 @@ def client(session_factory, agent, monkeypatch):
             yield session
 
     monkeypatch.setattr(main, "get_agent", lambda: agent)
+    monkeypatch.setattr(main.limits, "from_this_network", lambda request: True)
     main.app.dependency_overrides[get_db] = override_db
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()

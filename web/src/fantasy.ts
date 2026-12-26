@@ -21,8 +21,9 @@ export interface Accuracy {
   average: number;
   formula_close: number;
   average_close: number;
-  labels: Record<Label, number>;
-  by_season: Record<string, { formula_close: number; average_close: number; labels: Record<Label, number> }>;
+  /** Null when no pair got that label. */
+  labels: Record<Label, number | null>;
+  by_season: Record<string, { formula_close: number | null; average_close: number | null; labels: Record<Label, number | null> }>;
 }
 
 export interface FantasyStatus {
@@ -61,9 +62,11 @@ export interface Pick {
   pick: string | null;
   runner_up: string | null;
   label: Label | null;
-  /** Null when there is nobody to compare with, or too little data. */
+  /** How often picks like this outscored the one other player. Null when that wasn't measured for this case. */
   chance: number | null;
   headline: string;
+  /** Why there is no percentage, or why to be careful. */
+  notice: string | null;
   reasons: string[];
   other_side: string[];
   would_change: string[];
@@ -196,4 +199,11 @@ export function rememberScoring(scoring: Scoring) {
 /** API times are UTC, with or without the Z. */
 export const utc = (time: string) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(time) ? time : `${time}Z`);
 
-export const formatPoints = (value: number) => value.toFixed(1).replace("-", "\u2212").replace(/^\u22120\.0$/, "0.0");
+export const formatPoints = (value: number, digits = 1) =>
+  value.toFixed(digits).replace("-", "\u2212").replace(/^\u2212(0\.0+)$/, "$1");
+
+/** Two results to compare, with a second decimal when one would make different scores look the same. */
+export function formatResults(a: number, b: number): [string, string] {
+  const digits = a !== b && formatPoints(a) === formatPoints(b) ? 2 : 1;
+  return [formatPoints(a, digits), formatPoints(b, digits)];
+}

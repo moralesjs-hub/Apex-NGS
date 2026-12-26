@@ -8,14 +8,29 @@ import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Dict, Sequence
+from datetime import datetime, timedelta
+from itertools import product
+from typing import List, Optional, Sequence
 
 import httpx
 import pandas as pd
 
 NFLVERSE = "https://github.com/nflverse/nflverse-data/releases/download"
 OPPORTUNITY = "https://github.com/ffverse/ffopportunity/releases/download/latest-data"
+FILES = {
+    "snaps": f"{NFLVERSE}/snap_counts/snap_counts_{{}}.parquet",
+    "stats": f"{NFLVERSE}/stats_player/stats_player_week_{{}}.parquet",
+    "injuries": f"{NFLVERSE}/injuries/injuries_{{}}.parquet",
+    "expected": f"{OPPORTUNITY}/ep_weekly_{{}}.parquet",
+}
 POSITIONS = ("QB", "RB", "WR", "TE")
+
+FIRST_SEASON = 2022
+# The schedule comes out in May, but until rosters are cut in late August nobody is setting a lineup for week 1.
+# Until this long before the first kickoff the newest season stays the last one played.
+OPENS_BEFORE = timedelta(days=14)
+# A season's files appear after its first games. If they are missing longer than this, something is wrong.
+PUBLISHED_WITHIN = timedelta(days=5)
 
 STATS = {
     "attempts": "attempts", "passing_yards": "pass_yards", "passing_tds": "pass_tds",
@@ -29,6 +44,19 @@ OTHER_POINTS = {
 }
 SHARES = ["target_share", "air_yards_share"]
 EXPECTED = {"total_fantasy_points_exp": "expected_points", "receptions_exp": "expected_receptions"}
+KEY = ["player_id", "season", "week"]
+COLUMNS = {
+    "snaps": ["pfr_player_id", "season", "week", "game_type", "position", "team", "opponent", "offense_snaps",
+              "offense_pct"],
+    "stats": [*KEY, "season_type", *STATS, *OTHER_POINTS, *SHARES],
+    "injuries": ["gsis_id", "season", "week", "game_type", "report_primary_injury", "practice_primary_injury",
+                 "report_status", "practice_status"],
+    "expected": [*KEY, *EXPECTED],
+}
+
+
+class NotPublished(Exception):
+    pass
 
 
 @dataclass
@@ -56,21 +84,20 @@ def _download(client: httpx.Client, url: str) -> pd.DataFrame:
 
 def tidy_weeks(snaps: pd.DataFrame, stats: pd.DataFrame, expected: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
     """One row per regular-season game in which a player took an offensive snap."""
-    key = ["player_id", "season", "week"]
     ids = players[["pfr_id", "gsis_id"]].dropna().drop_duplicates("pfr_id")
     weeks = snaps[(snaps.game_type == "REG") & (snaps.offense_snaps > 0)].merge(
         ids, left_on="pfr_player_id", right_on="pfr_id"
     )
     weeks = weeks.rename(columns={"gsis_id": "player_id"})
     weeks["position"] = weeks.position.replace({"FB": "RB", "HB": "RB"})
-    weeks = weeks[weeks.position.isin(POSITIONS)].drop_duplicates(key)
+    weeks = weeks[weeks.position.isin(POSITIONS)].drop_duplicates(KEY)
     weeks["snap_pct"] = weeks.offense_pct * 100
-    weeks = weeks[key + ["position", "team", "opponent", "snap_pct"]]
+    weeks = weeks[KEY + ["position", "team", "opponent", "snap_pct"]]
 
-    stats = stats[stats.season_type == "REG"].drop_duplicates(key)
-    weeks = weeks.merge(stats[key + list(STATS) + list(OTHER_POINTS) + SHARES], how="left", on=key)
-    expected = expected.dropna(subset=["player_id"]).astype({"season": int, "week": int}).drop_duplicates(key)
-    weeks = weeks.merge(expected[key + list(EXPECTED)], how="left", on=key)
+    stats = stats[stats.season_type == "REG"].drop_duplicates(KEY)
+    weeks = weeks.merge(stats[KEY + list(STATS) + list(OTHER_POINTS) + SHARES], how="left", on=KEY)
+    expected = expected.dropna(subset=["player_id"]).astype({"season": int, "week": int}).drop_duplicates(KEY)
+    weeks = weeks.merge(expected[KEY + list(EXPECTED)], how="left", on=KEY)
 
     numbers = list(STATS) + list(OTHER_POINTS) + SHARES + list(EXPECTED)
     weeks[numbers] = weeks[numbers].astype(float).fillna(0.0)
@@ -111,40 +138,66 @@ def tidy_injuries(injuries: pd.DataFrame) -> pd.DataFrame:
 
 
 def tidy_players(players: pd.DataFrame, weeks: pd.DataFrame) -> pd.DataFrame:
-    """Everyone in `weeks`, at the position they last played, on the team they are with now."""
+    """Everyone, on the team they are with now. The position and season they last played come from `weeks` and are
+    empty for anyone not in it. Those people are kept because earlier seasons may be stored already."""
     last = weeks.sort_values(["season", "week"]).drop_duplicates("player_id", keep="last")
-    info = players.dropna(subset=["gsis_id"]).drop_duplicates("gsis_id").rename(columns={"gsis_id": "player_id"})
-    out = last[["player_id", "position", "season"]].merge(
-        info[["player_id", "display_name", "latest_team", "status"]], on="player_id"
+    info = players.dropna(subset=["gsis_id", "display_name"]).drop_duplicates("gsis_id")
+    out = info.rename(columns={
+        "gsis_id": "player_id", "display_name": "player_name", "latest_team": "team", "status": "roster_status",
+    })[["player_id", "player_name", "team", "roster_status"]]
+    out = out.merge(
+        last[["player_id", "position", "season"]].rename(columns={"season": "last_season"}), how="left", on="player_id"
     )
-    out = out.rename(columns={
-        "display_name": "player_name", "latest_team": "team", "status": "roster_status", "season": "last_season",
-    })
     out["search_name"] = out.player_name.map(plain_name)
     return out
 
 
-def load(seasons: Sequence[int]) -> Sources:
-    urls: Dict[str, str] = {
-        "players": f"{NFLVERSE}/players/players.parquet",
-        "games": f"{NFLVERSE}/schedules/games.parquet",
-    }
-    for season in seasons:
-        urls[f"snaps {season}"] = f"{NFLVERSE}/snap_counts/snap_counts_{season}.parquet"
-        urls[f"stats {season}"] = f"{NFLVERSE}/stats_player/stats_player_week_{season}.parquet"
-        urls[f"injuries {season}"] = f"{NFLVERSE}/injuries/injuries_{season}.parquet"
-        urls[f"expected {season}"] = f"{OPPORTUNITY}/ep_weekly_{season}.parquet"
+def open_seasons(games: pd.DataFrame, now: datetime) -> List[int]:
+    """Every season since the first one used, up to the newest that visitors should see."""
+    starts = games.groupby("season").kickoff.min()
+    return [int(season) for season, start in starts.items() if season >= FIRST_SEASON and start - OPENS_BEFORE <= now]
 
-    with httpx.Client(follow_redirects=True, timeout=60) as client, ThreadPoolExecutor(6) as pool:
-        frames = dict(zip(urls, pool.map(lambda url: _download(client, url), urls.values())))
+
+def may_be_unpublished(games: pd.DataFrame, season: int, now: datetime) -> bool:
+    """Whether a season can have no files yet: only the newest, until a few days after its first finished game."""
+    finished = games[(games.season == season) & games.home_score.notna() & (games.kickoff < now - PUBLISHED_WITHIN)]
+    return season == games.season.max() and finished.empty
+
+
+def load(seasons: Sequence[int], now: datetime, transport: Optional[httpx.BaseTransport] = None) -> Sources:
+    """Downloads the given seasons, or `open_seasons` if there are none."""
+    with httpx.Client(follow_redirects=True, timeout=60, transport=transport) as client, ThreadPoolExecutor(6) as pool:
+        schedule = _download(client, f"{NFLVERSE}/schedules/games.parquet")
+        games = tidy_games(schedule, schedule.season.unique())
+        seasons = list(seasons) or open_seasons(games, now)
+        unknown = sorted(set(seasons) - set(games.season))
+        if unknown or not seasons:
+            raise NotPublished(f"The schedule has no games for {', '.join(map(str, unknown)) or 'any season'}. "
+                               "Nothing was changed.")
+
+        def fetch(kind: str, season: int) -> Optional[pd.DataFrame]:
+            try:
+                return _download(client, FILES[kind].format(season))
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code == 404 and may_be_unpublished(games, season, now):
+                    return None
+                raise
+
+        wanted = list(product(FILES, seasons))
+        directory = pool.submit(_download, client, f"{NFLVERSE}/players/players.parquet")
+        frames = dict(zip(wanted, pool.map(lambda file: fetch(*file), wanted)))
+        players = directory.result()
 
     def every(kind: str) -> pd.DataFrame:
-        return pd.concat([frames[f"{kind} {season}"] for season in seasons], ignore_index=True)
+        published = [frames[kind, season] for season in seasons if frames[kind, season] is not None]
+        if not published:
+            return pd.DataFrame(columns=COLUMNS[kind]).astype({"season": int, "week": int})
+        return pd.concat(published, ignore_index=True)
 
-    weeks = tidy_weeks(every("snaps"), every("stats"), every("expected"), frames["players"])
+    weeks = tidy_weeks(every("snaps"), every("stats"), every("expected"), players)
     return Sources(
         weeks=weeks,
-        games=tidy_games(frames["games"], seasons),
-        players=tidy_players(frames["players"], weeks),
+        games=games[games.season.isin(seasons)].reset_index(drop=True),
+        players=tidy_players(players, weeks),
         injuries=tidy_injuries(every("injuries")),
     )

@@ -201,6 +201,59 @@ def test_accuracy_rates():
     assert accuracy["labels"] == {"Toss-up": 100.0, "Lean": 0.0, "Good": None, "Strong": 100.0}
 
 
+def ranked_rows(position="QB", week=10, count=2):
+    """Players whose season averages are 100, 99 and so on, all with a different result."""
+    average = 100.0 - np.arange(count)
+    return pd.DataFrame({"season": 2024, "week": week, "position": position, "games": 5, "season_average": average,
+                         "actual": average * 2, "points": average, "points_without_lines": average})
+
+
+@pytest.mark.parametrize("position,relevant", [("QB", 24), ("RB", 40), ("WR", 50), ("TE", 20)])
+def test_only_players_who_get_started_are_tested(position, relevant):
+    pairs = formula._pairs(ranked_rows(position, count=relevant + 5))
+
+    assert len(pairs) == relevant * (relevant - 1) / 2
+    assert pairs.season_average.abs().max() == relevant - 1  # the lowest averages are the ones left out
+
+
+def test_week_18_is_not_tested():
+    pairs = formula._pairs(pd.concat([ranked_rows(week=17), ranked_rows(week=18, count=3)], ignore_index=True))
+
+    assert len(pairs) == 1
+
+
+def test_week_18_is_not_trained_on():
+    rng = np.random.default_rng(2)
+    past = [ranked_rows(week=week, count=10) for week in (17, 18)]
+    rows = pd.concat([*past, ranked_rows().assign(season=2025)], ignore_index=True)
+    rows["home"] = rng.normal(size=len(rows))
+
+    def predict(week=None):
+        changed = rows.assign(actual=rows.actual.where(rows.week != week, rows.home * 50))
+        return formula._predict(changed, 2025, {"game": ["home"]}, 1.0).points.tolist()
+
+    assert predict(18) == predict()
+    assert predict(17) != predict()
+
+
+def test_before_the_first_game_everyone_with_an_earlier_game_is_projected():
+    data = league(played_through=0)
+    data.players = data.players.assign(last_season=2023)
+    result = formula.run(*_frames(data), "ppr")
+    first = result.projections[result.projections.week == 1]
+
+    assert set(first.player_id) == set(data.players.player_id)
+    assert (first.games == 0).all() and first.points.notna().all()
+    assert result.accuracy["pairs"] == 0 and result.accuracy["by_season"] == {}
+
+
+def test_a_season_nobody_has_an_earlier_game_for_is_a_clear_error():
+    data = league(played_through=0)
+    data.players = data.players.assign(last_season=2022)
+    with pytest.raises(formula.NotEnoughData, match="Load 2023 too"):
+        formula.run(*_frames(data), "ppr")
+
+
 @pytest.mark.parametrize("gap,label", [
     (0, "Toss-up"), (0.99, "Toss-up"), (1, "Lean"), (-3.99, "Lean"), (4, "Good"), (6, "Strong"), (40, "Strong"),
 ])

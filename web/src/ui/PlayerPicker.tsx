@@ -33,6 +33,7 @@ export function PlayerPicker({ label, players, value, onChange, tone }: PlayerPi
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const touched = useRef(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -54,6 +55,8 @@ export function PlayerPicker({ label, players, value, onChange, tone }: PlayerPi
     if (!player) return;
     setOpen(false);
     if (player.player_id !== value) onChange(player.player_id);
+    // On a touch screen, leaving the input puts the keyboard away. A mouse or keyboard user can go on typing.
+    if (touched.current || window.matchMedia?.("(pointer: coarse)").matches) input.current?.blur();
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -139,7 +142,8 @@ export function PlayerPicker({ label, players, value, onChange, tone }: PlayerPi
         {tone && <span className={css.dot} data-tone={tone} aria-hidden="true" />}
         {label}
       </label>
-      <div className={css.control}>
+      {/* Read here because Safari doesn't say on a click whether it was a finger. */}
+      <div className={css.control} onPointerDown={(e) => { touched.current = e.pointerType === "touch"; }}>
         <input
           ref={input}
           id={`${id}-input`}
@@ -181,11 +185,7 @@ export function PlayerPicker({ label, players, value, onChange, tone }: PlayerPi
                   data-active={index === activeIndex || undefined}
                   className={css.option}
                   onMouseMove={() => { if (index !== activeIndex) setActive(index); }}
-                  onClick={(e) => {
-                    choose(player);
-                    // On a touch screen, leaving the input also puts the keyboard away.
-                    if ((e.nativeEvent as PointerEvent).pointerType === "touch") input.current?.blur();
-                  }}
+                  onClick={() => choose(player)}
                 >
                   <span>{player.player_name}</span>
                   <span className={css.team}>{player.team}</span>

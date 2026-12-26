@@ -75,7 +75,7 @@ def label_for(gap: float) -> str     # "Toss-up" | "Lean" | "Good" | "Strong"
 
 # src/fantasy/ingest.py             (agent: formula)
 def save(db, sources) -> None        # replaces the given seasons and all projections in one transaction
-def main(argv=None) -> None          # python -m src.fantasy.ingest [seasons]; default 2022 to 2026
+def main(argv=None) -> None          # python -m src.fantasy.ingest [seasons]; default every season since 2022
 
 # src/fantasy/picks.py              (agent: picks)
 class NotLoaded(Exception)           # no projections, or the tables do not exist

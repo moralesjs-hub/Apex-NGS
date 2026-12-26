@@ -33,13 +33,18 @@
   font-size: clamp(33px, 4vw, 56px); font-weight: 700; font-stretch: 116%; line-height: 1.02; letter-spacing: -0.02em;
   text-wrap: balance; overflow-wrap: anywhere;
 }
+/* A headline with a condition in it is a sentence, not a name. */
+.headline[data-long] { font-size: clamp(26px, 2.8vw, 38px); line-height: 1.1; }
 .waiting { min-height: 420px; }
 .waiting .headline { color: var(--muted); }
 
 .pick { display: grid; gap: 22px; }
+.said { scroll-margin: 120px 0 24px; }
 .verdict { margin-top: 12px; font-size: 18px; font-weight: 560; line-height: 1.35; text-wrap: pretty; }
 .fine { font-size: 13px; }
 .verdict + .fine { margin-top: 3px; }
+.caution { margin-top: 14px; padding: 2px 0 2px 12px; border-left: 3px solid var(--muted); max-width: 62ch; font-size: 16px; text-wrap: pretty; }
+.caution strong { font-weight: 660; }
 .outcome { margin-top: 10px; font-weight: 560; }
 .warnings { display: grid; gap: 4px; padding: 0; list-style: none; margin-top: -8px; }
 .warnings strong { font-weight: 620; }

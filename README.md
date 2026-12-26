@@ -43,8 +43,13 @@ Then, if you set `GEMINI_API_KEY`, build the semantic search index for the lates
 docker compose exec apex-ngs python seed_index.py
 ```
 
+Load the data for fantasy start/sit (about 10 seconds):
+```bash
+docker compose exec apex-ngs python -m src.fantasy.ingest
+```
+
 ### 4. Open the App
-- Web app: http://localhost:8000
+- Web app: http://localhost:8000 (start/sit is at http://localhost:8000/start-sit)
 - Older Streamlit dashboard: http://localhost:8501
 - API docs: http://localhost:8000/docs
 
@@ -62,6 +67,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 python -m src.ingestion.ngs_loader
+python -m src.fantasy.ingest
 python seed_index.py             # needs GEMINI_API_KEY
 ```
 
@@ -83,3 +89,33 @@ npm run dev
 To have the API serve it on port 8000 instead, as Docker does, run `npm run build` and restart the API. `npm test` runs its tests.
 
 In VS Code, the "Launch Apex-NGS (Full Stack)" configuration starts all three.
+
+## Fantasy Start/Sit
+
+Pick two to four quarterbacks, running backs, receivers or tight ends, and the page says who to start and why. A formula makes the pick. With a Gemini key, visitors can also ask questions; the AI chooses from ten fixed lookups, and its numbers are checked against the results before an answer is shown.
+
+**How accurate it is.** Tested on every pair of relevant same-position players in 2024 to 2026, with each season predicted only from earlier ones. A close call is a pair whose season averages are within 3 points.
+
+| PPR | Formula right | Higher season average right |
+| --- | --- | --- |
+| All pairs | 64.2% | 62.5% |
+| Close calls | 58.2% | 54.6% |
+
+The tests only include players who took the field, stop at week 17, and use final betting lines. The page shows no percentage where they don't apply.
+
+**Keep the data fresh.** Run `python -m src.fantasy.ingest` at least once a day in season, and again after the final injury reports, for example with cron or your host's scheduler. It replaces everything in one step, so visitors never see half-loaded data. The new season appears on its own about two weeks before its first game. The page shows when the data was last updated. Injury news is not live.
+
+**Tables.** The loader creates the new tables. Until it has run, the page says that no data is loaded.
+
+Data: [nflverse](https://github.com/nflverse/nflverse-data) and [ffopportunity](https://github.com/ffverse/ffopportunity).
+
+## Before Going Public
+
+Set these in `.env` or your host's settings. `.env.example` explains each one.
+
+- `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
+- `ADMIN_TOKEN`: stops visitors from rebuilding the search index. The index buttons then stop working; use `python seed_index.py`.
+- `TRUSTED_PROXIES`: 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
+- `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take up to 5 Gemini calls, so also set a spending limit in your Google account.
+
+Don't expose the Streamlit dashboard on port 8501. It calls the API from the server, so all its visitors share one limit and count as local. Start `uvicorn` with `--no-access-log`, as the Docker image does, to keep visitor addresses out of the logs. Any visitor can still replace a saved scouting report by generating a new one.

@@ -1,4 +1,4 @@
-import { formatPoints, LABELS, type GradedPick, type TrackRecord } from "../fantasy";
+import { formatResults, LABELS, type GradedPick, type TrackRecord } from "../fantasy";
 import { span } from "./StartSitPick";
 import css from "./StartSit.module.css";
 
@@ -20,6 +20,10 @@ export function firstGrade({ picks, waiting }: TrackRecord, season: Props["seaso
 }
 
 export function StartSitRecord({ record, season, week }: Props) {
+  const rates = LABELS.flatMap((label) => {
+    const rate = record.accuracy.labels[label];
+    return rate === null || rate === undefined ? [] : [`${label} ${percent(rate)}`];
+  });
   const { accuracy: a, graded, formula_right, average_right, waiting, picks } = record;
   return (
     <details className={`panel ${css.record}`}>
@@ -46,9 +50,7 @@ export function StartSitRecord({ record, season, week }: Props) {
               </tr>
             </tbody>
           </table>
-          <p className={css.labels}>
-            Right by label: {LABELS.map((label) => `${label} ${percent(a.labels[label])}`).join(", ")}.
-          </p>
+          {rates.length > 0 && <p>Right by label: {rates.join(", ")}.</p>}
         </section>
         <section aria-labelledby="record-site">
           <h3 id="record-site">Picks made here</h3>
@@ -56,7 +58,7 @@ export function StartSitRecord({ record, season, week }: Props) {
             <p>{firstGrade(record, season, week)}</p>
           ) : (
             <p>
-              {count(graded, "pick")} graded so far. The formula was right on {formula_right}, and starting the higher average would have been
+              {count(graded, "pick")} graded so far, each against the runner-up. The formula was right on {formula_right}, and starting the higher average would have been
               right on {average_right}.{waiting > 0 && ` ${waiting} more ${waiting === 1 ? "is" : "are"} waiting for games to finish.`}
             </p>
           )}
@@ -78,7 +80,7 @@ function Graded({ pick: p }: { pick: GradedPick }) {
       <b>{p.right ? "Right" : "Wrong"}</b>
       <span className="muted">
         Week {p.week}, {p.season}. {p.label}.
-        {p.pick_points !== null && p.over_points !== null && ` ${formatPoints(p.pick_points)} to ${formatPoints(p.over_points)}.`}
+        {p.pick_points !== null && p.over_points !== null && ` ${formatResults(p.pick_points, p.over_points).join(" to ")}.`}
       </span>
     </li>
   );

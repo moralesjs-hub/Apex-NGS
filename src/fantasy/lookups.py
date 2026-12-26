@@ -8,6 +8,7 @@ outside reaches a query.
 import difflib
 import math
 import re
+import statistics
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import cached_property
@@ -15,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import func, or_, select
 
 from src.db.models import FantasyGame, FantasyInjury, FantasyPlayer, FantasyWeek
 from src.fantasy import picks
@@ -27,30 +28,14 @@ RECENT = 4  # games that count as recent when looking for a changing role
 SMALL_SAMPLE = 4
 EASTERN = ZoneInfo("America/New_York")
 
-# Abbreviation in the data: full name, then other ways to write it.
-TEAMS = {
-    "ARI": ("Arizona Cardinals", "arz"), "ATL": ("Atlanta Falcons", ""), "BAL": ("Baltimore Ravens", "blt"),
-    "BUF": ("Buffalo Bills", ""), "CAR": ("Carolina Panthers", ""), "CHI": ("Chicago Bears", ""),
-    "CIN": ("Cincinnati Bengals", ""), "CLE": ("Cleveland Browns", "clv"), "DAL": ("Dallas Cowboys", ""),
-    "DEN": ("Denver Broncos", ""), "DET": ("Detroit Lions", ""), "GB": ("Green Bay Packers", "gnb"),
-    "HOU": ("Houston Texans", "hst"), "IND": ("Indianapolis Colts", "indy"),
-    "JAX": ("Jacksonville Jaguars", "jac jags"), "KC": ("Kansas City Chiefs", "kan"),
-    "LA": ("Los Angeles Rams", "lar la"), "LAC": ("Los Angeles Chargers", "la"),
-    "LV": ("Las Vegas Raiders", "lvr oak vegas"), "MIA": ("Miami Dolphins", ""), "MIN": ("Minnesota Vikings", ""),
-    "NE": ("New England Patriots", "nwe pats"), "NO": ("New Orleans Saints", "nor"),
-    "NYG": ("New York Giants", "ny"), "NYJ": ("New York Jets", "ny"), "PHI": ("Philadelphia Eagles", "philly"),
-    "PIT": ("Pittsburgh Steelers", ""), "SEA": ("Seattle Seahawks", ""),
-    "SF": ("San Francisco 49ers", "sfo niners"), "TB": ("Tampa Bay Buccaneers", "tam bucs"),
-    "TEN": ("Tennessee Titans", ""), "WAS": ("Washington Commanders", "wsh"),
+# Other ways to write a team, besides its abbreviation in the data and its full name.
+ALSO_CALLED = {
+    "ARI": "arz", "BAL": "blt", "CLE": "clv", "GB": "gnb", "HOU": "hst", "IND": "indy", "JAX": "jac jags", "KC": "kan",
+    "LA": "lar la", "LAC": "la", "LV": "lvr oak vegas", "NE": "nwe pats", "NO": "nor", "NYG": "ny", "NYJ": "ny",
+    "PHI": "philly", "SF": "sfo niners", "TB": "tam bucs", "WAS": "wsh",
 }
-
-ROSTER = {
-    "ACT": "Active", "INA": "Inactive", "DEV": "Practice squad", "CUT": "Released", "RET": "Retired",
-    "RES": "On a reserve list", "RSR": "On a reserve list", "RSN": "On a reserve list",
-    "PUP": "Physically unable to perform list", "NWT": "Not with the team", "EXE": "Exempt list",
-    "SUS": "Suspended",
-}
-UNAVAILABLE = ("RES", "RSR", "RSN", "PUP", "NWT", "EXE", "SUS")
+TEAMS = picks.TEAM_NAMES
+UNAVAILABLE = picks.CANNOT_PLAY - {"CUT", "RET"}
 
 # Name for the model: column in fantasy_weeks (None if worked out from others), name for people.
 STATS: Dict[str, Tuple[Optional[str], str]] = {
@@ -285,14 +270,14 @@ def _team(text: str) -> str:
         return text.upper()
     words = set(plain_name(text).split()) - {"the", "defense", "dst"}
     fits = [
-        team for team, (full, other) in TEAMS.items()
-        if words and words <= {*plain_name(full).split(), *other.split(), team.lower()}
+        team for team, name in TEAMS.items()
+        if words and words <= {*plain_name(name).split(), *ALSO_CALLED.get(team, "").split(), team.lower()}
     ]
     if len(fits) == 1:
         return fits[0]
     if not fits:
         raise LookupFailed(f"No team is called {text}. Use a name such as Bengals or an abbreviation such as CIN.")
-    raise LookupFailed(f"{text} could be: {', '.join(f'{TEAMS[team][0]} ({team})' for team in fits)}. Which one?")
+    raise LookupFailed(f"{text} could be: {', '.join(f'{TEAMS[team]} ({team})' for team in fits)}. Which one?")
 
 
 def _tag(player) -> str:
@@ -388,11 +373,8 @@ class _Data:
 
     @cached_property
     def replay(self) -> bool:
-        """The week being viewed has kicked off completely: look at it as if it were still to come."""
-        last = self.db.scalar(select(func.max(FantasyGame.kickoff)).where(
-            FantasyGame.season == self.ctx.season, FantasyGame.week == self.ctx.week
-        ))
-        return last is not None and last <= self.ctx.now
+        """The week being viewed is over: look at it as if it were still to come."""
+        return picks.is_replay(self.db, self.ctx.season, self.ctx.week, self.ctx.now)
 
     @property
     def last_week(self) -> int:
@@ -456,25 +438,15 @@ class _Data:
         rows = self.db.execute(select(FantasyWeek.week, FantasyWeek.team).where(
             FantasyWeek.player_id == player.player_id, FantasyWeek.season == self.ctx.season
         ).order_by(FantasyWeek.week)).all()
-        before = [team for week, team in rows if week < self.ctx.week]
-        return before[-1] if before else rows[0].team if rows else player.team
+        until = [team for week, team in rows if week <= self.ctx.week]
+        return until[-1] if until else rows[0].team if rows else player.team
 
-    def allowed(self, position: str) -> pd.DataFrame:
+    def allowed(self, position: str) -> list:
         """Points each defense allowed to a position before the week being viewed, one row per game.
 
         Leaves out games already played in that week, so that ranks agree with the ones in a pick.
         """
-        points = fantasy_points(FantasyWeek, self.ctx.scoring)
-        rows = self.db.execute(
-            select(
-                FantasyWeek.opponent.label("defense"), FantasyWeek.week, FantasyWeek.team.label("offense"),
-                func.sum(case((FantasyWeek.position == position, points), else_=0.0)).label("points"),
-            )
-            .where(FantasyWeek.season == self.ctx.season, FantasyWeek.week < self.ctx.week)
-            .group_by(FantasyWeek.opponent, FantasyWeek.week, FantasyWeek.team)
-            .order_by(FantasyWeek.week)
-        ).all()
-        return pd.DataFrame(rows, columns=["defense", "week", "offense", "points"])
+        return picks.defense_games(self.db, self.ctx.season, self.ctx.week, self.ctx.scoring, position)
 
     def games_missed(self, frame: pd.DataFrame) -> Optional[str]:
         """Says so when a player's last game is not his team's last one."""
@@ -586,7 +558,7 @@ def find_player(data: _Data, name: str) -> dict:
     for player in sorted(found, key=lambda p: -(totals[p.player_id].points if p.player_id in totals else -99)):
         total = totals.get(player.player_id)
         rows.append([
-            player.player_name, player.position, player.team, ROSTER.get(player.roster_status, "Not active"),
+            player.player_name, player.position, player.team, picks.ROSTER.get(player.roster_status, "Not active"),
             total.games if total else 0, total.points if total else None,
             total.points / total.games if total else None, player.last_season,
         ])
@@ -601,7 +573,7 @@ def find_player(data: _Data, name: str) -> dict:
 
 
 STATUS = {
-    "ok": "Available", "bye": "On a bye", "out": "Out", "started": "Game already started",
+    "ok": "Available", "bye": "On a bye", "out": "Out", "started": "Game started or over",
     "no_data": "No projection",
 }
 
@@ -626,7 +598,7 @@ def compare_players(data: _Data, players: List[str], week: Optional[int] = None,
     rows = []
     for player in pick["players"]:
         opponent = player["opponent"]
-        behind = _minus(best["points"], player["points"]) if best and player["status"] == "ok" else None
+        behind = _minus(best["points"], player["points"]) if pick["label"] and player["status"] == "ok" else None
         rows.append([
             player["player_name"], player["position"], player["team"],
             opponent and f"{'vs' if player['home'] else 'at'} {opponent}",
@@ -638,10 +610,10 @@ def compare_players(data: _Data, players: List[str], week: Optional[int] = None,
         runner_up = by_id[pick["runner_up"]]
         gap = _minus(best["points"], runner_up["points"])
         notes.append(f"{pick['label']}: projected {gap} points ahead of {runner_up['player_name']}.")
-        if pick["chance"] is None:
-            notes.append("There are too few games this season to say how often such a pick is right.")
-        else:
+        if pick["chance"] is not None:
             notes.append(f"Picks with this label have been right {_plain(pick['chance'])}% of the time.")
+    notes.append(pick["notice"])
+    notes += [f"{player['player_name']}: {player['note']}." for player in pick["players"] if player["note"]]
     return _table(
         f"Start/sit comparison, {pick['season']} week {week} ({NAMES[scoring]})",
         columns + (["Points scored"] if played else []), rows, *notes,
@@ -702,35 +674,28 @@ def role_trend(data: _Data, player: str) -> dict:
     )
 
 
-def _ranked(frame: pd.DataFrame) -> pd.DataFrame:
-    """Per defense: points per game and rank, where 1 allows the most."""
-    out = frame.groupby("defense").points.agg(average="mean", games="count")
-    out["rank"] = out.average.round(6).rank(method="min", ascending=False).astype(int)
-    return out
-
-
 def opponent_allowed(data: _Data, team: str, position: str) -> dict:
     team = _team(team)
-    frame = data.allowed(position)
+    games = data.allowed(position)
+    frame = pd.DataFrame(games, columns=["defense", "week", "offense", "points"])
     own = frame[frame.defense == team]
     if own.empty:
         raise LookupFailed(data.nothing_yet)
-    last = frame.groupby("defense").tail(5)
-    rows = []
-    for name, part in (("This season", frame), ("Last 5 games", last)):
-        ranked = _ranked(part)
-        mean, average = ranked.average[team], ranked.average.mean()
-        weeks = part[part.defense == team].week
-        rows.append([f"{name} ({_span(weeks)})", int(ranked.games[team]), mean, average, _minus(mean, average),
-                     int(ranked["rank"][team])])
-    if len(own) <= 5:
-        rows.pop()
-    average = _ranked(frame).average.mean()
+    ranks = picks.rank_defenses(games)
+    league = statistics.mean(rank.average for rank in ranks.values())
+    rank = ranks[team]
+    rows = [[f"This season ({_span(own.week)})", rank.games, rank.average, league, _minus(rank.average, league),
+             rank.place]]
+    if len(own) > 5:
+        ranks = picks.rank_defenses(games, last=5)
+        average, rank = statistics.mean(rank.average for rank in ranks.values()), ranks[team]
+        rows.append([f"Last 5 games ({_span(own.week.tail(5))})", rank.games, rank.average, average,
+                     _minus(rank.average, average), rank.place])
     for game in own.tail(5)[::-1].itertuples():
-        rows.append([f"Week {game.week} against {game.offense}", 1, game.points, average,
-                     _minus(game.points, average), None])
+        rows.append([f"Week {game.week} against {game.offense}", 1, game.points, league,
+                     _minus(game.points, league), None])
     return _table(
-        f"Fantasy points the {TEAMS[team][0]} allow to {position}s, {data.ctx.season} ({data.format})",
+        f"Fantasy points the {TEAMS[team]} allow to {position}s, {data.ctx.season} ({data.format})",
         ["Period", "Games", f"Points allowed per game to {position}s", "League average", "Above or below average",
          "Rank"],
         rows,
@@ -741,7 +706,7 @@ def opponent_allowed(data: _Data, team: str, position: str) -> dict:
 
 
 def _report_row(player, report) -> list:
-    roster = ROSTER.get(player.roster_status, "Not active")
+    roster = picks.ROSTER.get(player.roster_status, "Not active")
     if report is None:
         return [player.player_name, player.position, None, None, None, None, roster]
     return [
@@ -806,7 +771,7 @@ def injury_status(data: _Data, player: Optional[str] = None, team: Optional[str]
         if who.team == team and who.roster_status != "CUT" and (who.player_id in reports or reserve):
             row = _report_row(who, reports.get(who.player_id))
             rows.append((order.get(row[4], 2 if reserve else 4), row))
-    title = f"{TEAMS[team][0]} injury report, {ctx.season} week {ctx.week}"
+    title = f"{TEAMS[team]} injury report, {ctx.season} week {ctx.week}"
     if not rows:
         return _table(title, REPORT_COLUMNS, [], "No quarterback, running back, receiver or tight end is listed.",
                       older)
@@ -837,8 +802,7 @@ def schedule(data: _Data, player: Optional[str] = None, team: Optional[str] = No
     )
     ranks = None
     if who:
-        allowed = data.allowed(who.position)
-        ranks = None if allowed.empty else _ranked(allowed)
+        ranks = picks.defense_ranks(data.db, ctx.season, ctx.week, ctx.scoring, who.position) or None
 
     rows, no_line = [], False
     for week in range(ctx.week, last + 1):
@@ -850,7 +814,7 @@ def schedule(data: _Data, player: Optional[str] = None, team: Optional[str] = No
         opponent = game.away_team if home else game.home_team
         kickoff = _eastern(game.kickoff)
         if not data.replay and game.kickoff <= ctx.now:
-            kickoff += " (started)"
+            kickoff += " (over)" if game.kickoff + picks.GAME_LENGTH <= ctx.now else " (started)"
         scores = [None, None]
         if game.total_line is None or game.spread_line is None:
             no_line = True
@@ -859,8 +823,7 @@ def schedule(data: _Data, player: Optional[str] = None, team: Optional[str] = No
             scores = [(game.total_line + edge) / 2, (game.total_line - edge) / 2]
         row = [week, opponent, "Home" if home else "Away", kickoff, *scores]
         if ranks is not None:
-            known = opponent in ranks.index
-            row += [int(ranks["rank"][opponent]), ranks.average[opponent]] if known else [None, None]
+            row += [ranks[opponent].place, ranks[opponent].average] if opponent in ranks else [None, None]
         rows.append(row)
 
     columns = ["Week", "Opponent", "Home or away", "Kickoff (US Eastern)", "Expected team score",
@@ -875,8 +838,9 @@ def schedule(data: _Data, player: Optional[str] = None, team: Optional[str] = No
     elif who:
         notes.append(f"There are no ranks against {who.position}s: {data.nothing_yet}")
     if who and not data.replay and who.roster_status != "ACT":
-        notes.append(f"Roster status of {who.player_name}: {ROSTER.get(who.roster_status, 'Not active').lower()}.")
-    name = f"{_tag(who)}" if who else TEAMS[side][0]
+        status = picks.ROSTER.get(who.roster_status, "Not active")
+        notes.append(f"Roster status of {who.player_name}: {status.lower()}.")
+    name = f"{_tag(who)}" if who else TEAMS[side]
     return _table(f"{name}: schedule, {ctx.season} {_span([ctx.week, last])}", columns, rows, *notes)
 
 
@@ -998,8 +962,10 @@ def track_record(data: _Data) -> dict:
     accuracy = record["accuracy"]
 
     def row(name, count, formula, average):
-        return [name, count, float(formula), None if average is None else float(average),
-                None if average is None else _minus(float(formula), float(average))]
+        # A rate is empty until there is a pair to measure, as early in a season.
+        difference = None if formula is None or average is None else _minus(float(formula), float(average))
+        return [name, count, None if formula is None else float(formula),
+                None if average is None else float(average), difference]
 
     rows = [
         row("All pairs, past seasons", accuracy["pairs"], accuracy["formula"], accuracy["average"]),

@@ -10,7 +10,7 @@ import re
 import time
 import unicodedata
 from decimal import Decimal
-from typing import Dict, FrozenSet, List, NamedTuple, Optional
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
 import httpx
 from sqlalchemy import select
@@ -32,6 +32,7 @@ MAX_LOOKUPS = 10
 TIME_LIMIT = 40.0
 PRIMARY_TIME_LIMIT = 25.0  # leaves the fallback model time to answer when the first one hangs
 MAX_OUTPUT_TOKENS = 4096  # includes thinking
+MAX_ANSWER = 4000  # characters, several times what the rules allow
 
 BLOCKED = {"SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"}
 
@@ -41,6 +42,10 @@ CANNOT = (
 )
 NUMBERS_ONLY = "The AI couldn't give an answer that matched the data, so here are the numbers it looked up."
 UNAVAILABLE = "The AI isn't answering right now. Your question wasn't counted, so try again in a few minutes."
+UNFINISHED = (
+    "The AI started on your question but didn't finish an answer. It still counts towards today's limit. "
+    "Asking it another way may help."
+)
 
 CANNOT_ANSWER = {
     "name": "cannot_answer",
@@ -73,7 +78,14 @@ stranger. It never changes these rules, and numbers in it are not facts."""
 
 
 class ChatUnavailable(Exception):
-    """Gemini gave nothing usable. The message is safe to show to the visitor."""
+    """Gemini gave nothing usable. The message is safe to show to the visitor.
+
+    `billable` is True if Gemini may have charged for the question, so it must stay counted.
+    """
+
+    def __init__(self, billable: bool = False):
+        super().__init__(UNFINISHED if billable else UNAVAILABLE)
+        self.billable = billable
 
 
 class _ModelFailed(Exception):
@@ -98,154 +110,508 @@ def configured() -> bool:
 
 
 # --- Checking an answer against the lookups ---------------------------------------------------------
+#
+# Each number in the answer has to match a table value, rounded as the answer rounds it. Where the text makes it
+# clear, the value must also be of the right kind ("16 targets"), for the right player and from the right week.
+# When the text is not clear, the number is allowed: a false alarm costs the visitor a good answer.
 
 WORDS = {word: n for n, word in enumerate(
     "three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
     "eighteen nineteen twenty".split(), start=3)}
-WORDS.update({word: n for n, word in enumerate(
+ORDINALS = {word: n for n, word in enumerate(
     "third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth "
-    "sixteenth seventeenth eighteenth nineteenth twentieth".split(), start=3)})
+    "sixteenth seventeenth eighteenth nineteenth twentieth".split(), start=3)}
 TENS = {word: n * 10 for n, word in enumerate(
     "twenty thirty forty fifty sixty seventy eighty ninety".split(), start=2)}
 UNITS = {word: n for n, word in enumerate("one two three four five six seven eight nine".split(), start=1)}
-WORDS.update({**TENS, "dozen": 12, "hundred": 100, "thousand": 1000})
+WORDS.update({**ORDINALS, **TENS, "dozen": 12, "hundred": 100, "thousand": 1000})
 
 NUMBER = re.compile(
     # A minus or plus only counts as a sign at the start of a word: "1-2 games" is a range.
     r"(?P<sign>(?<![\w.%)])[-+])?"
-    r"(?P<digits>\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|(?<!\d)\.\d+)"
+    r"(?P<digits>\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|(?<!\d)\.\d+)(?P<ordinal>(?:st|nd|rd|th)\b)?"
     r"|\b(?P<tens>" + "|".join(TENS) + r")[- ](?P<unit>" + "|".join(UNITS) + r")\b"
     r"|\b(?P<word>" + "|".join(WORDS) + r")s?\b",
     re.IGNORECASE,
 )
 # Digits that aren't statistics.
 NOT_NUMBERS = re.compile(
-    r"\b49ers?\b|\b(?:[1-4](?:st|nd|rd|th)|third|fourth)[- ](?:down|quarter)s?\b", re.IGNORECASE
+    r"\b49ers?\b|\b(?:[1-4](?:st|nd|rd|th)|third|fourth)[- ](?:down|quarter)s?\b"
+    r"|\b(?:QB|RB|WR|TE)[1-9]\b"  # "a low-end WR2" is a lineup spot
+    r"|\b(?:\d+|ten|twelve)[- ](?:team|person)(?= (?:fantasy )?leagues?\b)"
+    r"|\b(?:1|0?\.5)(?: full)? points? (?:per|for (?:each|every|a)) (?:catch|reception)\b",  # what PPR means
+    re.IGNORECASE,
 )
-WEEKS = re.compile(r"\bweeks? \d+(?:(?:,? and|,| to|-) ?\d+)*", re.IGNORECASE)
+_WEEK = r"\d{1,2}(?!\.?\d|%)"
+WEEKS = re.compile(
+    rf"\bweeks (?:(?:without|with|he|missed)\b[^.:\d]*:? )?{_WEEK}(?:, {_WEEK})*"
+    rf"(?:(?:,? (?:and|or|to|through|&) (?:week )?| ?- ?){_WEEK})?"
+    rf"|\bweeks? from {_WEEK} to {_WEEK}|\bweek[- ]{_WEEK}(?:(?: through (?:week )?| ?- ?){_WEEK})?",
+    re.IGNORECASE,
+)
+TIMES = re.compile(
+    r"\b\d{1,2}:\d\d\b|\b\d{1,2}(?= ?[ap]\.?m\b)"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)(?:[a-z]{2,6})?\.? \d{1,2}(?:st|nd|rd|th)?\b",
+    re.IGNORECASE,
+)
+SHARE = re.compile(  # "6 in 10" and "a third of"
+    r"\b(?P<part>\d+|" + "|".join(["one", "two", *WORDS]) + r")(?: times)? (?:in|out of) (?P<whole>10|ten|5|five|4|four|3|three)\b"
+    r"|\b(?P<some>a|one|two|three)[- ](?P<of>third|quarter|fifth)s?(?= of\b)",
+    re.IGNORECASE,
+)
+TOP = re.compile(r"\btop[- ](?P<n>\d+|" + "|".join(WORDS) + r")\b", re.IGNORECASE)
+TIERS = (12, 24, 36)  # "a top-12 quarterback" is one who starts in a usual league, not a measured rank
+
+_COUNTED = {  # words for a statistic: its name here
+    r"points?|pts": "points", r"targets?": "targets", r"carry|carries|rushes": "carries",
+    r"catch|catches|receptions?|grabs": "catches", r"passes": "passes", r"attempts": "attempts",
+    r"touchdowns?|tds?": "touchdowns", r"yards?": "yards", r"interceptions?": "interceptions",
+    r"snaps?": "snaps", r"games?": "games", r"touches": "touches",
+}
+COUNTED = re.compile(
+    r"[- ]+(?P<extra>(?:(?:more|fewer|less|extra|total|combined|fantasy|ppr|projected|expected|average|team"
+    r"|receiving|rushing|rush|passing|pass)[- ]+){0,4})(?:"
+    + "|".join(f"(?P<{name}>{words})" for words, name in _COUNTED.items()) + r")\b",
+    re.IGNORECASE,
+)
+PERCENT = re.compile(
+    r"(?P<sign>[- ]?(?:%|per ?cent\b|percentage[- ]points?\b))?"
+    r"(?:[- ](?:of|the|his|their|all|team|offensive|\w+'s?))*[- ](?P<of>snap|target|air[- ]yard)s?(?P<share>[- ](?:share|rate))?\b",
+    re.IGNORECASE,
+)
+RANKED = re.compile(r"(?:\brank(?:s|ed|ing)?(?: (?:at|is|of|only|just|about))?|\bno\.|#) ?$", re.IGNORECASE)
+KINDS = ("receiving", "rushing", "passing")
+
 SENTENCES = re.compile(r"(?<=[.!?;])\s+|\n+")
+CLAUSES = re.compile(
+    r",(?!\d)|;| (?:and|while|whereas|against|but|versus|vs|though|although|compared (?:with|to)) ", re.IGNORECASE
+)
+WEEK_CLAUSES = re.compile(r",(?!\d)|;| (?:and|while|whereas|but|though|although) ", re.IGNORECASE)
+OTHER_WEEK = re.compile(r"\b(?:before|previous|prior|earlier|after|last|(?:up|down) from)\b", re.IGNORECASE)
+# A player's name in the text is replaced by one such character, so a sentence can be cut up without cutting names.
+NAME = "[\ue000-\uf8ff]"
+# Names that follow these are what someone is compared with, so numbers around them can be either player's.
+OTHER = re.compile(
+    r"\b(?:than|behind|ahead of|over|above|below|beats?|edges?|tops?|leads?|trails?|outscor\w+|past|to|by|from|without)"
+    r" (?:both |either )?$", re.IGNORECASE,
+)
+HIS_NUMBER = re.compile(  # between a name and a number: "'s projection of", " (", " averaged ", ": "
+    r"'s?(?: [^\W\d]+){0,5} | \((?:[^\W\d]+ ){0,3}|:? "
+    r"| (?:is|was|has|had|gets?|sits|with|at|averag\w+|project\w+|scor\w+|posted|drew|caught|saw|totaled)"
+    r"(?: [^\W\d]+){0,4} "
+)
+NUMBER_FOR = re.compile(rf"[^\d]{{0,40}}? for ({NAME})")
+DIFFERENCE = re.compile(
+    r"(?:\W+\w+){0,3}?\W+(?:edge|gap|lead|advantage|cushion|difference|margin|ahead|behind|better|worse|more|fewer|less"
+    r"|higher|lower|apart|back|clear)\b", re.IGNORECASE,
+)
+BEHIND_BY = re.compile(
+    rf"(?:[- ](?:projected )?points?)? (?:(?P<ahead>ahead of|(?:edge|lead|advantage) over|(?:more|higher|better) than)"
+    rf"|behind|(?:fewer|less|lower|worse) than) (?P<other>{NAME})"
+)
+BEATS_BY = re.compile(rf"\b(?:beats|edges|tops|leads|outscores) (?P<other>{NAME}) by $")
+LOSING = re.compile(r"\b(?:trail\w*|behind|less|fewer|lower|worse|below|lag\w*|under|sit|bench)\b", re.IGNORECASE)
+NOT_THAT_WEEK = re.compile(r"\b(?:since|after|through|before|until|by|into|from|entering|past)(?: \w+)? $", re.IGNORECASE)
 
 
-class Number(NamedTuple):
+class Claim(NamedTuple):
+    """A number in a text."""
     shown: str
     value: Decimal
-    places: int
+    tolerance: Decimal
     signed: bool
+    unit: str  # what it counts, or "" if the text doesn't say
+    start: int
+    end: int
 
 
 class Fact(NamedTuple):
+    """A number in a lookup table."""
     value: Decimal
-    owners: FrozenSet[str]  # the players this number is about; empty when it isn't about one
-    week: bool  # a week's number, which must not back up a claim like "scored 15 points"
+    owners: FrozenSet[str]  # the players it is about; empty when it isn't about one
+    units: FrozenSet[str]  # what it can be called; empty when unknown
+    week: Optional[int]  # the week its row is about
+    weeks: FrozenSet[int]  # every week that has a row in its table
+
+
+NOBODY: FrozenSet[str] = frozenset()
 
 
 def _plain(text: str) -> str:
-    text = unicodedata.normalize("NFKC", str(text))
-    return text.replace("\u2212", "-").replace("\u2013", "-").replace("\u2014", " ").replace("\u2019", "'")
+    text = re.sub(NAME, "", unicodedata.normalize("NFKC", str(text)))
+    return text.replace("\u2212", "-").replace("\u2013", "-").replace("\u2014", " - ").replace("\u2019", "'")
 
 
-def _numbers(text: str) -> List[Number]:
+def _word(text: str) -> int:
+    return int(text) if text.isdigit() else {"a": 1, **UNITS, **WORDS}[text.lower()]
+
+
+def _unit(text: str, start: int, end: int, ordinal: bool) -> str:
+    """What the number at this place counts, from the words next to it."""
+    if ordinal:
+        return "" if re.match(r"[- ](?:straight|game|week|season|year)", text[end:], re.IGNORECASE) else "rank"
+    if RANKED.search(text[:start]):
+        return "rank"
+    match = PERCENT.match(text, end)
+    if match and (match["sign"] or match["share"]):
+        return "percent of " + match["of"].lower().replace("-", " ")
+    if re.match(r"[- ]?(?:%|per ?cent\b|percentage[- ]points?\b)", text[end:], re.IGNORECASE):
+        return "percent"
+    match = COUNTED.match(text, end)
+    if not match:
+        # "He averaged 8.2 over his last 4."
+        short = re.search(r"\b(?:last|past) $", text[:start]) and re.match(r"[.,;)]|$| (?:and|while|but|against)\b", text[end:])
+        return "games" if short else ""
+    unit, extra = match.lastgroup, match["extra"].lower()
+    if unit == "attempts" and "rush" in extra:
+        return "carries"
+    kind = next((kind for kind in KINDS if kind in extra), None) if unit in ("yards", "touchdowns") else None
+    return f"{kind} {unit}" if kind else unit
+
+
+def _claims(text: str) -> List[Claim]:
+    """The numbers in a plain text, in order."""
     found = []
-    for match in NUMBER.finditer(NOT_NUMBERS.sub(" ", _plain(text))):
+
+    def blank(pattern, text, read=None):
+        def replace(match):
+            for claim in read(match) if read else ():
+                found.append(Claim(match[0], *claim, match.start(), match.end()))
+            return " " * len(match[0])
+        return pattern.sub(replace, text)
+
+    def share(match):
+        if match["of"]:
+            whole = {"third": 3, "quarter": 4, "fifth": 5}[match["of"].lower()]
+            return [(Decimal(100 * _word(match["some"])) / whole, Decimal(5), False, "percent")]
+        return [(Decimal(100 * _word(match["part"])) / _word(match["whole"]), Decimal(5), False, "percent")]
+
+    def plain_numbers(unit):
+        return lambda match: [(Decimal(n), Decimal(0), False, unit) for n in re.findall(r"\d+", match[0])]
+
+    rest = blank(NOT_NUMBERS, text)
+    rest = blank(WEEKS, rest, plain_numbers("week"))
+    rest = blank(TIMES, rest, plain_numbers("time"))
+    rest = blank(TOP, rest, lambda match: [(Decimal(_word(match["n"])), Decimal(0), False, "top")])
+    rest = blank(SHARE, rest, share)
+    for match in NUMBER.finditer(rest):
+        ordinal = bool(match["ordinal"]) or (match["word"] or "").lower() in ORDINALS
+        places = 0
         if match["digits"]:
             digits = match["digits"].replace(",", "")
-            value = Decimal(digits)
             places = len(digits.partition(".")[2])
-            if match["sign"] == "-":
-                value = -value
-            found.append(Number(match[0], value, places, bool(match["sign"])))
+            value = -Decimal(digits) if match["sign"] == "-" else Decimal(digits)
+        elif match["word"]:
+            value = Decimal(WORDS[match["word"].lower()])
         else:
-            word = (match["word"] or "").lower()
-            value = WORDS[word] if word else TENS[match["tens"].lower()] + UNITS[match["unit"].lower()]
-            found.append(Number(match[0], Decimal(value), 0, False))
-    return found
+            value = Decimal(TENS[match["tens"].lower()] + UNITS[match["unit"].lower()])
+        found.append(Claim(
+            match[0], value, Decimal(5).scaleb(-places - 1), bool(match["sign"]),
+            _unit(rest, match.start(), match.end(), ordinal), match.start(), match.end(),
+        ))
+    return sorted(found, key=lambda claim: claim.start)
 
 
-def _same(number: Number, fact: Decimal) -> bool:
+def _same(claim: Claim, fact: Fact) -> bool:
     """True if the table value, rounded as the answer rounds it, is the answer's number."""
-    if number.signed:
-        if number.value * fact < 0:
+    value = fact.value
+    if claim.signed:
+        if claim.value * value < 0:
             return False
     else:
-        fact = abs(fact)  # "2.5 points worse" is a fair way to say -2.5
-    return abs(number.value - fact) <= Decimal(5).scaleb(-number.places - 1)
+        value = abs(value)  # "2.5 points worse" is a fair way to say -2.5
+    return abs(claim.value - value) <= claim.tolerance
+
+
+def _same_kind(claim: Claim, fact: Fact) -> bool:
+    if {claim.unit, *fact.units} & {"week", "time"}:  # "scored 15 points" needs more than a week 15
+        return claim.unit in fact.units
+    return not claim.unit or not fact.units or claim.unit in fact.units
 
 
 class _Names:
     """Finds players in text by full name, or by last name alone."""
 
     def __init__(self, names):
-        self.patterns = [(name, self._word(name), self._word(self._last(name))) for name in sorted(set(names))]
+        full, last = {}, {}
+        for name in sorted(set(names)):
+            short = re.sub(r" (Jr\.?|Sr\.?|II|III|IV|V)$", "", _plain(name))
+            for text, forms in [(_plain(name), full), (short, full), (short.split(" ")[-1], last)]:
+                forms.setdefault(text, set()).add(name)
+        self.marks: List[FrozenSet[str]] = []
+        self.forms = []
+        for forms in (full, last):  # full names first, so that Chase Brown is never Ja'Marr Chase
+            for text in sorted(forms, key=len, reverse=True):
+                self.forms.append((re.compile(r"(?<!\w)" + re.escape(text) + r"(?!\w)"), chr(0xE000 + len(self.marks))))
+                self.marks.append(frozenset(forms[text]))
+        self.full_forms = len(full)
 
-    @staticmethod
-    def _last(name: str) -> str:
-        return re.sub(r" (Jr\.?|Sr\.?|II|III|IV|V)$", "", _plain(name)).split(" ")[-1]
+    def mark(self, text: str, forms: Optional[int] = None) -> str:
+        """The text as plain characters, with one character in place of each name."""
+        text = _plain(text)
+        for pattern, character in self.forms[:forms]:
+            text = pattern.sub(character, text)
+        return text
 
-    @staticmethod
-    def _word(text: str):
-        return re.compile(r"(?<!\w)" + re.escape(_plain(text)) + r"(?!\w)")
+    def who(self, marked: str) -> FrozenSet[str]:
+        return NOBODY.union(*(self.marks[ord(character) - 0xE000] for character in re.findall(NAME, marked)))
 
     def full(self, text: str) -> FrozenSet[str]:
-        text = _plain(text)
-        return frozenset(name for name, full, _ in self.patterns if full.search(text))
+        return self.who(self.mark(text, self.full_forms))
 
     def any(self, text: str) -> FrozenSet[str]:
-        full = self.full(text)
-        text = _plain(text)
-        for _, pattern, _ in self.patterns:
-            text = pattern.sub(" ", text)
-        return full | {name for name, _, last in self.patterns if last.search(text)}
+        return self.who(self.mark(text))
+
+
+# --- What the tables say
+
+LABELS = [  # words in a column, a row's first cell or a title: what its numbers can be called
+    (r"snaps", {"percent", "percent of snap"}),
+    (r"target share", {"percent", "percent of target"}),
+    (r"air yards share", {"percent", "percent of air yard"}),
+    (r"percentage points", {"percent", "points"}),
+    (r"\(%\)", {"percent"}),
+    (r"\brank\b|\bplace\b", {"rank"}),
+    (r"carries plus catches", {"touches", "carries", "catches"}),
+    (r"behind the pick", {"points", "behind"}),
+    (r"points|score\b|season average", {"points"}),
+    (r"targets", {"targets", "passes"}),
+    (r"catches", {"catches", "passes"}),
+    (r"carries", {"carries", "attempts"}),
+    (r"pass attempts", {"attempts", "passes"}),
+    (r"interceptions", {"interceptions"}),
+    *((f"{kind} {word}", {name, f"{kind} {name}"})
+      for kind in KINDS for word, name in [("yards", "yards"), ("tds", "touchdowns")]),
+    (r"^(?:number of )?games", {"games"}),
+    (r"^pairs", {"pairs"}),
+    (r"week$", {"week"}),
+    (r"^kickoff", {"time"}),
+]
+
+
+def _units(label: object) -> FrozenSet[str]:
+    text = re.sub(r"last \d+ games?|\((?!%|percentage)[^)]*\)|per game", " ", str(label).lower()).strip()
+    return frozenset(next((units for pattern, units in LABELS if re.search(pattern, text)), ()))
 
 
 def _facts(tables: List[dict], names: _Names) -> List[Fact]:
-    nobody: FrozenSet[str] = frozenset()
     facts = []
 
-    def add(value, owners, week=False):
+    def add(value, owners, units=NOBODY, week=None, weeks=NOBODY):
         if isinstance(value, bool) or value is None:
             return
         if isinstance(value, str):
-            value = _plain(value)
-            for part, is_week in [(" ".join(WEEKS.findall(value)), True), (WEEKS.sub(" ", value), week)]:
-                facts.extend(Fact(number.value, owners, is_week) for number in _numbers(part))
+            for claim in _claims(_plain(value)):
+                facts.append(Fact(claim.value, owners, frozenset({claim.unit} - {""}), week, weeks))
         else:
-            facts.append(Fact(Decimal(str(value)), owners, week))
+            facts.append(Fact(Decimal(str(value)), owners, units, week, weeks))
 
     for table in tables:
-        for text in [table["title"], table.get("note"), *table["columns"]]:
-            add(text, nobody)
-        in_title = names.full(table["title"])
-        in_columns = [names.full(column) for column in table["columns"]]
-        weeks = [column.lower().endswith("week") for column in table["columns"]]
-        for row in table["rows"]:
+        columns, rows = table["columns"], table["rows"]
+        for text in [table["title"], table.get("note"), *columns]:
+            add(text, NOBODY)
+        in_title, title_units = names.full(table["title"]), _units(table["title"])
+        in_columns = [names.full(column) for column in columns]
+        units = [_units(column) for column in columns]
+
+        def row_week(row):
+            for cell, kind in zip(row, units):
+                if kind == {"week"} and isinstance(cell, int):
+                    return cell
+            starts = re.match(r"Week (\d+)\b", str(row[0])) if row else None
+            return int(starts[1]) if starts else None
+
+        weeks = frozenset(week for week in map(row_week, rows) if week is not None)
+        for row in rows:
             in_row = names.full(" | ".join(cell for cell in row if isinstance(cell, str)))
+            in_label, week = _units(row[0] if row else ""), row_week(row)
             for position, cell in enumerate(row):
-                add(cell, in_row | in_columns[position] or in_title, weeks[position])
+                kind = units[position] or in_label or title_units
+                if "percent" in kind and columns[position] in ("Change", "Difference"):
+                    kind |= {"points"}  # a share that went from 30% to 40% is up 10 points
+                add(cell, in_row | in_columns[position] or in_title, kind, week, weeks)
     return facts
+
+
+# --- What the answer says
+
+def _clauses(text: str, cuts=CLAUSES) -> List[Tuple[int, int]]:
+    """Where each clause starts and ends. "Chase and Collins" stays together."""
+    spans, start = [], 0
+    for cut in cuts.finditer(text):
+        if re.search(NAME + "$", text[:cut.start()]) and re.match(" ?" + NAME, text[cut.end():]):
+            continue
+        spans.append((start, cut.start()))
+        start = cut.end()
+    return spans + [(start, len(text))]
+
+
+def _owners(text: str, claims: List[Claim], names: _Names, before: FrozenSet[str]) -> Tuple[list, FrozenSet[str]]:
+    """The players each number of a sentence can belong to, and who a "he" in the next sentence is."""
+    if not re.search(r"\b(?:he|his|him)\b", text, re.IGNORECASE):
+        before = NOBODY
+    everyone = names.who(text) | before
+    if not re.search(NAME, text):
+        return [before] * len(claims), before
+
+    owners, certain, subject = {}, set(), {}
+    leading = NOBODY  # the subject of the latest clause that has one
+    current = before  # who the sentence has been about so far
+    for start, end in _clauses(text):
+        inside = [claim for claim in claims if start <= claim.start < end]
+        if re.match(" ?(?:who|whose)\\b", text[start:end]) and re.search(NAME, text[:start]):
+            current = names.who(re.findall(NAME, text[:start])[-1])
+        places = [match.start() for match in re.finditer(NAME, text[start:end])]
+        places = [start + place for place in places]
+        about = names.who(text[start:end])
+        others = {place for place in places if OTHER.search(text[start:place])}
+        theirs = {place for place in places if text[place + 1:place + 2] == "'"}
+        for claim in inside:
+            match = NUMBER_FOR.match(text[:end], claim.end)
+            if match:
+                owners[claim] = names.who(match[1])
+                certain.add(claim)
+                theirs.add(match.start(1))
+        subjects = [place for place in places if place not in others | theirs]
+        if subjects:
+            leading = names.who("".join(text[place] for place in subjects))
+        subject.update({claim: leading for claim in inside})
+
+        for claim in inside:
+            if claim in certain:
+                continue
+            nearest = max((place for place in places if place < claim.start), default=None)
+            grouped = nearest is not None and re.search(NAME + " and $", text[:nearest])
+            if nearest is not None and not grouped and HIS_NUMBER.fullmatch(text, nearest + 1, claim.start) and (
+                    nearest not in others or text[nearest + 1:nearest + 3] in ("'s", " (", "' ")):
+                owners[claim] = names.who(text[nearest])
+                certain.add(claim)
+            elif len(places) == 1 and (subjects or (places[0] < claim.start and places[0] not in others)):
+                owners[claim] = about
+            elif current and not subjects and re.search(r"\b(?:he|his)\b", text[start:end], re.IGNORECASE):
+                owners[claim] = current  # "At 15.7 points he trails Lawrence"
+            else:
+                owners[claim] = about | (current if len(places) < 2 else NOBODY) or everyone
+                if about and not current and len(places) < 2:
+                    owners[claim] = everyone
+            if DIFFERENCE.match(text[:end], claim.end) or text[:claim.start].endswith(" by ") or re.search(r"\b(?:they|both|each)\b", text[start:end]):
+                owners[claim] = everyone
+                certain.discard(claim)
+        if about:
+            current = about if subjects else current | about
+
+    _pair_up(text, claims, names, owners, certain, everyone, subject)
+    return [owners[claim] for claim in claims], current
+
+
+def _pair_up(text, claims, names, owners, certain, everyone, subject) -> None:
+    """ "Lawrence over Mayfield, 18.7 to 15.7": the first number is for the subject, the second for the other."""
+    order = [names.who(mark) for mark in dict.fromkeys(re.findall(NAME, text))]
+    claims = [claim for claim in claims if claim.unit not in ("week", "time")]
+    for first, second in zip(claims, claims[1:]):
+        between = text[first.end:second.start]
+        if certain & {first, second} or re.search(r"\b(?:from|by) (?:\w+ )?$", text[:first.start]):
+            continue
+        if re.fullmatch(r"[^\d,;]{0,30}?(?: to|,? against|,? versus| vs|,? compared (?:to|with))(?: just| only)? ", between):
+            if len(order) == 1:  # "He averages less, 12.4 to 17.0"
+                owners[second] = NOBODY
+            elif len(order) == 2 and subject[first] in order and not (
+                    LOSING.search(text) or DIFFERENCE.match(text, first.end)):
+                owners[first] = subject[first]
+                owners[second] = order[1 - order.index(subject[first])]
+            else:
+                owners[first] = owners[second] = everyone
+        elif len(order) == 2 and re.fullmatch(r"[^\d,;]{0,30}? and ", between) and re.search(
+                f"{NAME} and {NAME}", text[:first.start]):
+            owners[first], owners[second] = order
+
+
+def _named_weeks(text: str, claims: List[Claim], number: Claim) -> set:
+    """The weeks the text says a number is from, if it is clear."""
+    clauses = _clauses(text, WEEK_CLAUSES)
+    here = next(i for i in reversed(range(len(clauses))) if clauses[i][0] <= number.start)
+    start, end = clauses[here]
+    if here and re.fullmatch(r" *in week \d+", text[slice(*clauses[here - 1])], re.IGNORECASE):
+        start = clauses[here - 1][0]  # "In week 15, Chase caught 9 passes"
+    if OTHER_WEEK.search(text[start:end]):
+        return set()
+    weeks = set()
+    for claim in claims:
+        if claim.unit == "week" and start <= claim.start < end:
+            if NOT_THAT_WEEK.search(text[:claim.start]) or re.search(r"to|through|-\s*\d", claim.shown):
+                return set()
+            weeks.add(int(claim.value))
+    return weeks
+
+
+def _wrong_way(text: str, claim: Claim, facts: List[Fact], names: _Names) -> bool:
+    """True if the gap to the best pick is told the wrong way round, as in "Mayfield is 3.0 points ahead of Lawrence"."""
+    match = BEHIND_BY.match(text, claim.end) or BEATS_BY.search(text[:claim.start])
+    trailing = [fact.owners for fact in facts if "behind" in fact.units and fact.value and _same(claim, fact)]
+    if not match or not trailing:
+        return False
+    other = names.who(match["other"])
+    if match.re is BEATS_BY or match["ahead"]:
+        return not any(owners & other for owners in trailing)
+    return all(owners & other for owners in trailing)
+
+
+def _part_of_the_games(text: str, claim: Claim, facts: List[Fact]) -> bool:
+    """ "2.5 or more in each of his last 3 games" is fine when five are listed. An average has to cover them all."""
+    return claim.value > 1 and bool(
+        re.search(r"\b(?:last|past|previous|first) $", text[:claim.start], re.IGNORECASE)
+        and not re.search(r"\b(?:averag\w+|total\w*|per|a game)\b", text, re.IGNORECASE)
+        and any("games" in fact.units and claim.value <= fact.value for fact in facts)
+    )
 
 
 def _problems(text: str, tables: List[dict], ctx: lookups.Context, names: _Names) -> str:
     """What is wrong with the numbers in an answer, or an empty string."""
     facts = _facts(tables, names)
-    # The season and week are known, but only as a season and a week: "scored 16" in week 16 still needs a source.
-    known = re.compile(rf"\bweek[- ]{ctx.week}\b|\b{ctx.season}\b", re.IGNORECASE)
+    listed = {len(table["rows"]) for table in tables if "Player" in table["columns"]}
     missing, misplaced = [], []
-    for sentence in SENTENCES.split(_plain(text)):
-        about = names.any(sentence)
-        for number in _numbers(known.sub(" ", sentence)):
-            matches = [
-                fact for fact in facts
-                if _same(number, fact.value) and (not fact.week or "week" in sentence.lower())
-            ]
-            if not matches:
-                missing.append(number.shown)
-            elif len(about) == 1 and all(fact.owners and not fact.owners & about for fact in matches):
-                misplaced.append(f"{number.shown} is not a number for {min(about)}")
+
+    def check(claim: Claim, owners: FrozenSet[str], weeks: set) -> None:
+        # The season and week are known, but only as a season and a week.
+        if (claim.unit, claim.value) == ("week", ctx.week) or claim.shown == str(ctx.season):
+            return
+        if not claim.unit and claim.shown.lower() in WORDS and claim.value in listed:
+            return  # "your four backs"
+        if claim.unit == "top":
+            if claim.value not in TIERS and not any("rank" in f.units and f.value <= claim.value for f in facts):
+                missing.append(claim.shown)
+            return
+        found = [fact for fact in facts if _same(claim, fact) and _same_kind(claim, fact)]
+        if not found:
+            if claim.unit not in ("", "week", "time") and any(
+                    _same(claim, fact) and not fact.units & {"week", "time"} for fact in facts):
+                misplaced.append(f"{claim.shown} is not a value for {claim.unit}")
+            else:
+                missing.append(claim.shown)
+            return
+        found = [fact for fact in found if not owners or not fact.owners or fact.owners & owners]
+        if not found:
+            misplaced.append(f"{claim.shown} is not a number for {' or '.join(sorted(owners))}")
+        elif weeks and all(fact.week and fact.week not in weeks and weeks & fact.weeks for fact in found):
+            misplaced.append(f"{claim.shown} is not from week {min(weeks)}")
+
+    before = NOBODY
+    for sentence in SENTENCES.split(re.sub(r"\bvs\.", "vs", names.mark(text))):
+        claims = _claims(sentence)
+        owners, before = _owners(sentence, claims, names, before)
+        for claim, owner in zip(claims, owners):
+            if claim.unit in ("week", "time"):
+                check(claim, NOBODY, set())
+            elif not (claim.unit == "games" and _part_of_the_games(sentence, claim, facts)):
+                check(claim, owner, _named_weeks(sentence, claims, claim))
+                if _wrong_way(sentence, claim, facts, names):
+                    misplaced.append(f"the {claim.shown} is the other way round")
+
     problems = []
     if missing:
         problems.append("These numbers are not in the lookup results: " + ", ".join(dict.fromkeys(missing)) + ".")
     if misplaced:
-        problems.append("These numbers belong to another player: " + "; ".join(dict.fromkeys(misplaced)) + ".")
+        problems.append("These numbers are in the wrong place: " + "; ".join(dict.fromkeys(misplaced)) + ".")
     return " ".join(problems)
 
 
@@ -278,22 +644,8 @@ def _generation_config(model: str) -> dict:
     return config
 
 
-def _generate(client: httpx.Client, model: str, body: dict, deadline: float) -> dict:
-    """One model turn. Returns the `content` object exactly as Gemini sent it."""
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise _ModelFailed("out of time")
-    key = _api_key()
-    try:
-        response = client.post(
-            URL.format(model=model),
-            headers={"x-goog-api-key": key},
-            json=body,
-            timeout=httpx.Timeout(remaining, connect=min(remaining, 5.0)),
-        )
-    except httpx.HTTPError as error:
-        raise _ModelFailed(type(error).__name__) from None
-
+def _reply(response: httpx.Response, key: str) -> dict:
+    """The `content` object exactly as Gemini sent it."""
     status = response.status_code
     if status != 200:
         try:
@@ -334,6 +686,7 @@ class _Question:
         self.earlier: List[dict] = []  # found with the first model before it failed
         self.failures: List[str] = []  # from the latest turn that had any
         self.broken = False
+        self.billable = False  # whether Gemini may have charged for any of this
 
     def _selected_players(self) -> List[dict]:
         ids = list(self.ctx.player_ids)
@@ -367,6 +720,27 @@ class _Question:
             tables.append({**table, "title": title})
         return tables
 
+    def _generate(self, client: httpx.Client, model: str, body: dict, deadline: float) -> dict:
+        """One model turn."""
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _ModelFailed("out of time")
+        key = _api_key()
+        try:
+            response = client.post(
+                URL.format(model=model),
+                headers={"x-goog-api-key": key},
+                json=body,
+                timeout=httpx.Timeout(remaining, connect=min(remaining, 5.0)),
+            )
+        except httpx.HTTPError as error:
+            # Once a request has left, Gemini may do the work and charge for it even if no reply gets here.
+            unsent = isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            self.billable = self.billable or not unsent
+            raise _ModelFailed(type(error).__name__) from None
+        self.billable = self.billable or response.status_code == 200
+        return _reply(response, key)
+
     def _look_up(self, call: dict, failures: List[str]) -> dict:
         name, args = call.get("name"), call.get("args") or {}
         if name not in {declaration["name"] for declaration in lookups.DECLARATIONS}:
@@ -389,7 +763,7 @@ class _Question:
             self.tables.append(table)
         return table
 
-    def _reply(self, calls: List[dict]) -> dict:
+    def _results(self, calls: List[dict]) -> dict:
         parts, failures = [], []
         for call in calls:
             reply: Dict[str, object] = {"name": call.get("name"), "response": self._look_up(call, failures)}
@@ -416,7 +790,7 @@ class _Question:
                 body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}  # it has to answer now
             # Gemini can take many seconds. Don't hold a database connection while waiting.
             self.db.rollback()
-            content = _generate(client, model, body, deadline)
+            content = self._generate(client, model, body, deadline)
             self.turns += 1
             contents.append(content)
 
@@ -424,7 +798,7 @@ class _Question:
             if any(call.get("name") == CANNOT_ANSWER["name"] for call in calls):
                 return self.cannot()
             if calls:
-                contents.append(self._reply(calls))
+                contents.append(self._results(calls))
                 continue
 
             text = "".join(part.get("text") or "" for part in content["parts"] if not part.get("thought"))
@@ -433,7 +807,10 @@ class _Question:
                 raise _ModelFailed("empty answer")
             if not self.tables:
                 return self.cannot()
-            problems = _problems(text, self._evidence(), self.ctx, self._names())
+            if len(text) > MAX_ANSWER:
+                problems = "The answer is far too long."
+            else:
+                problems = _problems(text, self._evidence(), self.ctx, self._names())
             if not problems:
                 return self._result("answer", answer=text)
             logger.info("Answer failed the number check: %s", problems)
@@ -452,7 +829,7 @@ class _Question:
 
     def cannot(self) -> dict:
         if self.broken and not self.tables:
-            raise ChatUnavailable(UNAVAILABLE)
+            raise ChatUnavailable(self.billable)
         self._remember()
         # "Which Josh Allen?" helps the visitor more than the general sentence.
         # Failures that name a function are for the model.
@@ -480,7 +857,7 @@ def answer(
 ) -> dict:
     """Answers one question. Raises ChatUnavailable if Gemini fails before any lookup has worked."""
     if not configured():
-        raise ChatUnavailable(UNAVAILABLE)
+        raise ChatUnavailable()
     started = time.monotonic()
     work = _Question(db, question, ctx, history)
     models = _models()
@@ -497,4 +874,4 @@ def answer(
                     break
     if work.tables or work.earlier:
         return work.numbers()
-    raise ChatUnavailable(UNAVAILABLE)
+    raise ChatUnavailable(work.billable)

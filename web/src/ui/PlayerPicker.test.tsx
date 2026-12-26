@@ -85,3 +85,14 @@ test("says when nothing matches, and Enter then does nothing", async () => {
   expect(screen.getByRole("status").textContent).toContain('"zzz"');
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test("lets go of the input after a choice by touch, so a phone's keyboard closes, but not after a mouse click", async () => {
+  const { user, input } = setup();
+  await user.click(input);
+  await user.click(screen.getByRole("option", { name: /Tyreek Hill/ }));
+  expect(document.activeElement).toBe(input);
+  await user.pointer({ keys: "[TouchA]", target: input });
+  await user.pointer({ keys: "[TouchA]", target: screen.getByRole("option", { name: /A\.J\. Brown/ }) });
+  expect(input.value).toBe("A.J. Brown, PHI");
+  expect(document.activeElement).not.toBe(input);
+});

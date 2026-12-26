@@ -54,6 +54,19 @@ def test_status_reports_index_size_and_gemini_key(client, two_seasons, monkeypat
     assert status["gemini_configured"] is configured
 
 
+def test_other_websites_may_not_read_the_api(client):
+    response = client.get("/api/analytics/seasons", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in response.headers
+
+
+@pytest.mark.parametrize("change, says", [
+    ({"query": "x" * 301}, "300 characters"), ({"limit": 21}, "1 to 20"), ({"limit": -1}, "1 to 20"),
+])
+def test_a_search_too_large_is_refused_in_a_sentence(client, change, says):
+    response = client.post("/api/analytics/semantic-search", json={"query": "deep threat", **change})
+    assert response.status_code == 422 and says in response.json()["detail"]
+
+
 def test_built_web_app_is_served_without_hiding_the_api(tmp_path):
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets" / "app.js").write_text("js")

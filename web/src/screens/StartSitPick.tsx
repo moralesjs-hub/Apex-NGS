@@ -1,4 +1,5 @@
-import { formatPoints, utc, type Pick, type PickPlayer } from "../fantasy";
+import type { Ref } from "react";
+import { formatPoints, formatResults, utc, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
 import css from "./StartSit.module.css";
 
@@ -21,42 +22,63 @@ export const span = (years: number[]) => {
   return first === last ? `${first} season` : `${first} to ${last} seasons`;
 };
 
-export function verdict(pick: Pick): string {
+/** How sure the pick is. Why a percentage is missing is for the API to say, in `notice`, which then starts with the label. */
+export function verdict(pick: Pick): string | null {
   if (!pick.pick) return "Add someone else to compare.";
-  if (!pick.runner_up) return "The only one of these players who can be started, so there was nothing to compare.";
-  if (!pick.label) return "There are too few games this season to say how sure this is.";
-  if (pick.chance === null) return `${pick.label}: too few games this season to say how often picks like this are right`;
-  return `${pick.label}: picks like this have been right ${Math.round(pick.chance)}% of the time`;
+  if (pick.label && pick.chance !== null) return `${pick.label}: picks like this have outscored the other player ${Math.round(pick.chance)}% of the time`;
+  if (!pick.runner_up) return "There was nobody to compare him with.";
+  return pick.notice ? null : pick.label;
 }
 
-/** How a past week turned out, or null when it can't be told. */
+/** How a past week turned out against the runner-up, as in the track record. Null when it can't be told. */
 export function outcome(pick: Pick): string | null {
-  const played = pick.players.filter((p) => p.status === "ok" && p.actual !== null).sort((a, b) => b.actual! - a.actual!);
-  const [best, next] = played;
-  const chosen = played.find((p) => p.player_id === pick.pick);
-  if (!best || !next || !chosen) return null;
-  if (chosen.actual === best.actual) {
-    return next.actual === best.actual ? `They tied on ${formatPoints(best.actual!)} points.` : `The pick was right: ${best.player_name} scored the most.`;
-  }
-  return `The pick was wrong: ${best.player_name} scored ${formatPoints(best.actual!)}, ${chosen.player_name} ${formatPoints(chosen.actual!)}.`;
+  const scored = (id: string | null) => pick.players.find((p) => p.player_id === id && p.actual !== null);
+  const [chosen, other] = [scored(pick.pick), scored(pick.runner_up)];
+  if (!chosen || !other) return null;
+  const [a, b] = [chosen.actual!, other.actual!];
+  const [aShown, bShown] = formatResults(a, b);
+  const result =
+    a === b ? `${chosen.player_name} and ${other.player_name} tied on ${aShown}.`
+    : a > b ? `Right: ${chosen.player_name} outscored ${other.player_name}, ${aShown} to ${bShown}.`
+    : `Wrong: ${other.player_name} outscored ${chosen.player_name}, ${bShown} to ${aShown}.`;
+  const better = pick.players
+    .filter((p) => p !== chosen && p !== other && p.actual !== null && p.actual > Math.max(a, b))
+    .sort((x, y) => y.actual! - x.actual!)
+    .map((p) => `${p.player_name} (${formatPoints(p.actual!)})`);
+  return better.length > 0 ? `${result} ${better.join(" and ")} scored more than both.` : result;
 }
 
-interface Props { pick: Pick; slots: string[]; seasons: number[] | undefined }
+interface Props {
+  /** The headline and what belongs to it. */
+  ref?: Ref<HTMLDivElement>;
+  pick: Pick;
+  slots: string[];
+  seasons: number[] | undefined;
+}
 
-export function StartSitPick({ pick, slots, seasons }: Props) {
+export function StartSitPick({ ref, pick, slots, seasons }: Props) {
   const runnerUp = pick.players.find((p) => p.player_id === pick.runner_up);
-  const warnings = pick.players.filter((p) => statusNote(p));
+  // The notice can already say this about a player, and once is enough.
+  const said = pick.notice?.toLowerCase() ?? "";
+  const warnings = pick.players.filter((p) => statusNote(p) && !said.includes(`${p.player_name} ${statusNote(p)}`.toLowerCase()));
+  const sure = verdict(pick);
   const misses = pick.chance === null ? null : Math.round((100 - pick.chance) / 10);
   const result = pick.upcoming ? null : outcome(pick);
   return (
     <section className={`panel ${css.pick}`} aria-labelledby="pick-headline">
-      <div aria-live="polite">
-        <h2 id="pick-headline" className={css.headline}>{pick.headline}</h2>
-        <p className={css.verdict}>{verdict(pick)}</p>
+      <div ref={ref} className={css.said} aria-live="polite">
+        <h2 id="pick-headline" className={css.headline} data-long={pick.headline.length > 40 || undefined}>{pick.headline}</h2>
+        {sure && <p className={css.verdict}>{sure}</p>}
         {misses !== null && (
           <p className={`muted ${css.fine}`}>
-            {misses > 0 ? `About ${misses} in 10 miss` : "Some still miss"}
-            {seasons?.length ? `, going by tests on the ${span(seasons)}.` : ", going by tests on past games."}
+            Tested one player against one other on {seasons?.length ? `the ${span(seasons)}` : "past games"}.{" "}
+            {misses > 0 ? `About ${misses} in 10 missed.` : "Some still missed."}
+          </p>
+        )}
+        {pick.notice && (
+          <p className={css.caution}>
+            {pick.label && pick.chance === null && <><strong>{pick.label}.</strong> </>}
+            {pick.notice}
           </p>
         )}
         {result && <p className={css.outcome}>{result}</p>}

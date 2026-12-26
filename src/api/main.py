@@ -1,6 +1,6 @@
+from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func
@@ -28,13 +28,10 @@ app = FastAPI(
     version="1.3.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+OWN_PAGES_ONLY = [Depends(limits.own_pages_only)]
+MAX_QUERY = 300
+MAX_RESULTS = 20
+INDEX_COST = 10  # one embedding for each player
 
 
 def get_agent() -> ScoutingAgent:
@@ -46,10 +43,15 @@ def has_key(agent: ScoutingAgent) -> bool:
     return agent.api_key not in (None, "", "your_gemini_api_key_here")
 
 
-def count_report(agent: ScoutingAgent, db: Session, request: Request) -> None:
-    """Call right before anything Gemini charges for. Raises 429 once the daily limit is reached."""
-    if has_key(agent):
-        limits.spend(db, request, "report")
+@contextmanager
+def paid(agent: ScoutingAgent, db: Session, request: Request, amount: int = 1):
+    """Put anything Gemini charges for inside. Raises 503 when too many are running and 429 at the daily limit."""
+    if not has_key(agent):
+        yield
+        return
+    with limits.slot("report"):
+        limits.spend(db, request, "report", amount)
+        yield
 
 
 class DossierResponse(BaseModel):
@@ -180,7 +182,7 @@ def get_matchup_simulation(player_id: str, season: Optional[int] = None, db: Ses
     return simulation
 
 
-@app.get("/api/scout/export-pdf/{player_id}")
+@app.get("/api/scout/export-pdf/{player_id}", dependencies=OWN_PAGES_ONLY)
 def export_scouting_packet_pdf(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Generates and returns an executive 2-page PDF scouting report."""
     receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
@@ -216,8 +218,8 @@ def export_scouting_packet_pdf(player_id: str, request: Request, season: Optiona
         dossier_text = dossier_record.dossier_text
     else:
         agent = get_agent()
-        count_report(agent, db, request)
-        dossier_text = agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched)
+        with paid(agent, db, request):
+            dossier_text = agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched)
 
     pdf_buffer = generate_scouting_pdf(
         player_data=matched,
@@ -252,7 +254,7 @@ def get_saved_dossier(player_id: str, season: Optional[int] = None, db: Session 
     }
 
 
-@app.post("/api/scout/receiver/{player_id}", response_model=DossierResponse)
+@app.post("/api/scout/receiver/{player_id}", response_model=DossierResponse, dependencies=OWN_PAGES_ONLY)
 def scout_receiver(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     metrics_list = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
@@ -279,11 +281,11 @@ def scout_receiver(player_id: str, request: Request, season: Optional[int] = Non
         }
 
     agent = get_agent()
-    count_report(agent, db, request)
-    dossier_text = agent.generate_receiver_dossier(
-        player_name=matched["player_name"], metrics=matched
-    )
-    vector = agent.embed_text(dossier_text)
+    with paid(agent, db, request):
+        dossier_text = agent.generate_receiver_dossier(
+            player_name=matched["player_name"], metrics=matched
+        )
+        vector = agent.embed_text(dossier_text)
 
     db.query(ScoutingDossier).filter(
         ScoutingDossier.player_id == matched["player_id"], ScoutingDossier.season == matched["season"]
@@ -307,7 +309,7 @@ def scout_receiver(player_id: str, request: Request, season: Optional[int] = Non
     )
 
 
-@app.post("/api/scout/qb/{player_id}", response_model=DossierResponse)
+@app.post("/api/scout/qb/{player_id}", response_model=DossierResponse, dependencies=OWN_PAGES_ONLY)
 def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     metrics_list = calculate_qb_pressure_profile(db=db, min_attempts=5, season=season)
     matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
@@ -330,11 +332,11 @@ def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db:
         }
 
     agent = get_agent()
-    count_report(agent, db, request)
-    dossier_text = agent.generate_qb_pressure_dossier(
-        player_name=matched["player_name"], metrics=matched
-    )
-    vector = agent.embed_text(dossier_text)
+    with paid(agent, db, request):
+        dossier_text = agent.generate_qb_pressure_dossier(
+            player_name=matched["player_name"], metrics=matched
+        )
+        vector = agent.embed_text(dossier_text)
 
     db.query(ScoutingDossier).filter(
         ScoutingDossier.player_id == matched["player_id"], ScoutingDossier.season == matched["season"]
@@ -358,14 +360,21 @@ def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db:
     )
 
 
-@app.post("/api/scout/batch-index")
+@app.post("/api/scout/batch-index", dependencies=OWN_PAGES_ONLY)
 def batch_index_leaders(request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Indexes one season's 6 most-targeted receivers and 4 highest-rated QBs with immediate commit per player."""
     agent = get_agent()
+    if has_key(agent):  # without a key nothing is written
+        limits.owner_only(request)
     receivers, qbs = select_index_leaders(db, season=season)
-    if receivers or qbs:
-        count_report(agent, db, request)
+    if not receivers and not qbs:
+        return {"status": "complete", "indexed_count": 0}
+    with paid(agent, db, request, INDEX_COST):
+        indexed_count = index_players(agent, db, receivers, qbs)
+    return {"status": "complete", "indexed_count": indexed_count}
 
+
+def index_players(agent: ScoutingAgent, db: Session, receivers: List[Dict[str, Any]], qbs: List[Dict[str, Any]]) -> int:
     indexed_count = 0
 
     for r in receivers:
@@ -417,16 +426,21 @@ def batch_index_leaders(request: Request, season: Optional[int] = None, db: Sess
             db.commit()
             indexed_count += 1
 
-    return {"status": "complete", "indexed_count": indexed_count}
+    return indexed_count
 
 
-@app.post("/api/analytics/semantic-search")
+@app.post("/api/analytics/semantic-search", dependencies=OWN_PAGES_ONLY)
 def semantic_search(payload: SearchQuery, request: Request, db: Session = Depends(get_db)):
     """Executes pgvector cosine distance search natively using SQLAlchemy pgvector operator."""
+    if len(payload.query) > MAX_QUERY:
+        raise HTTPException(status_code=422, detail=f"Keep the search to {MAX_QUERY} characters or fewer.")
+    if not 1 <= payload.limit <= MAX_RESULTS:
+        raise HTTPException(status_code=422, detail=f"Ask for 1 to {MAX_RESULTS} results.")
     agent = get_agent()
+    query_vector = []
     if payload.query.strip():  # a blank query never reaches Gemini
-        count_report(agent, db, request)
-    query_vector = agent.embed_text(payload.query)
+        with paid(agent, db, request):
+            query_vector = agent.embed_text(payload.query)
 
     if not query_vector:
         raise HTTPException(status_code=400, detail="Failed to compute embedding for query.")

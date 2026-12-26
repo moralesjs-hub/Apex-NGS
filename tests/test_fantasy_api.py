@@ -1,6 +1,9 @@
 """The start/sit routes: validation, errors, saving and counting. The pick itself is tested in test_fantasy_picks.py."""
+import json
+import threading
 from datetime import datetime
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -12,7 +15,9 @@ from src.db.session import get_db
 from src.fantasy import chat, picks
 
 NOW = datetime(2026, 12, 26, 2, 40)
-PICK = {"season": 2026, "week": 16, "scoring": "ppr", "upcoming": True, "pick": "a", "runner_up": "b"}
+PICK = {"season": 2026, "week": 16, "scoring": "ppr", "upcoming": True, "pick": "a", "runner_up": "b",
+        "notice": "Results of week 15 aren't loaded yet."}
+REAL_ANSWER = chat.answer
 ANSWER = {"kind": "answer", "answer": "Start A.", "message": None, "sources": []}
 
 
@@ -186,9 +191,81 @@ def test_ask_without_a_key_counts_nothing(client, db, monkeypatch):
     assert used(db) == {}
 
 
-def test_question_is_given_back_when_gemini_is_down(client, db, monkeypatch):
-    monkeypatch.setattr(chat, "answer", fail(chat.ChatUnavailable(chat.UNAVAILABLE)))
+def gemini(monkeypatch, reply):
+    """The real chat module with a stand-in for Gemini. Returns the requests it gets."""
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if isinstance(reply, Exception):
+            raise reply
+        return httpx.Response(reply) if isinstance(reply, int) else httpx.Response(200, json=reply)
+
+    monkeypatch.setattr(
+        chat, "answer", lambda *args: REAL_ANSWER(*args, transport=httpx.MockTransport(handle)))
+    return requests
+
+
+@pytest.mark.parametrize("failure", [503, 403, httpx.ConnectError("down"), httpx.ConnectTimeout("slow")])
+def test_question_is_given_back_when_gemini_never_replied(client, db, monkeypatch, failure):
+    gemini(monkeypatch, failure)
     response = client.post("/api/fantasy/ask", json=question())
     assert (response.status_code, response.json()["detail"]) == (503, chat.UNAVAILABLE)
     assert used(db) == {"question": 0, "all": 0}
+
+
+@pytest.mark.parametrize("reply", [
+    {"candidates": [{"content": {"parts": [{"text": "Cut o"}]}, "finishReason": "MAX_TOKENS"}]},
+    {"candidates": [{"content": {"parts": [{"text": ""}]}, "finishReason": "STOP"}]},
+    httpx.ReadTimeout("slow"),
+])
+def test_a_question_gemini_may_have_charged_for_stays_counted(client, db, monkeypatch, reply):
+    requests = gemini(monkeypatch, reply)
+    responses = [client.post("/api/fantasy/ask", json=question()) for _ in range(20)]
+
+    assert [r.status_code for r in responses] == [503] * 15 + [429] * 5
+    assert {r.json()["detail"] for r in responses[:15]} == {chat.UNFINISHED}
+    assert "wasn't counted" not in chat.UNFINISHED
+    assert used(db) == {"question": 15, "all": 15} and len(requests) == 30  # two models each
+
+
+def test_only_so_many_questions_run_at_once(client, db, monkeypatch):
+    monkeypatch.setitem(limits.AT_ONCE, "question", threading.BoundedSemaphore(1))
+    inside = []
+
+    def answer(*args):
+        inside.append(client.post("/api/fantasy/ask", json=question()))  # a second one while this one runs
+        return dict(ANSWER)
+
+    monkeypatch.setattr(chat, "answer", answer)
+    assert client.post("/api/fantasy/ask", json=question()).status_code == 200
+    assert (inside[0].status_code, inside[0].json()["detail"]) == (503, limits.BUSY)
+    assert used(db) == {"question": 1, "all": 1}
+
+    monkeypatch.setattr(chat, "answer", fail(chat.ChatUnavailable(billable=True)))
+    for _ in range(2):  # a failure frees the place too
+        assert client.post("/api/fantasy/ask", json=question()).json()["detail"] == chat.UNFINISHED
+
+
+def test_another_websites_page_cannot_ask(client, db):
+    # Without a content type, browsers send this without asking the API first.
+    response = client.post("/api/fantasy/ask", content=json.dumps(question()), headers={"Origin": "https://evil.example"})
+    assert response.status_code == 403 and "another website" in response.json()["detail"]
+    assert "access-control-allow-origin" not in response.headers
+    assert used(db) == {}
+    assert client.post("/api/fantasy/ask", json=question(), headers={"Origin": "http://testserver"}).status_code == 200
+
+
+def test_track_record_with_a_label_nobody_got_in_a_season(client, db):
+    labels = {"Toss-up": 52.0, "Lean": 60.0, "Good": 70.0, "Strong": 80.0}
+    season = {"formula_close": 58.0, "average_close": 54.0, "labels": {**labels, "Strong": None}}
+    accuracy = {
+        "seasons": [2025], "pairs": 9, "close_pairs": 4, "formula": 64.0, "average": 62.0, "formula_close": 58.0,
+        "average_close": 54.0, "labels": labels, "by_season": {"2025": season},
+    }
+    db.add(FantasyFormula(scoring="ppr", accuracy=accuracy, updated_at=NOW))
+    db.commit()
+    response = client.get("/api/fantasy/track-record")
+    assert response.status_code == 200
+    assert response.json()["accuracy"]["by_season"]["2025"]["labels"]["Strong"] is None
 

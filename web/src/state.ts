@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 
 /** The season on screen. App only renders screens once it is known. */
@@ -35,6 +35,18 @@ export function useUrlState() {
 }
 
 const CARRIED = ["season", "wr", "qb"];
+
+/** Keys that only their own screen understands. Its menu link brings them back; links to other screens never hold them. */
+const OWN: Record<string, string[]> = { "/start-sit": ["p", "week", "scoring"] };
+
+/** What each screen in OWN last had in its URL, for `useScreenLink`. Lasts until the page is reloaded. */
+export function useOwnParams(path: string): Record<string, Record<string, string>> {
+  const [params] = useSearchParams();
+  const [own, setOwn] = useState<Record<string, Record<string, string>>>({});
+  const now = OWN[path] && Object.fromEntries(OWN[path].flatMap((key) => (params.get(key) ? [[key, params.get(key)!]] : [])));
+  if (now && JSON.stringify(now) !== JSON.stringify(own[path])) setOwn({ ...own, [path]: now });
+  return own;
+}
 
 /** Returns a function that builds a link to another screen, keeping the season and selected players. */
 export function useScreenLink() {

@@ -23,7 +23,7 @@ const player = (id: string, over: Partial<PickPlayer> = {}): PickPlayer => ({
 });
 const makePick = (over: Partial<Pick> = {}): Pick => ({
   season: 2026, week: 16, scoring: "ppr", upcoming: true, pick: "c", runner_up: "j", label: "Lean", chance: 60.3,
-  headline: "Start Ja'Marr Chase", reasons: ["More targets."], other_side: ["Better matchup."], would_change: ["An injury."],
+  headline: "Start Ja'Marr Chase", notice: null, reasons: ["More targets."], other_side: ["Better matchup."], would_change: ["An injury."],
   players: [player("c", { points: 18.4 }), player("j", { points: 16.1 })], ...over,
 });
 const answer = (over: Partial<Answer> = {}): Answer => ({
@@ -49,6 +49,7 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url.startsWith("/api/fantasy/track-record")) return json(record);
   if (url === "/api/fantasy/pick") return pick(body);
   if (url === "/api/fantasy/ask") return ask(body);
+  if (url === "/api/system/status") return json({ seasons: [2025], indexed_dossiers: {}, gemini_configured: false, primary_model: "a", fallback_model: "b" });
   return seasons();
 });
 const sent = (path: string) =>
@@ -91,7 +92,8 @@ const headline = () => screen.findByRole("heading", { name: "Start Ja'Marr Chase
 it("shows the pick from the URL, asks the API once and completes the URL for sharing", async () => {
   open("?p=c,j");
   await headline();
-  expect(screen.getByText("Lean: picks like this have been right 60% of the time")).toBeTruthy();
+  expect(screen.getByText("Lean: picks like this have outscored the other player 60% of the time")).toBeTruthy();
+  expect(screen.getByText(/one player against one other/)).toBeTruthy();
   await waitFor(() => expect(url.get("week")).toBe("16"));
   expect(url.get("scoring")).toBe("ppr");
   expect(sent("pick")).toEqual([{ player_ids: ["c", "j"], week: null, scoring: "ppr" }]);
@@ -140,7 +142,7 @@ it("marks a past week as a replay with the points scored", async () => {
   const user = open("?p=c,j&week=5");
   await headline();
   expect(screen.getByText("Replay of week 5.")).toBeTruthy();
-  expect(screen.getByText("The pick was wrong: Justin Jefferson scored 24.9, Ja'Marr Chase 12.4.")).toBeTruthy();
+  expect(screen.getByText("Wrong: Justin Jefferson outscored Ja'Marr Chase, 24.9 to 12.4.")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Go to week 16" }));
   await waitFor(() => expect(url.get("week")).toBe("16"));
 });
@@ -263,6 +265,21 @@ it("never repeats a failed question by itself", async () => {
   expect(sent("ask")).toHaveLength(2);
 });
 
+it("keeps a question the API was too busy for, and Ask again takes its place", async () => {
+  ask = () => json({ detail: "Too many questions at once. Try again in a moment." }, 503);
+  const user = open("?p=c,j");
+  await headline();
+  await user.type(screen.getByLabelText("Your question"), "Who has the better matchup?{Enter}");
+  await screen.findByText("Too many questions at once. Try again in a moment.");
+  expect(screen.getByRole("heading", { name: "Who has the better matchup?" })).toBeTruthy();
+  ask = () => json(answer());
+  await user.click(screen.getByRole("button", { name: "Ask again" }));
+  await screen.findByText("He scored 20 points.");
+  expect(sent("ask").map((q) => q.question)).toEqual(["Who has the better matchup?", "Who has the better matchup?"]);
+  expect(screen.getAllByRole("heading", { name: "Who has the better matchup?" })).toHaveLength(1);
+  expect(screen.queryByText(/Too many questions/)).toBeNull();
+});
+
 it("closes the question box when the limit is reached, and picks still work", async () => {
   ask = () => json({ detail: "You've asked all your questions for today." }, 429);
   const user = open("?p=c,j");
@@ -294,10 +311,74 @@ it("offers an example only when both names are in the list exactly once", () => 
   expect(findExamples([...roster, { ...roster[0]!, player_id: "c2" }])).toEqual([]);
 });
 
-it("says so when there are too few games for odds, and when a replay was a tie", () => {
-  expect(verdict(makePick({ chance: null }))).toBe("Lean: too few games this season to say how often picks like this are right");
-  expect(outcome(makePick({ players: [player("c", { actual: 9 }), player("j", { actual: 9 })] }))).toBe("They tied on 9.0 points.");
-  expect(outcome(makePick({ players: [player("c", { actual: 9 }), player("j")] }))).toBeNull();
+it("shows the API's own reason for a missing percentage, with or without a label", async () => {
+  const notice = "Travis Kelce has not played since week 9, so he is ranked last.";
+  pick = () => json(makePick({ label: "Lean", chance: null, notice }));
+  open("?p=c,j");
+  const texts = async () => [...(await headline()).parentElement!.children].map((e) => e.textContent);
+  expect(await texts()).toEqual(["Start Ja'Marr Chase", `Lean. ${notice}`]);
+  cleanup();
+  pick = () => json(makePick({ label: null, chance: null, notice }));
+  open("?p=c,j");
+  expect(await texts()).toEqual(["Start Ja'Marr Chase", notice]);
+});
+
+it("doesn't repeat a player's note that the notice already gives", async () => {
+  pick = () => json(makePick({
+    label: null, chance: null, notice: "Travis Kelce has not played since week 9, so he ranks below players who have been playing.",
+    players: [player("c", { note: "Questionable (knee)" }), player("k", { note: "Has not played since week 9" })], runner_up: "k",
+  }));
+  open("?p=c,k");
+  await headline();
+  expect(within(screen.getByRole("list", { name: "Player status" })).getAllByRole("listitem").map((e) => e.textContent))
+    .toEqual(["Ja'Marr Chase: Questionable (knee)"]);
+});
+
+it("adds no reason of its own when the API gives none", () => {
+  expect(verdict(makePick({ chance: null }))).toBe("Lean");
+  expect(verdict(makePick({ label: null, chance: null }))).toBeNull();
+  expect(verdict(makePick({ label: null, chance: null, notice: "Data is old." }))).toBeNull();
+  expect(verdict(makePick({ runner_up: null, label: null, chance: null, notice: "Data is old." }))).toMatch(/nobody to compare/);
+});
+
+it("judges a replay against the runner-up only, and mentions who beat both", () => {
+  const replay = (c: number | null, j: number | null, ...others: number[]) => outcome(makePick({
+    players: [player("c", { actual: c }), player("j", { actual: j }),
+      ...others.map((actual, i) => player("k", { player_id: `o${i}`, player_name: `Other ${i}`, actual }))],
+  }));
+  expect(replay(15, 9)).toBe("Right: Ja'Marr Chase outscored Justin Jefferson, 15.0 to 9.0.");
+  expect(replay(15, 9, 30)).toBe("Right: Ja'Marr Chase outscored Justin Jefferson, 15.0 to 9.0. Other 0 (30.0) scored more than both.");
+  expect(replay(9, 15, 12, 20)).toBe("Wrong: Justin Jefferson outscored Ja'Marr Chase, 15.0 to 9.0. Other 1 (20.0) scored more than both.");
+  expect(replay(9, 9, 20, 30)).toBe("Ja'Marr Chase and Justin Jefferson tied on 9.0. Other 1 (30.0) and Other 0 (20.0) scored more than both.");
+  expect(replay(12.34, 12.3)).toContain("12.34 to 12.30");
+  expect(replay(9, null, 20)).toBeNull();
+});
+
+it("leaves out label rates that were never measured", async () => {
+  record.accuracy.labels.Strong = null;
+  open("?p=c,j");
+  await headline();
+  expect(await screen.findByText("Right by label: Toss-up 52%, Lean 60%, Good 70%.")).toBeTruthy();
+  record.accuracy.labels.Strong = 80;
+});
+
+it("says next to the question box where questions go and what is kept", async () => {
+  open("?p=c,j");
+  await headline();
+  const privacy = document.getElementById(screen.getByLabelText("Your question").getAttribute("aria-describedby")!)!;
+  expect(privacy.textContent).toMatch(/Google's Gemini.*can't answer.*90 days/);
+});
+
+it("brings back the players, week and scoring after a visit to another screen, without giving them to it", async () => {
+  const user = open("?p=c,j&week=5&scoring=half&season=2025");
+  await headline();
+  expect(screen.getByRole("link", { name: "Status" }).getAttribute("href")).toBe("/status?season=2025");
+  await user.click(screen.getByRole("link", { name: "Status" }));
+  await screen.findByRole("group", { name: "Season" });
+  expect([...url.keys()]).toEqual(["season"]);
+  await user.click(screen.getByRole("link", { name: "Start/Sit" }));
+  await headline();
+  expect(Object.fromEntries(url)).toEqual({ season: "2025", p: "c,j", week: "5", scoring: "half" });
 });
 
 it("suggests three questions even when only one player can play", () => {

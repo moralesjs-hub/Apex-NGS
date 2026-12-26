@@ -4,7 +4,7 @@ Every sentence is built from stored games played before the picked week.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import and_, case, distinct, func, or_
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, aliased
 from src.db.models import (
     FantasyFormula, FantasyGame, FantasyInjury, FantasyPick, FantasyPlayer, FantasyProjection, FantasyWeek,
 )
-from src.fantasy.formula import label_for
+from src.fantasy.formula import LAST_TEST_WEEK, label_for
 from src.fantasy.scoring import NAMES, PER_CATCH, expected_points, fantasy_points
 
 ENOUGH_GAMES = 3  # fewer this season: no chance shown, and nothing stronger than a Lean
@@ -25,20 +25,30 @@ MATTERS = 0.3  # projected points a group must add before it is worth a sentence
 SAME = 0.005  # fantasy points come in steps of 0.02, so anything closer is a rounding difference
 SAVED_SHOWN = 20
 
-CANNOT_PLAY = {
+GAME_LENGTH = timedelta(hours=5)
+RESULTS_WITHIN = timedelta(hours=36)  # statistics are published the morning after a game and loaded daily
+MISSED_GAMES = 2  # in a row, and a player can no longer be counted on to play
+
+ROSTER = {
+    "ACT": "Active", "INA": "Inactive", "DEV": "On the practice squad",
     "RES": "On the reserve list", "RSR": "On the reserve list", "RSN": "On the reserve list",
     "PUP": "On the physically unable to perform list", "SUS": "Suspended", "EXE": "On the exempt list",
     "NWT": "Not with the team", "CUT": "Not on a roster", "RET": "Retired",
 }
+CANNOT_PLAY = set(ROSTER) - {"ACT", "INA", "DEV"}
 POSITIONS = {"QB": "quarterbacks", "RB": "running backs", "WR": "wide receivers", "TE": "tight ends"}
-NICKNAMES = {
-    "ARI": "Cardinals", "ATL": "Falcons", "BAL": "Ravens", "BUF": "Bills", "CAR": "Panthers", "CHI": "Bears",
-    "CIN": "Bengals", "CLE": "Browns", "DAL": "Cowboys", "DEN": "Broncos", "DET": "Lions", "GB": "Packers",
-    "HOU": "Texans", "IND": "Colts", "JAX": "Jaguars", "KC": "Chiefs", "LA": "Rams", "LAC": "Chargers",
-    "LV": "Raiders", "MIA": "Dolphins", "MIN": "Vikings", "NE": "Patriots", "NO": "Saints", "NYG": "Giants",
-    "NYJ": "Jets", "PHI": "Eagles", "PIT": "Steelers", "SEA": "Seahawks", "SF": "49ers", "TB": "Buccaneers",
-    "TEN": "Titans", "WAS": "Commanders",
+TEAM_NAMES = {
+    "ARI": "Arizona Cardinals", "ATL": "Atlanta Falcons", "BAL": "Baltimore Ravens", "BUF": "Buffalo Bills",
+    "CAR": "Carolina Panthers", "CHI": "Chicago Bears", "CIN": "Cincinnati Bengals", "CLE": "Cleveland Browns",
+    "DAL": "Dallas Cowboys", "DEN": "Denver Broncos", "DET": "Detroit Lions", "GB": "Green Bay Packers",
+    "HOU": "Houston Texans", "IND": "Indianapolis Colts", "JAX": "Jacksonville Jaguars", "KC": "Kansas City Chiefs",
+    "LA": "Los Angeles Rams", "LAC": "Los Angeles Chargers", "LV": "Las Vegas Raiders", "MIA": "Miami Dolphins",
+    "MIN": "Minnesota Vikings", "NE": "New England Patriots", "NO": "New Orleans Saints", "NYG": "New York Giants",
+    "NYJ": "New York Jets", "PHI": "Philadelphia Eagles", "PIT": "Pittsburgh Steelers", "SEA": "Seattle Seahawks",
+    "SF": "San Francisco 49ers", "TB": "Tampa Bay Buccaneers", "TEN": "Tennessee Titans",
+    "WAS": "Washington Commanders",
 }
+NICKNAMES = {team: name.split(" ")[-1] for team, name in TEAM_NAMES.items()}
 
 
 class NotLoaded(Exception):
@@ -63,6 +73,8 @@ class Candidate:
     status: str = "ok"
     note: Optional[str] = None
     risk: Optional[Tuple[str, str]] = None  # why he might not play after all, and what would settle it
+    idle: Optional[str] = None  # why he cannot be counted on to play, such as "has not played since week 8"
+    instead: Optional[str] = None  # who has been playing in his place, for a quarterback
     points: Optional[float] = None
 
     @property
@@ -103,17 +115,55 @@ def _latest_season(db: Session) -> int:
     return season
 
 
-def _finished_weeks(db: Session, season: int, week: Optional[int] = None) -> Set[int]:
-    """Weeks in which every game has a score and statistics. Scores are published first, sometimes by a day."""
-    games = db.query(FantasyGame.week, func.count(), func.count(FantasyGame.home_score)).filter_by(season=season)
-    teams = db.query(FantasyWeek.week, func.count(distinct(FantasyWeek.team))).filter_by(season=season)
-    if week is not None:
-        games, teams = games.filter_by(week=week), teams.filter_by(week=week)
-    with_statistics = dict(teams.group_by(FantasyWeek.week).all())
-    return {
-        number for number, count, scores in games.group_by(FantasyGame.week)
-        if scores == count and with_statistics.get(number) == 2 * count
-    }
+@dataclass
+class Calendar:
+    """The schedule of a season, and which teams have statistics for each week."""
+
+    season: int
+    games: Dict[int, List[FantasyGame]]
+    statistics: Dict[int, Set[str]]
+
+    @classmethod
+    def load(cls, db: Session, season: int) -> "Calendar":
+        games: Dict[int, List[FantasyGame]] = {}
+        for game in db.query(FantasyGame).filter_by(season=season):
+            games.setdefault(game.week, []).append(game)
+        statistics: Dict[int, Set[str]] = {}
+        for week, team in db.query(FantasyWeek.week, FantasyWeek.team).filter_by(season=season).distinct():
+            statistics.setdefault(week, set()).add(team)
+        return cls(season, games, statistics)
+
+    def _complete(self, game: FantasyGame) -> bool:
+        """Scores are published first, sometimes a day before the statistics."""
+        return game.home_score is not None and {game.home_team, game.away_team} <= self.statistics.get(game.week, set())
+
+    @property
+    def finished(self) -> Set[int]:
+        return {week for week, games in self.games.items() if all(map(self._complete, games))}
+
+    def kicked_off(self, week: int, now: datetime) -> bool:
+        return week in self.games and all(game.kickoff <= now for game in self.games[week])
+
+    def is_replay(self, week: int, now: datetime) -> bool:
+        return self.kicked_off(week, now) and all(map(self._complete, self.games[week]))
+
+    def unfinished_before(self, week: int) -> List[int]:
+        return sorted(earlier for earlier in set(self.games) - self.finished if earlier < week)
+
+    def overdue_before(self, week: int, now: datetime) -> List[int]:
+        """Earlier weeks with a game whose results should have been loaded by now."""
+        return [earlier for earlier in self.unfinished_before(week) if any(
+            game.kickoff + RESULTS_WITHIN <= now and not self._complete(game) for game in self.games[earlier]
+        )]
+
+    def played_by(self, team: str, before: int) -> Set[int]:
+        """Weeks in which the team played and its statistics are loaded."""
+        return {week for week, teams in self.statistics.items() if team in teams and week < before}
+
+
+def is_replay(db: Session, season: int, week: int, now: datetime) -> bool:
+    """Every game of the week is over and loaded, so the week is looked at as if it were still to come."""
+    return Calendar.load(db, season).is_replay(week, now)
 
 
 def _current_week(db: Session, season: int, now: datetime) -> int:
@@ -135,15 +185,51 @@ def current_week(db: Session, now: datetime) -> Tuple[int, int]:
 def weeks(db: Session, now: datetime) -> List[dict]:
     with _loaded(db):
         season = _latest_season(db)
-        finished = _finished_weeks(db, season)
-        last_kickoff = dict(
-            db.query(FantasyGame.week, func.max(FantasyGame.kickoff)).filter_by(season=season).group_by(FantasyGame.week)
-        )
+        calendar = Calendar.load(db, season)
         projected = db.query(FantasyProjection.week).filter_by(season=season).distinct()
         return [
-            {"week": week, "upcoming": week not in finished or last_kickoff[week] > now}
+            {"week": week, "upcoming": not calendar.is_replay(week, now)}
             for week, in projected.order_by(FantasyProjection.week)
         ]
+
+
+# Defenses
+
+@dataclass(frozen=True)
+class DefenseRank:
+    place: int  # 1 has allowed the most points per game. Equal averages share a place.
+    average: float
+    games: int
+
+
+def defense_games(db: Session, season: int, week: int, scoring: str, position: str) -> list:
+    """(defense, week, offense, points) for every game before `week`: points the defense allowed to a position."""
+    points = case((FantasyWeek.position == position, fantasy_points(FantasyWeek, scoring)), else_=0.0)
+    return db.query(
+        FantasyWeek.opponent.label("defense"), FantasyWeek.week, FantasyWeek.team.label("offense"),
+        func.sum(points).label("points"),
+    ).filter(FantasyWeek.season == season, FantasyWeek.week < week).group_by(
+        FantasyWeek.opponent, FantasyWeek.week, FantasyWeek.team
+    ).order_by(FantasyWeek.week, FantasyWeek.opponent).all()
+
+
+def rank_defenses(games: Sequence, last: Optional[int] = None) -> Dict[str, DefenseRank]:
+    """Ranks the rows of `defense_games`, or only the last few games of each defense."""
+    allowed: Dict[str, List[float]] = {}
+    for game in games:
+        allowed.setdefault(game.defense, []).append(game.points)
+    if last:
+        allowed = {defense: points[-last:] for defense, points in allowed.items()}
+    # Rounded, because sums that are equal on paper can differ in the last digit.
+    averages = {defense: round(sum(points) / len(points), 6) for defense, points in allowed.items()}
+    return {
+        defense: DefenseRank(1 + sum(other > average for other in averages.values()), average, len(allowed[defense]))
+        for defense, average in averages.items()
+    }
+
+
+def defense_ranks(db: Session, season: int, week: int, scoring: str, position: str) -> Dict[str, DefenseRank]:
+    return rank_defenses(defense_games(db, season, week, scoring, position))
 
 
 # Who can play
@@ -160,7 +246,7 @@ def _with_injury(text: str, report: FantasyInjury) -> str:
     return f"{text} ({injury})" if injury else text
 
 
-def _set_status(entry: Candidate, now: datetime, replay: bool) -> None:
+def _set_status(entry: Candidate, now: datetime, calendar: Calendar, replay: bool) -> None:
     game_status = entry.injury.game_status if entry.injury else None
     if entry.game is None:
         entry.status, entry.note = "bye", "On a bye"
@@ -173,9 +259,9 @@ def _set_status(entry: Candidate, now: datetime, replay: bool) -> None:
         entry.status, entry.note = "started", "Already played"
     # The roster status is today's, so it says nothing about a week that is over.
     elif not replay and entry.player.roster_status in CANNOT_PLAY:
-        entry.status, entry.note = "out", CANNOT_PLAY[entry.player.roster_status]
+        entry.status, entry.note = "out", ROSTER[entry.player.roster_status]
     elif not replay and entry.game.kickoff <= now:
-        over = entry.game.home_score is not None
+        over = entry.game.home_score is not None or entry.game.kickoff + GAME_LENGTH <= now
         entry.status, entry.note = "started", "Already played" if over else "Game has already started"
     elif entry.projection is None:
         entry.status, entry.note = "no_data", "Not enough games to project"
@@ -183,10 +269,10 @@ def _set_status(entry: Candidate, now: datetime, replay: bool) -> None:
         entry.note = _with_injury("Questionable", entry.injury)
         entry.risk = ("is Questionable", "he is ruled out")
     elif not replay:
-        _set_risk(entry)
+        _set_risk(entry, calendar)
 
 
-def _set_risk(entry: Candidate) -> None:
+def _set_risk(entry: Candidate, calendar: Calendar) -> None:
     """Warnings for someone with no game status, which teams only announce shortly before the game."""
     report = entry.latest_report
     practice = (report.practice if report else None) or ""
@@ -195,15 +281,74 @@ def _set_risk(entry: Candidate) -> None:
         entry.note = _with_injury("Did not practice", report)
         entry.risk = (_with_injury("did not practice on the latest injury report", report), "he is ruled out")
     elif entry.missed is not None and not practice.startswith("Full"):
-        entry.note = _with_injury(f"Missed week {entry.missed.week}", entry.missed)
-        entry.risk = (_with_injury(f"missed week {entry.missed.week}", entry.missed), "he is ruled out again")
+        week = entry.missed.week
+        # Looking ahead, the game he was ruled out of can still be to come.
+        over = entry.team in calendar.statistics.get(week, set())
+        what = _with_injury(f"missed week {week}" if over else f"was ruled out of week {week}", entry.missed)
+        entry.note = what[0].upper() + what[1:]
+        entry.risk = (what, "he is ruled out again")
     elif entry.player.roster_status == "DEV":
-        entry.note = "On the practice squad"
+        entry.note = ROSTER["DEV"]
         entry.risk = ("is on the practice squad", "he is not called up")
 
 
-def _load(db: Session, player_ids: Sequence[str], season: int, week: int, scoring: str,
-          games: Sequence[FantasyGame], replay: bool) -> List[Candidate]:
+Passers = Dict[Tuple[str, int], Tuple[str, str]]  # team and week: id and name of who threw the most passes
+
+
+def _passers(db: Session, season: int, week: int, teams: Set[str]) -> Passers:
+    """The quarterback with the most pass attempts in each earlier game of these teams."""
+    rows = db.query(
+        FantasyWeek.team, FantasyWeek.week, FantasyPlayer.player_id, FantasyPlayer.player_name
+    ).join(FantasyPlayer, FantasyPlayer.player_id == FantasyWeek.player_id).filter(
+        FantasyWeek.season == season, FantasyWeek.week < week, FantasyWeek.team.in_(teams),
+        FantasyWeek.position == "QB", FantasyWeek.attempts > 0,
+    ).order_by(FantasyWeek.attempts, FantasyWeek.player_id)
+    return {(team, played): (player_id, name) for team, played, player_id, name in rows}
+
+
+def _set_idle(entry: Candidate, calendar: Calendar, week: int, passers: Passers) -> None:
+    """Finds players who have not been playing: teams do not announce who has lost his job."""
+    this_season = entry.season(calendar.season)
+    last = this_season[-1] if this_season else None
+    weeks = calendar.played_by(entry.team, week)
+    if last:
+        # The day he changed teams is unknown, so only weeks in which both teams played count against him.
+        weeks &= calendar.played_by(last.team, week)
+    missed = sorted(played for played in weeks if last is None or played > last.week)
+    quarterback = entry.player.position == "QB"
+    if len(missed) >= MISSED_GAMES:
+        entry.idle = f"has not played since week {last.week}" if last else "has not played this season"
+    elif quarterback and (missed or last):
+        # One game is enough to see that someone else has the job.
+        latest, team = (missed[-1], entry.team) if missed else (last.week, last.team)
+        passer = passers.get((team, latest))
+        if passer and passer[0] != entry.player.player_id and not _is_back(entry, last, latest, passers):
+            entry.idle = f"{'did not play' if missed else 'was not the main quarterback'} in week {latest}"
+    if entry.idle is None:
+        return
+    if quarterback:
+        latest = max(calendar.played_by(entry.team, week), default=0)
+        passer = passers.get((entry.team, latest))
+        if passer and passer[0] != entry.player.player_id:
+            team = NICKNAMES.get(entry.team, entry.team)
+            entry.instead = f"{passer[1]} threw the most passes for the {team} in week {latest}"
+    kept = entry.note if entry.risk and entry.note and not entry.note.startswith(("Missed", "Was ruled out")) else None
+    entry.note = f"{kept}, {entry.idle}" if kept else entry.idle[0].upper() + entry.idle[1:]
+
+
+def _is_back(entry: Candidate, last: Optional[FantasyWeek], missed: int, passers: Passers) -> bool:
+    """A starting quarterback who sat out one game hurt and has practiced in full since."""
+    report = entry.latest_report
+    return (
+        last is not None and passers.get((last.team, last.week), ("",))[0] == entry.player.player_id
+        and entry.missed is not None and entry.missed.week == missed
+        and report.week > missed and not report.game_status and (report.practice or "").startswith("Full")
+    )
+
+
+def _load(db: Session, player_ids: Sequence[str], calendar: Calendar, week: int, scoring: str,
+          replay: bool) -> List[Candidate]:
+    season = calendar.season
     players = {p.player_id: p for p in db.query(FantasyPlayer).filter(FantasyPlayer.player_id.in_(player_ids))}
     unknown = [player_id for player_id in player_ids if player_id not in players]
     if unknown:
@@ -221,7 +366,7 @@ def _load(db: Session, player_ids: Sequence[str], season: int, week: int, scorin
     for report in injuries.filter(FantasyInjury.player_id.in_(player_ids)):
         reports[report.player_id].append(report)
 
-    by_team = {team: game for game in games for team in (game.home_team, game.away_team)}
+    by_team = {team: game for game in calendar.games.get(week, []) for team in (game.home_team, game.away_team)}
     out = []
     for player_id in player_ids:
         past = sorted(rows[player_id], key=lambda row: (row.season, row.week))
@@ -288,7 +433,7 @@ class Writer:
         self.this_season = f"before week {week}" if replay else "this season"
         self._named: Set[str] = set()
         self._last_names = [self._last_name(entry) for entry in entries]
-        self._ranks: Optional[Dict[Tuple[str, str], Tuple[int, int]]] = None
+        self._ranks: Dict[str, Dict[str, DefenseRank]] = {}
 
     @staticmethod
     def _last_name(entry: Candidate) -> str:
@@ -395,26 +540,18 @@ class Writer:
             figures = [self._chances, self._snaps]
         return next(filter(None, (figure(a, b) for figure in figures)), None)
 
-    def _allowed_ranks(self, a: Candidate, b: Candidate) -> Dict[Tuple[str, str], Tuple[int, int]]:
-        """(place, teams) per defense and position; first place has allowed the most points per game."""
-        if self._ranks is None:
-            points = func.sum(FantasyWeek.base_points + PER_CATCH[self.scoring] * FantasyWeek.receptions)
-            games = func.count(distinct(FantasyWeek.week))
-            rows = self.db.query(FantasyWeek.opponent, FantasyWeek.position, points / games, games).filter(
-                FantasyWeek.season == self.season, FantasyWeek.week < self.week,
-                FantasyWeek.position.in_({a.player.position, b.player.position}),
-            ).group_by(FantasyWeek.opponent, FantasyWeek.position).all()
-            self._ranks = {}
-            for position in {row[1] for row in rows}:
-                order = sorted((row for row in rows if row[1] == position), key=lambda row: -row[2])
-                if min(row[3] for row in order) >= ENOUGH_GAMES:
-                    self._ranks.update({(row[0], position): (n, len(order)) for n, row in enumerate(order, 1)})
-        return self._ranks
+    def _defense(self, entry: Candidate) -> Optional[Tuple[int, int]]:
+        """(place, teams) of his opponent against his position; first place has allowed the most points per game."""
+        position = entry.player.position
+        if position not in self._ranks:
+            self._ranks[position] = defense_ranks(self.db, self.season, self.week, self.scoring, position)
+        ranks = self._ranks[position]
+        if entry.opponent not in ranks or min(rank.games for rank in ranks.values()) < ENOUGH_GAMES:
+            return None
+        return ranks[entry.opponent].place, len(ranks)
 
     def opponent_reason(self, a: Candidate, b: Candidate) -> Optional[str]:
-        ranks = self._allowed_ranks(a, b)
-        ours = ranks.get((a.opponent, a.player.position))
-        theirs = ranks.get((b.opponent, b.player.position))
+        ours, theirs = self._defense(a), self._defense(b)
         if ours is None or theirs is None or theirs[0] - ours[0] < 5:
             return None
 
@@ -475,7 +612,15 @@ class Writer:
             return found
 
         leads = self._leads(a, b)
-        reasons = write(leads, a, b) or {"projection": self.projection(a, b)}
+        reasons: Dict[str, str] = {}
+        if b.idle and not a.idle:
+            reasons["idle"] = f"{self.name(b)} {b.idle}"
+            games = a.season(self.season)
+            if games and b.idle.startswith("has not played"):
+                reasons["idle"] += f", while {self.name(a)} last played in week {games[-1].week}"
+            reasons["idle"] += "."
+        reasons.update(write(leads, a, b))
+        reasons = reasons or {"projection": self.projection(a, b)}
         other = write({group: -lead for group, lead in leads.items()}, b, a)
         if "scoring" not in other and len(other) < MAX_SENTENCES:
             # Going against the season average is worth saying even when the formula has its reasons.
@@ -486,28 +631,33 @@ class Writer:
 
     def would_change(self, top: Candidate, runner_up: Optional[Candidate], entries: Sequence[Candidate]) -> List[str]:
         out = []
-        instead = f"start {self.name(runner_up)}" if runner_up else "nobody else here can start"
-        if top.risk:
+        if runner_up is None:
+            instead = "nobody else here can start"
+        elif runner_up.idle:
+            instead = "nobody else here has been playing"
+        else:
+            instead = f"start {self.name(runner_up)}"
+        if top.idle:
+            out.append(f"If {self.name(top)} is not {_confirmed(top)}, {instead}.")
+        elif top.risk:
             fact, event = top.risk
             out.append(f"{self.name(top)} {fact}. If {event}, {instead}.")
         for entry in entries:
+            if entry.idle and not top.idle and entry.points > top.points:
+                out.append(f"If {self.name(entry)} is {_confirmed(entry)}, compare them again: he projects to "
+                           f"{entry.points:.1f} points, against {top.points:.1f} for {self.name(top)}.")
             projected = _projected(entry, self.with_lines)
             if entry.note and entry.note.startswith("Doubtful") and projected and projected > top.points:
                 out.append(f"{self.name(entry)} is Doubtful but projects to {projected:.1f} points, "
                            f"so check again if he is cleared to play.")
         if runner_up is None:
             return _tidy(out)
-        for entry in (top, runner_up):
-            if entry.projection.games < ENOUGH_GAMES:
-                played = _games(entry.projection.games) if entry.projection.games else "no games"
-                out.append(f"{self.name(entry)} has played {played} this season, "
-                           f"too few to say how often a pick like this is right.")
         if not self.with_lines:
             without = sorted({NICKNAMES.get(e.team, e.team) for e in entries if e.status == "ok" and e.team_total is None})
             teams = " and ".join([", ".join(without[:-1]), without[-1]] if len(without) > 1 else without)
             out.append(f"There is no betting line yet for the {teams}. The projections leave lines out for now "
                        f"and can move once they are posted.")
-        if label_for(top.points - runner_up.points) == "Toss-up":
+        if not runner_up.idle and label_for(top.points - runner_up.points) == "Toss-up":
             shown = round(top.points, 1) - round(runner_up.points, 1)  # what a reader gets from the two projections
             size = f"Only {shown:.1f} points separate" if shown >= 0.05 else "Less than 0.1 points separate"
             out.append(f"{size} {self.name(top)} and {self.name(runner_up)}, so small news can flip this pick.")
@@ -527,10 +677,14 @@ def _average(entry: Candidate, season: int, scoring: str) -> Optional[float]:
     return _mean(games, lambda row: fantasy_points(row, scoring)) if games else None
 
 
-def _headline(able: Sequence[Candidate], entries: Sequence[Candidate], week: int, replay: bool) -> str:
+def _headline(able: Sequence[Candidate], entries: Sequence[Candidate], week: int, replay: bool, over: bool) -> str:
     if not able:
+        if over and any(entry.status == "started" for entry in entries):
+            return f"Week {week} is over, but its results are not loaded yet"
         return f"None of these players {'played' if replay else 'can start'} in week {week}"
     name = able[0].player.player_name
+    if able[0].idle:
+        return f"Start {name} only if he is {_confirmed(able[0])}"
     if len(able) > 1:
         return f"Start {name}"
     if replay:
@@ -540,11 +694,96 @@ def _headline(able: Sequence[Candidate], entries: Sequence[Candidate], week: int
     return f"Start {name}, the only one of these players who can start in week {week}"
 
 
-def _strength(db: Session, top: Candidate, runner_up: Candidate, scoring: str) -> Tuple[str, Optional[int]]:
+def _confirmed(entry: Candidate) -> str:
+    return "confirmed as the starter" if entry.player.position == "QB" else "confirmed to play"
+
+
+def _list(words: Sequence[str]) -> str:
+    return " and ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
+
+
+def _weeks(weeks: Sequence[int]) -> str:
+    if len(weeks) == 1:
+        return f"week {weeks[0]}"
+    return f"weeks {weeks[0]} {'and' if len(weeks) == 2 else 'to'} {weeks[-1]}"
+
+
+def _data_warning(calendar: Calendar, week: int, now: datetime, able: bool) -> Optional[str]:
+    """Says so when results from earlier weeks are missing, because they are late or still to be played."""
+    late = calendar.overdue_before(week, now)
+    if late:
+        so = ", so these projections are out of date and may miss recent injuries" if able else ""
+        return f"Results of {_weeks(late)} are missing{so}."
+    missing = calendar.unfinished_before(week)
+    if not missing or not able:
+        return None
+    if all(calendar.kicked_off(earlier, now) for earlier in missing):
+        return f"Some results of {_weeks(missing)} are not loaded yet, so these numbers will still change."
+    weeks, are = _weeks(missing), "is" if len(missing) == 1 else "are"
+    return f"{weeks[0].upper()}{weeks[1:]} {are} not over yet, so these numbers will change before week {week}."
+
+
+def _idle_warning(able: Sequence[Candidate]) -> Optional[str]:
+    """Without the period, so that more can follow."""
+    idle = [entry for entry in able if entry.idle]
+    if not idle:
+        return None
+    if len(idle) == 1:
+        text = f"{idle[0].player.player_name} {idle[0].idle}"
+        text += f" ({idle[0].instead})" if idle[0].instead else ""
+    else:
+        text = _list([f"{entry.player.player_name} {entry.idle}" for entry in idle])
+    if len(idle) < len(able):
+        return f"{text}, so {'he ranks' if len(idle) == 1 else 'they rank'} below players who have been playing"
+    return f"{text}, so check that {'he' if len(idle) == 1 else 'the one you start'} is playing"
+
+
+def _untested(able: Sequence[Candidate], week: int, replay: bool, up_to_date: bool) -> Optional[str]:
+    """Why no measured percentage fits this pick, or None when one does."""
+    few = [entry for entry in able[:2] if entry.projection.games < ENOUGH_GAMES and not entry.idle]
+    because = []
+    if few:
+        span = f"before week {week}" if replay else "this season"
+        have = "had" if replay else "have" if len(few) == 2 else "has"
+        names = " and ".join(entry.player.player_name for entry in few)
+        games = few[0].projection.games
+        if len(few) == 2:
+            because.append(f"{names} {have} each played fewer than {ENOUGH_GAMES} games {span}")
+        else:
+            because.append(f"{names} {have} {f'played only {_games(games)}' if games else 'not played'} {span}")
+    tests = []
+    if not up_to_date:
+        tests.append("always had the results of every earlier week")
+    if any(entry.idle for entry in able):
+        tests.append("only cover players who took the field")
+    if len(able) > 2:
+        tests.append("compare two players at a time")
+    if week > LAST_TEST_WEEK:
+        tests.append(f"leave out week {week}, when teams often rest starters")
+    if tests:
+        because.append(f"our tests {_list(tests)}")
+    return f"There is no percentage because {', and '.join(because)}." if because else None
+
+
+def _notice(warning: Optional[str], able: Sequence[Candidate], untested: Optional[str]) -> Optional[str]:
+    """At most two sentences: why to be careful, and why there is no percentage."""
+    idle = _idle_warning(able)
+    if warning and idle:
+        sentences = [warning, f"{idle}{', and there is no percentage' if len(able) > 1 else ''}."]
+    else:
+        sentences = [warning or (idle and f"{idle}."), untested if len(able) > 1 else None]
+    return " ".join(_tidy(sentence for sentence in sentences if sentence)) or None
+
+
+def _strength(db: Session, able: Sequence[Candidate], scoring: str,
+              tested: bool) -> Tuple[Optional[str], Optional[int]]:
+    top, runner_up = able[:2]
+    if top.idle or runner_up.idle or any(entry.points > top.points for entry in able if entry.idle):
+        return None, None  # who has been playing decided this, not the gap between the projections
     label = label_for(top.points - runner_up.points)
     if min(top.projection.games, runner_up.projection.games) < ENOUGH_GAMES:
-        return ("Toss-up" if label == "Toss-up" else "Lean"), None
-    accuracy = db.query(FantasyFormula.accuracy).filter_by(scoring=scoring).scalar()
+        label = "Toss-up" if label == "Toss-up" else "Lean"
+    accuracy = db.query(FantasyFormula.accuracy).filter_by(scoring=scoring).scalar() if tested else None
     chance = accuracy["labels"].get(label) if accuracy else None
     return label, None if chance is None else round(chance)
 
@@ -575,18 +814,26 @@ def make_pick(db: Session, player_ids: Sequence[str], week: Optional[int], scori
         season = _latest_season(db)
         if week is None:
             week = _current_week(db, season, now)
-        games = db.query(FantasyGame).filter_by(season=season, week=week).all()
-        replay = bool(games) and all(g.kickoff <= now for g in games) and week in _finished_weeks(db, season, week)
-        entries = _load(db, player_ids, season, week, scoring, games, replay)
+        calendar = Calendar.load(db, season)
+        replay = calendar.is_replay(week, now)
+        entries = _load(db, player_ids, calendar, week, scoring, replay)
         for entry in entries:
-            _set_status(entry, now, replay)
+            _set_status(entry, now, calendar, replay)
 
         able = [entry for entry in entries if entry.status == "ok"]
+        if not replay:
+            teams = {team for entry in able if entry.player.position == "QB"
+                     for team in (entry.team, *(row.team for row in entry.season(season)))}
+            passers = _passers(db, season, week, teams) if teams else {}
+            for entry in able:
+                _set_idle(entry, calendar, week, passers)
         with_lines = all(entry.projection.points is not None for entry in able)
         for entry in entries:
             if entry.status in ("ok", "started"):
                 entry.points = _projected(entry, with_lines)
-        able.sort(key=lambda e: (-e.points, -(_average(e, season, scoring) or 0.0), e.player.player_id))
+        able.sort(key=lambda e: (
+            e.idle is not None, -e.points, -(_average(e, season, scoring) or 0.0), e.player.player_id,
+        ))
         entries = able + [entry for entry in entries if entry.status != "ok"]
 
         top, runner_up = (able + [None, None])[:2]
@@ -594,8 +841,12 @@ def make_pick(db: Session, player_ids: Sequence[str], week: Optional[int], scori
         label = chance = None
         reasons: List[str] = []
         other_side: List[str] = []
+        warning = None if replay else _data_warning(calendar, week, now, bool(able))
+        untested = _untested(able, week, replay, warning is None)
         if runner_up:
-            label, chance = _strength(db, top, runner_up, scoring)
+            label, chance = _strength(db, able, scoring, tested=untested is None)
+            if chance is None and untested is None:
+                untested = "There is no percentage because our tests had no picks like this one."
             reasons, other_side = writer.compare(top, runner_up)
         return {
             "season": season,
@@ -606,7 +857,8 @@ def make_pick(db: Session, player_ids: Sequence[str], week: Optional[int], scori
             "runner_up": runner_up.player.player_id if runner_up else None,
             "label": label,
             "chance": chance,
-            "headline": _headline(able, entries, week, replay),
+            "headline": _headline(able, entries, week, replay, calendar.kicked_off(week, now - GAME_LENGTH)),
+            "notice": _notice(warning, able, untested),
             "reasons": reasons,
             "other_side": other_side,
             "would_change": writer.would_change(top, runner_up, entries) if top and not replay else [],
@@ -618,7 +870,7 @@ def make_pick(db: Session, player_ids: Sequence[str], week: Optional[int], scori
 
 def save_pick(db: Session, pick: dict, now: datetime) -> bool:
     """Saves the pick, or updates it, until the first of its players kicks off."""
-    if not pick["upcoming"] or pick["runner_up"] is None:
+    if not pick["upcoming"] or pick["runner_up"] is None or pick["label"] is None:
         return False
     players = {player["player_id"]: player for player in pick["players"]}
     kickoffs = [
@@ -676,7 +928,7 @@ def track_record(db: Session, scoring: str) -> dict:
             count(or_(chosen.week.is_(None), other.week.is_(None))),
         ).select_from(FantasyPick)).group_by(FantasyPick.season, FantasyPick.week).all()
 
-        finished = {season: _finished_weeks(db, season) for season in {row[0] for row in totals}}
+        finished = {season: Calendar.load(db, season).finished for season in {row[0] for row in totals}}
         waiting = [row for row in totals if row[1] not in finished[row[0]]]
         shown = or_(both_played, *(
             and_(FantasyPick.season == row[0], FantasyPick.week == row[1]) for row in waiting

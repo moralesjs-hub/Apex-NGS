@@ -10,7 +10,7 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 PRIMARY_MODEL = os.getenv("PRIMARY_MODEL", "gemini-3.8-flash")
-FALLBACK_MODEL = os.getenv("FALLBACK_MODEL", "gemini-2.0-flash")
+FALLBACK_MODEL = os.getenv("FALLBACK_MODEL", "gemini-3.6-flash")
 MODEL_CANDIDATES = [PRIMARY_MODEL, FALLBACK_MODEL]
 
 

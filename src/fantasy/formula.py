@@ -272,6 +272,8 @@ def run(weeks: pd.DataFrame, games: pd.DataFrame, players: pd.DataFrame, scoring
         raise NotEnoughData(f"The formula needs at least three seasons and only has {seasons}. Load earlier seasons too.")
     rows = _project(rows_for(weeks, games, players, scoring), seasons[2:])
     latest = rows[rows.season == seasons[-1]].reset_index(drop=True)
+    if latest.empty:
+        raise NotEnoughData(f"There is nobody to project for {seasons[-1]}. Load {seasons[-1] - 1} too.")
     projections = latest[["player_id", "season", "week", "games", "season_average", "points", "points_without_lines"]]
     projections = projections.assign(scoring=scoring, parts=_parts(latest))
     return Result(projections, _accuracy(_pairs(rows)))

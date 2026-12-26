@@ -27,6 +27,8 @@ def played(player_id, week, position, team, opponent, base, receptions=0, **stat
 
 def game(week, home, away, kickoff=None, **values):
     kickoff = kickoff or datetime(2026, 9, 13, 17) + timedelta(weeks=week - 1)
+    if week < 7:
+        values = {"home_score": 20, "away_score": 17, **values}
     return FantasyGame(game_id=f"{SEASON}_{week}_{away}_{home}", season=SEASON, week=week, kickoff=kickoff,
                        home_team=home, away_team=away, **values)
 
@@ -295,6 +297,21 @@ def test_opponent_allowed(league):
     assert ranks == [1, 2, 3, 3]
 
 
+def test_ranks_and_replays_are_the_ones_of_a_pick(league):
+    ranks = picks.defense_ranks(league, SEASON, 7, "ppr", "WR")
+    for team, rank in ranks.items():
+        row = run(league, "opponent_allowed", {"team": team, "position": "WR"}, ctx())["rows"][0]
+        assert (row[1], row[5]) == (rank.games, rank.place)
+
+    # Week 6 has been played, but one score is missing: not a replay yet, for a pick and for a lookup.
+    week_6 = ctx(week=6)
+    assert run(league, "recent_games", {"player": "chase"}, week_6)["rows"][0][0] == 5
+    league.get(FantasyGame, "2026_6_CIN_KC").home_score = None
+    league.commit()
+    assert not picks.is_replay(league, SEASON, 6, NOW)
+    assert run(league, "recent_games", {"player": "chase"}, week_6)["rows"][0][0] == 6
+
+
 def test_injury_status_of_a_player(league):
     [row] = run(league, "injury_status", {"player": "chase"}, ctx())["rows"]
     assert row == ["Ja'Marr Chase", "WR", 7, "Knee", "Questionable", "Limited Participation in Practice", "Active"]
@@ -307,7 +324,7 @@ def test_injury_status_of_a_player(league):
 def test_injury_status_of_a_team(league):
     rows = run(league, "injury_status", {"team": "Bengals"}, ctx())["rows"]
     assert [row[0] for row in rows] == ["Hurt Back", "Ja'Marr Chase", "Rico Moved"]
-    assert rows[0][2:] == [None, None, None, None, "On a reserve list"]
+    assert rows[0][2:] == [None, None, None, None, "On the reserve list"]
     assert rows[2][3:6] == ["Hip", "None", None]
     table = run(league, "injury_status", {"team": "Bengals"}, ctx(week=9))
     assert len(table["rows"]) == 3 and "These are from week 7." in table["note"]
@@ -323,7 +340,7 @@ def test_schedule(league):
         [9, "KC", "Away", "Sun Nov 8, 1:00 PM", None, None, 1, 15.2],  # after the clocks change
     ]
     [row] = run(league, "schedule", {"team": "Buffalo", "weeks": 1}, ctx())["rows"]
-    assert row == [7, "KC", "Away", "Thu Oct 22, 8:15 PM (started)", 24.0, 26.0]
+    assert row == [7, "KC", "Away", "Thu Oct 22, 8:15 PM (over)", 24.0, 26.0]
 
 
 def test_with_without_teammate(league):
@@ -371,6 +388,7 @@ def test_compare_players(league, monkeypatch):
 
         return {"season": SEASON, "week": week, "scoring": scoring, "upcoming": True, "pick": "chase",
                 "runner_up": "higgins", "label": "Good", "chance": 68, "headline": "Start Ja'Marr Chase",
+                "notice": "There is a notice.",
                 "reasons": [], "other_side": [], "would_change": [],
                 "players": [entry("chase", "Ja'Marr Chase", 17.4, note="Questionable (knee)"),
                             entry("higgins", "Tee Higgins", 12.2), entry("back", "Hurt Back", None, "out")]}
@@ -383,6 +401,7 @@ def test_compare_players(league, monkeypatch):
                                 "Questionable (knee)"]
     assert table["rows"][1][4:6] == [12.2, 5.2] and table["rows"][2][4:8] == [None, None, 21.7, "Out"]
     assert "Good: projected 5.2 points ahead of Tee Higgins" in table["note"] and "68%" in table["note"]
+    assert "There is a notice. Ja'Marr Chase: Questionable (knee)." in table["note"]
     run(league, "compare_players", {"players": "chase, Tee Higgins or Antonio Williams (WR, WAS)", "week": "9"}, ctx())
     assert asked["ids"] == ["chase", "higgins", "will_wr"] and asked["week"] == 9 and asked["scoring"] == "ppr"
 

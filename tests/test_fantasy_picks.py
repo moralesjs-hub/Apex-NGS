@@ -95,13 +95,13 @@ def by_id(pick):
     return {player["player_id"]: player for player in pick["players"]}
 
 
-def finish_week(league, *, statistics=True):
-    """Sunday is over: every week 5 game has a score."""
-    for game in league.db.query(FantasyGame).filter_by(week=WEEK):
+def finish_week(league, week=WEEK, *, statistics=True):
+    """Sunday is over: every game of the week has a score."""
+    for game in league.db.query(FantasyGame).filter_by(week=week):
         game.home_score, game.away_score = 24, 10
         if statistics:
             for team, opponent in ((game.home_team, game.away_team), (game.away_team, game.home_team)):
-                league.play(f"filler {team}", WEEK, team=team, opponent=opponent, position="TE")
+                league.play(f"filler {team}", week, team=team, opponent=opponent, position="TE")
     league.db.commit()
 
 
@@ -118,6 +118,7 @@ def test_the_higher_projection_is_picked_with_reasons_from_the_games(pair):
         "Chase has averaged 9.0 targets over his last 4 games, against 6.0 for Higgins.",
     ]
     assert pick["other_side"] == []
+    assert pick["notice"] is None
     assert pick["upcoming"] is True
     assert pick["players"][0] == {
         "player_id": "chase", "player_name": "Ja'Marr Chase", "position": "WR", "team": "CIN", "opponent": "BAL",
@@ -253,13 +254,38 @@ def test_under_three_games_gives_no_chance_and_at_most_a_lean(pair):
     pick = pair.pick("new", "higgins")
 
     assert (pick["pick"], pick["label"], pick["chance"]) == ("new", "Lean", None)
-    assert "Guy has played 2 games this season, too few to say how often a pick like this is right." in pick["would_change"]
+    assert pick["notice"] == "There is no percentage because New Guy has played only 2 games this season."
 
 
-def test_a_third_player_with_few_games_does_not_matter(pair):
+def test_a_third_player_takes_the_chance_away(pair):
     pair.player("new", "New Guy", 2.0, weeks=(4,))
+    pair.player("cut", "Cut Guy", status="CUT")
 
-    assert pair.pick("new", "chase", "higgins")["chance"] == 70
+    three = pair.pick("new", "chase", "higgins")
+
+    assert (three["label"], three["chance"]) == ("Good", None)
+    assert three["notice"] == "There is no percentage because our tests compare two players at a time."
+    # Someone who cannot play is not part of the comparison.
+    assert pair.pick("cut", "chase", "higgins")["chance"] == 70
+
+
+def test_the_last_week_of_the_season_was_not_tested(pair):
+    for week in (5, 6):
+        finish_week(pair, week)
+    pair.add(FantasyGame(game_id="18", season=SEASON, week=18, kickoff=SUNDAY + timedelta(days=90), home_team="CIN",
+                         away_team="KC"))
+    pair.project("chase", 18, 18.0)
+    pair.project("higgins", 18, 13.0)
+    for week in (5, 6):
+        pair.play("chase", week)
+        pair.play("higgins", week, team="KC")
+    pair.db.commit()
+
+    pick = pair.pick("chase", "higgins", week=18, now=SUNDAY + timedelta(days=60))
+
+    assert (pick["label"], pick["chance"]) == ("Good", None)
+    assert pick["notice"] == (
+        "There is no percentage because our tests leave out week 18, when teams often rest starters.")
 
 
 def test_a_single_candidate_is_picked_without_a_label(pair):
@@ -298,7 +324,215 @@ def test_unknown_player_and_wrong_number_of_players(pair):
         pair.pick("chase", "chase")
 
 
+# Who has been playing
+
+def test_a_player_who_has_not_played_lately_ranks_last(pair):
+    pair.player("benched", "Benched Guy", 25.0, team="KC", weeks=(1, 2), average=12.0)
+    pair.player("third", "Third Guy", 5.0)
+
+    pick = pair.pick("benched", "higgins")
+
+    assert (pick["pick"], pick["runner_up"], pick["label"], pick["chance"]) == ("higgins", "benched", None, None)
+    assert pick["headline"] == "Start Tee Higgins"
+    assert pick["notice"] == (
+        "Benched Guy has not played since week 2, so he ranks below players who have been playing. "
+        "There is no percentage because our tests only cover players who took the field.")
+    assert pick["reasons"] == ["Benched Guy has not played since week 2, while Tee Higgins last played in week 4."]
+    assert pick["would_change"] == [
+        "If Guy is confirmed to play, compare them again: he projects to 25.0 points, against 13.0 for Higgins."]
+    assert (pick["players"][1]["status"], pick["players"][1]["note"]) == ("ok", "Has not played since week 2")
+    assert picks.save_pick(pair.db, pick, NOW) is False
+
+    three = pair.pick("benched", "third", "higgins")
+    assert [p["player_id"] for p in three["players"]] == ["higgins", "third", "benched"]
+    assert three["label"] is None
+
+
+def test_nobody_has_been_playing(league):
+    league.player("a", "Player Ann", 15.0, weeks=(1, 2))
+    league.player("b", "Player Bee", 10.0, weeks=())
+    league.player("cut", "Cut Guy", status="CUT")
+
+    both, one = league.pick("a", "b"), league.pick("a", "cut")
+
+    assert (both["pick"], both["label"], both["chance"]) == ("a", None, None)
+    assert both["headline"] == "Start Player Ann only if he is confirmed to play"
+    assert both["notice"].startswith(
+        "Player Ann has not played since week 2 and Player Bee has not played this season, "
+        "so check that the one you start is playing. ")
+    assert both["would_change"][0] == "If Ann is not confirmed to play, nobody else here has been playing."
+    assert one["notice"] == "Player Ann has not played since week 2, so check that he is playing."
+
+
+def test_only_games_he_could_have_played_count_as_missed(league):
+    league.player("bye", "Bye Guy", team="GGG", weeks=(1, 2, 3))
+    league.player("hurt", "Hurt Guy", weeks=(1, 2, 3))
+    # Both came from a team that had its bye in week 5. The first may have joined after that week.
+    league.player("traded", "Traded Guy", weeks=(), projected=(6,))
+    league.player("signed", "Signed Guy", weeks=(), projected=(6,))
+    for week in (1, 2, 3):
+        league.play("traded", week, team="GGG", opponent="HHH")
+    league.play("signed", 1, team="GGG", opponent="HHH")
+    finish_week(league)
+    league.db.commit()
+
+    pick = league.pick("bye", "hurt", "traded", "signed", week=6, now=MONDAY)
+
+    assert {player_id: player["note"] for player_id, player in by_id(pick).items()} == {
+        "bye": None, "hurt": "Has not played since week 3", "traded": None, "signed": "Has not played since week 1",
+    }
+
+
+def quarterback(league, player_id, name, points, attempts, team="KC", **values):
+    """`attempts` by week."""
+    league.player(player_id, name, points, team=team, position="QB", weeks=(), **values)
+    for week, thrown in attempts.items():
+        league.play(player_id, week, team=team, position="QB", attempts=thrown, base_points=15.0)
+    for week in (5, 6):
+        league.db.get(FantasyProjection, (player_id, SEASON, week, "ppr")).games = len(attempts)
+    league.db.commit()
+
+
+def test_a_quarterback_who_lost_his_job_last_week_is_flagged(league):
+    quarterback(league, "old", "Old Starter", 25.0, {1: 30, 2: 30, 3: 30})
+    quarterback(league, "new", "New Starter", 15.0, {3: 2, 4: 30})
+    quarterback(league, "backup", "Backup Guy", 20.0, {2: 1, 3: 1, 4: 5}, team="CIN")
+    quarterback(league, "main", "Main Guy", 10.0, {1: 30, 2: 30, 3: 30, 4: 28}, team="CIN")
+
+    first, second = league.pick("old", "new"), league.pick("backup", "main")
+
+    assert (first["pick"], by_id(first)["old"]["note"]) == ("new", "Did not play in week 4")
+    assert first["notice"].startswith(
+        "Old Starter did not play in week 4 (New Starter threw the most passes for the Chiefs in week 4), ")
+    assert first["would_change"][0].startswith("If Old Starter is confirmed as the starter, compare them again")
+    assert (second["pick"], by_id(second)["backup"]["note"]) == ("main", "Was not the main quarterback in week 4")
+    assert second["reasons"][0] == "Backup Guy was not the main quarterback in week 4."
+
+
+def test_a_quarterback_who_started_for_his_old_team_last_week_is_not_flagged(league):
+    quarterback(league, "local", "Local Starter", 15.0, {1: 30, 2: 30, 3: 30, 4: 30})
+    quarterback(league, "traded", "Traded Starter", 20.0, {1: 30, 2: 30, 3: 30, 4: 30}, team="CIN")
+    league.db.get(FantasyPlayer, "traded").team = "KC"
+    league.db.commit()
+
+    pick = league.pick("traded", "local")
+
+    assert (pick["pick"], pick["notice"]) == ("traded", None)
+
+
+def test_a_starting_quarterback_back_from_one_missed_game_is_not_flagged(league):
+    quarterback(league, "star", "Star Starter", 25.0, {1: 30, 2: 30, 3: 30})
+    quarterback(league, "sub", "Sub Guy", 10.0, {4: 30})
+    quarterback(league, "other", "Other Guy", 15.0, {1: 30, 2: 30, 3: 30, 4: 30}, team="CIN")
+    league.add(FantasyInjury(player_id="star", season=SEASON, week=4, injury="Concussion", game_status="Out"))
+    report = league.add(FantasyInjury(player_id="star", season=SEASON, week=WEEK, injury="Concussion",
+                                      practice="Full Participation in Practice"))
+    league.db.commit()
+
+    assert league.pick("star", "other")["pick"] == "star"
+    assert by_id(league.pick("star", "other", week=6))["star"]["note"] is None
+
+    report.practice = "Limited Participation in Practice"
+    league.db.commit()
+    assert league.pick("star", "other")["pick"] == "other"
+
+
+def test_a_replay_does_not_warn_about_who_had_been_playing(pair):
+    pair.player("back", "Back Again", 25.0, weeks=(1, 2, 3))
+    for row in pair.db.query(FantasyWeek).filter_by(player_id="back", week=3):
+        pair.db.delete(row)
+    pair.play("back", WEEK, base_points=9.0)
+    pair.play("higgins", WEEK, team="KC", base_points=20.0)
+    finish_week(pair)
+
+    pick = pair.pick("back", "higgins", now=MONDAY)
+
+    assert (pick["pick"], pick["players"][0]["note"]) == ("back", None)
+
+
+# Results that are missing
+
+def test_looking_ahead_says_the_numbers_will_change(pair):
+    def load(*teams):
+        for team in teams:
+            pair.play(f"filler {team}", WEEK, team=team, position="TE")
+        pair.db.commit()
+
+    load("AAA", "BBB")  # Thursday's game
+    notice = lambda now: pair.pick("chase", "higgins", week=6, now=now)["notice"].split(". ")[0]
+
+    assert notice(NOW) == "Week 5 is not over yet, so these numbers will change before week 6"
+    assert notice(SUNDAY + timedelta(hours=8)) == (
+        "Some results of week 5 are not loaded yet, so these numbers will still change")
+    assert notice(SUNDAY + timedelta(days=2)) == (
+        "Results of week 5 are missing, so these projections are out of date and may miss recent injuries")
+    pick = pair.pick("chase", "higgins", week=6, now=SUNDAY + timedelta(days=2))
+    assert (pick["chance"], pick["notice"].split(". ")[1]) == (
+        None, "There is no percentage because our tests always had the results of every earlier week.")
+
+    for game in pair.db.query(FantasyGame).filter_by(week=WEEK):
+        game.home_score, game.away_score = 24, 10
+    load("CIN", "BAL", "KC", "SF")
+    pick = pair.pick("chase", "higgins", week=6, now=SUNDAY + timedelta(days=2))
+    assert (pick["chance"], pick["notice"]) == (70, None)
+
+
+def test_missing_results_and_a_benched_player_fit_in_two_sentences(pair):
+    pair.player("benched", "Benched Guy", 25.0, team="KC", weeks=(1, 2))
+
+    pick = pair.pick("benched", "chase", week=6, now=SUNDAY + timedelta(days=2))
+
+    assert pick["notice"] == (
+        "Results of week 5 are missing, so these projections are out of date and may miss recent injuries. "
+        "Benched Guy has not played since week 2, so he ranks below players who have been playing, "
+        "and there is no percentage.")
+
+
+def test_after_the_season_without_its_last_results(pair):
+    summer = SUNDAY + timedelta(days=250)
+
+    pick = pair.pick("chase", "higgins", week=picks.current_week(pair.db, summer)[1], now=summer)
+
+    assert pick["headline"] == "Week 6 is over, but its results are not loaded yet"
+    assert pick["notice"] == "Results of week 5 are missing."
+    assert {p["note"] for p in pick["players"]} == {"Already played"}
+
+
+def test_after_the_season_the_last_week_is_a_replay(pair):
+    for week in (5, 6):
+        for player_id, team in (("chase", "CIN"), ("higgins", "KC")):
+            pair.play(player_id, week, team=team, base_points=8.0)
+        finish_week(pair, week)
+    summer = SUNDAY + timedelta(days=250)
+
+    pick = pair.pick("chase", "higgins", week=picks.current_week(pair.db, summer)[1], now=summer)
+
+    assert (pick["week"], pick["upcoming"], pick["pick"], pick["notice"]) == (6, False, "chase", None)
+    assert {(p["status"], p["actual"]) for p in pick["players"]} == {("ok", 8.0)}
+
+
+def test_a_week_still_to_come_has_not_been_missed(pair):
+    pair.add(FantasyInjury(player_id="chase", season=SEASON, week=WEEK, injury="Ankle", game_status="Out"))
+    pair.db.commit()
+
+    pick = pair.pick("chase", "higgins", week=6)
+
+    assert by_id(pick)["chase"]["note"] == "Was ruled out of week 5 (ankle)"
+    assert "Chase was ruled out of week 5 (ankle). If he is ruled out again, start Higgins." in pick["would_change"]
+
+
 # Sentences
+
+def test_defenses_with_equal_averages_share_a_place(league):
+    for week in (1, 2, 3):
+        for defense, points in {"BAL": 30.0, "CIN": 0.1 * 3, "KC": 0.3, "SF": 0.0}.items():
+            league.play(f"rb against {defense}", week, position="RB", opponent=defense, base_points=points)
+
+    ranks = picks.defense_ranks(league.db, SEASON, WEEK, "ppr", "RB")
+
+    assert {team: ranks[team].place for team in ("BAL", "CIN", "KC", "SF")} == {"BAL": 1, "CIN": 2, "KC": 2, "SF": 4}
+    assert ranks["BAL"].games == 4  # a game in which no back played counts as zero
+
 
 def test_later_games_change_nothing(pair):
     before = pair.pick("chase", "higgins")

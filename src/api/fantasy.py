@@ -172,7 +172,7 @@ def post_pick(body: PickRequest, request: Request, db: Session = Depends(get_db)
     return pick
 
 
-@router.post("/ask")
+@router.post("/ask", dependencies=[Depends(limits.own_pages_only)])
 def post_ask(body: AskRequest, request: Request, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
     week = _choose_week(db, body.week, now)
     season, _ = picks.current_week(db, now)
@@ -186,12 +186,14 @@ def post_ask(body: AskRequest, request: Request, db: Session = Depends(get_db), 
     context = lookups.Context(
         season=season, week=week, scoring=body.scoring, player_ids=tuple(body.player_ids), now=now
     )
-    questions_left = limits.spend(db, request, "question")
-    try:
-        answer = chat.answer(db, body.question, context, [item.model_dump() for item in body.history])
-    except chat.ChatUnavailable as error:
-        limits.refund(db, request)
-        raise HTTPException(status_code=503, detail=str(error)) from error
+    with limits.slot("question"):
+        questions_left = limits.spend(db, request, "question")
+        try:
+            answer = chat.answer(db, body.question, context, [item.model_dump() for item in body.history])
+        except chat.ChatUnavailable as error:
+            if not error.billable:
+                limits.refund(db, request)
+            raise HTTPException(status_code=503, detail=str(error)) from error
     return {**answer, "questions_left": questions_left}
 
 

@@ -29,7 +29,8 @@ interface Props {
   questions: FantasyStatus["questions"] | undefined;
   /** What the API said when it refused a question today. */
   limitMessage: string | null;
-  onAsk: (question: string) => void;
+  /** `retried` is the failed exchange this one takes the place of. */
+  onAsk: (question: string, retried?: number) => void;
 }
 
 export function StartSitAsk({ pick, thread, questions, limitMessage, onAsk }: Props) {
@@ -49,10 +50,10 @@ export function StartSitAsk({ pick, thread, questions, limitMessage, onAsk }: Pr
     if (settled && newest.current?.contains(document.activeElement)) newest.current.scrollIntoView?.({ block: "nearest" });
   }, [settled]);
 
-  const send = (question: string) => {
+  const send = (question: string, retried?: number) => {
     if (!question.trim() || waiting) return;
     asked.current = true;
-    onAsk(question.trim());
+    onAsk(question.trim(), retried);
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -85,7 +86,7 @@ export function StartSitAsk({ pick, thread, questions, limitMessage, onAsk }: Pr
           {thread.map((e) => (
             <li key={e.id} ref={e === last ? newest : undefined}>
               <h3 tabIndex={-1}>{e.question}</h3>
-              <Reply exchange={e} onRepeat={spent || waiting ? undefined : () => send(e.question)} />
+              <Reply exchange={e} onRepeat={spent || waiting ? undefined : () => send(e.question, e.id)} />
             </li>
           ))}
         </ol>
@@ -117,7 +118,8 @@ export function StartSitAsk({ pick, thread, questions, limitMessage, onAsk }: Pr
           </form>
           {room <= 60 && <p className={`muted ${css.fine}`} role="status">{room} characters left</p>}
           <p id="ask-privacy" className={`muted ${css.fine}`}>
-            Questions are sent to Google's Gemini, so leave out personal details.
+            Questions are sent to Google's Gemini, so leave out personal details. If we can't answer one, we keep its
+            text for 90 days so we can add what's missing.
           </p>
         </>
       )}

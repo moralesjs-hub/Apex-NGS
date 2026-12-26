@@ -1,5 +1,6 @@
 """Daily limits on AI requests, and who a visitor is."""
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
@@ -21,9 +22,10 @@ def settings(monkeypatch):
     monkeypatch.setenv("VISITOR_SALT", "test salt")
 
 
-def visitor(host="203.0.113.7", *forwarded):
-    headers = [(b"x-forwarded-for", value.encode()) for value in forwarded]
-    return Request({"type": "http", "client": (host, 1234), "headers": headers})
+def visitor(peer="203.0.113.7", *forwarded, **headers):
+    headers = [(name.replace("_", "-").encode(), value.encode()) for name, value in headers.items()]
+    headers += [(b"x-forwarded-for", value.encode()) for value in forwarded]
+    return Request({"type": "http", "client": (peer, 1234), "headers": headers})
 
 
 def refused(db, request, kind="question"):
@@ -81,6 +83,19 @@ def test_refund_gives_back_the_visitor_and_the_site_once(db):
     limits.refund(db, request)
     limits.refund(db, request)
     assert counts(db) == {("question", False): 1, ("all", True): 1}
+
+
+def test_one_request_can_count_as_several(db, monkeypatch):
+    monkeypatch.setenv("AI_REQUESTS_PER_DAY", "25")
+    first = visitor()
+    assert limits.spend(db, first, "report", 10) == 10
+    assert limits.spend(db, visitor(), "report") == 9
+    with pytest.raises(HTTPException) as error:
+        limits.spend(db, visitor(), "report", 10)
+    assert "counts as 10" in error.value.detail
+    assert counts(db) == {("report", False): 11, ("all", True): 11}
+    limits.refund(db, first)
+    assert counts(db) == {("report", False): 1, ("all", True): 1}
 
 
 def test_requests_at_the_same_moment_stay_within_the_limit(tmp_path, monkeypatch):
@@ -187,27 +202,104 @@ class CountingAgent(main.ScoutingAgent):
 
 @pytest.fixture
 def client(two_seasons, monkeypatch):
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
     monkeypatch.setattr(main, "get_agent", lambda: CountingAgent(api_key="a key"))
     main.app.dependency_overrides[get_db] = lambda: two_seasons
-    yield TestClient(main.app)
+
+    async def from_docker(scope, receive, send):  # a browser on the owner's computer, through Docker
+        await main.app({**scope, "client": ("172.18.0.1", 50000)}, receive, send)
+
+    yield TestClient(from_docker, base_url="http://localhost:8000")
     main.app.dependency_overrides.clear()
 
 
 PAID = [
-    ("POST", "/api/scout/receiver/wr1", None), ("POST", "/api/scout/qb/qb1", None),
-    ("POST", "/api/scout/batch-index?season=2024", None), ("GET", "/api/scout/export-pdf/wr2?season=2024", None),
-    ("POST", "/api/analytics/semantic-search", {"query": "deep threat"}),
+    ("POST", "/api/scout/receiver/wr1", None, 1), ("POST", "/api/scout/qb/qb1", None, 1),
+    ("POST", "/api/scout/batch-index?season=2024", None, 10), ("GET", "/api/scout/export-pdf/wr2?season=2024", None, 1),
+    ("POST", "/api/analytics/semantic-search", {"query": "deep threat"}, 1),
 ]
 
 
-@pytest.mark.parametrize("method, path, body", PAID)
-def test_paid_endpoints_count_as_one_report(client, two_seasons, monkeypatch, method, path, body):
-    monkeypatch.setenv("AI_REPORTS_PER_VISITOR", "1")
+@pytest.mark.parametrize("method, path, body, cost", PAID)
+def test_paid_endpoints_are_counted(client, two_seasons, monkeypatch, method, path, body, cost):
+    monkeypatch.setenv("AI_REPORTS_PER_VISITOR", str(cost))
 
     assert client.request(method, path, json=body).status_code == 200
-    assert counts(two_seasons) == {("report", False): 1, ("all", True): 1}
+    assert counts(two_seasons) == {("report", False): cost, ("all", True): cost}
     if "export-pdf" not in path:
         assert client.request(method, path, json=body).status_code == 429
+
+
+@pytest.mark.parametrize("method, path, body, cost", PAID)
+def test_paid_endpoints_refuse_before_counting(client, two_seasons, monkeypatch, method, path, body, cost):
+    foreign = client.request(method, path, json=body, headers={"Origin": "https://evil.example"})
+    monkeypatch.setitem(limits.AT_ONCE, "report", threading.BoundedSemaphore(1))
+    with limits.slot("report"):
+        full = client.request(method, path, json=body)
+    assert (foreign.status_code, full.status_code, full.json()["detail"]) == (403, 503, limits.BUSY)
+    assert counts(two_seasons) == {}
+
+
+def test_building_the_index_is_for_the_owner(client, two_seasons, monkeypatch):
+    path = "/api/scout/batch-index?season=2024"
+    refused = client.post(path, headers={"X-Forwarded-For": "198.51.100.4"})
+    assert refused.status_code == 403 and "ADMIN_TOKEN" in refused.json()["detail"]
+
+    monkeypatch.setenv("ADMIN_TOKEN", "long random text")
+    for headers in ({}, {"X-Admin-Token": "guess"}):
+        assert client.post(path, headers=headers).status_code == 403
+    assert counts(two_seasons) == {}
+    remote = {"X-Forwarded-For": "198.51.100.4", "X-Admin-Token": "long random text"}
+    assert client.post(path, headers=remote).json()["indexed_count"] == 3
+
+
+@pytest.mark.parametrize("local, proxies, host, peer, forwarded", [
+    (True, "0", "127.0.0.1:8000", "127.0.0.1", []),  # Streamlit, or the Vite dev proxy
+    (True, "0", "localhost:8000", "172.18.0.1", []),  # a browser, through Docker
+    (True, "0", "192.168.1.20:8000", "192.168.1.31", []),
+    (True, "1", "localhost", "172.18.0.1", ["192.168.1.31"]),
+    (False, "0", "203.0.113.9:8000", "203.0.113.7", []),
+    (False, "0", "localhost", "203.0.113.7", []),
+    (False, "0", "stats.example.com", "10.0.0.2", []),  # a proxy that reports nothing
+    (False, "0", "localhost", "10.0.0.2", ["203.0.113.7"]),  # a proxy nobody configured
+    (False, "1", "localhost", "10.0.0.2", ["203.0.113.7"]),
+    (False, "1", "localhost", "10.0.0.2", ["203.0.113.7, 10.0.0.3"]),  # one proxy more than configured
+    (False, "1", "localhost", "10.0.0.2", ["127.0.0.1, 203.0.113.7"]),  # the visitor typed the first one
+    (False, "1", "localhost", "10.0.0.2", []),  # not through the proxy
+    (False, "0", "localhost", "10.0.0.2", ["unknown"]),
+])
+def test_who_counts_as_the_local_network(monkeypatch, local, proxies, host, peer, forwarded):
+    monkeypatch.setenv("TRUSTED_PROXIES", proxies)
+    assert limits.from_this_network(visitor(peer, *forwarded, host=host)) is local
+
+
+@pytest.mark.parametrize("ok, headers", [
+    (True, dict(host="stats.example.com")),  # not a browser
+    (True, dict(host="stats.example.com", origin="https://stats.example.com")),  # https ends at the proxy
+    (True, dict(host="stats.example.com", origin="https://stats.example.com:8443")),
+    (True, dict(host="app:8000", x_forwarded_host="stats.example.com", origin="https://stats.example.com")),
+    (True, dict(host="127.0.0.1:8000", origin="http://localhost:5173")),  # Vite
+    (True, dict(host="[::1]:8000", origin="http://[::1]:8000")),
+    (True, dict(host="app:8000", origin="https://allowed.example")),
+    (True, dict(host="stats.example.com", sec_fetch_site="cross-site", sec_fetch_dest="document")),  # a PDF link
+    (True, dict(host="stats.example.com", sec_fetch_site="same-origin", sec_fetch_dest="empty")),
+    (False, dict(host="stats.example.com", sec_fetch_site="cross-site", sec_fetch_dest="image")),
+    (False, dict(host="stats.example.com", origin="https://evil.example")),
+    (False, dict(host="stats.example.com", origin="https://stats.example.com.evil.example")),
+    (False, dict(host="stats.example.com", origin="null")),
+    (False, dict(host="stats.example.com", origin="http://localhost:5173")),
+    (False, dict(host="127.0.0.1:8000", origin="https://evil.example")),
+    (False, dict(host="app:8000", origin="http://allowed.example")),  # another scheme
+])
+def test_only_the_sites_own_pages_may_spend(monkeypatch, ok, headers):
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://other.example, https://allowed.example/")
+    if ok:
+        limits.own_pages_only(visitor(**headers))
+    else:
+        with pytest.raises(HTTPException) as error:
+            limits.own_pages_only(visitor(**headers))
+        assert error.value.status_code == 403
 
 
 def test_a_saved_report_as_pdf_and_a_missing_player_are_free(client, two_seasons):
