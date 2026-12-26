@@ -1,0 +1,2 @@
+.export { display: grid; gap: 8px; justify-items: start; }
+.error { max-width: 40ch; font-size: 14px; border-left: 3px solid var(--bad); padding-left: 10px; }

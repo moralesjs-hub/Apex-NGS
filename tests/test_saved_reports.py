@@ -23,6 +23,7 @@ class Gemini(ScoutingAgent):
 
     def _call_resilient_llm(self, prompt):
         self.calls += 1
+        self.sent = True
         self.meanwhile()
         return self.text and f"{self.text} {self.calls}"
 
@@ -68,8 +69,8 @@ def test_a_visitor_gets_the_saved_report_instead_of_replacing_it(client, ai, two
 
     assert first["dossier"] == second["dossier"] == stored(two_seasons, player_id).dossier_text == "AI report 1"
     assert (second["indexed"], second["can_rewrite"], ai.calls) == (True, False, 1)
-    # The visitor's own count and the site's, each for the first report only.
-    assert [row.count for row in two_seasons.query(AiUsage)] == [1, 1]
+    # The visitor's own count and the site's two, each for the first report only.
+    assert [row.count for row in two_seasons.query(AiUsage)] == [1, 1, 1]
     assert read(client, player_id)["can_rewrite"] is False
 
 
@@ -137,3 +138,76 @@ def test_a_report_saved_while_another_was_being_written_is_kept(client, ai, two_
     ai.meanwhile = lambda: save(two_seasons, "wr1", "From another visitor")
     assert client.post("/api/scout/receiver/wr1?season=2025").json()["dossier"] == "From another visitor"
     assert stored(two_seasons).dossier_text == "From another visitor"
+
+
+def test_a_pdf_saves_the_report_it_paid_for(client, ai, two_seasons):
+    for _ in range(2):
+        assert client.get("/api/scout/export-pdf/wr1?season=2025").content.startswith(b"%PDF")
+    assert (ai.calls, stored(two_seasons).dossier_text, stored(two_seasons).season) == (1, "AI report 1", 2025)
+    assert client.post("/api/scout/receiver/wr1?season=2025").json()["dossier"] == "AI report 1"
+    assert read(client)["indexed"] is True and ai.calls == 1
+
+
+def test_a_pdf_never_replaces_a_saved_report(client, ai, two_seasons, monkeypatch):
+    monkeypatch.setattr(limits, "is_owner", lambda request: True)
+    save(two_seasons, "wr1", "Old")
+    assert client.get("/api/scout/export-pdf/wr1?season=2025").status_code == 200
+    assert (ai.calls, stored(two_seasons).dossier_text) == (0, "Old")
+
+
+@pytest.mark.parametrize("meanwhile", [None, "From another visitor", "Tactical Scouting Profile: X"])
+def test_a_pdf_is_made_when_the_ai_fails(client, ai, two_seasons, meanwhile):
+    ai.text = None
+    if meanwhile:
+        ai.meanwhile = lambda: save(two_seasons, "wr1", meanwhile)
+    response = client.get("/api/scout/export-pdf/wr1?season=2025")
+    assert (response.status_code, response.content[:4]) == (200, b"%PDF")
+    text = stored(two_seasons).dossier_text
+    assert text == meanwhile if meanwhile else is_built_in(text)
+
+
+def test_a_player_below_the_cutoff_gets_the_same_prompt_from_a_pdf(client, ai, two_seasons, monkeypatch):
+    two_seasons.query(main.NGSRecipientMetric).update({"targets": 3})
+    two_seasons.commit()
+    prompts = []
+    monkeypatch.setattr(ai, "_call_resilient_llm", lambda prompt: prompts.append(prompt) or "AI report")
+    client.get("/api/scout/export-pdf/wr1?season=2025")
+    two_seasons.query(ScoutingDossier).delete()
+    two_seasons.commit()
+    client.post("/api/scout/receiver/wr1?season=2025")
+    assert len(prompts) == 2 and prompts[0] == prompts[1]
+
+
+@pytest.fixture
+def printed(monkeypatch):
+    """The texts that went into the PDFs."""
+    texts, real = [], main.generate_scouting_pdf
+    monkeypatch.setattr(main, "generate_scouting_pdf", lambda **data: texts.append(data["dossier_text"]) or real(**data))
+    return texts
+
+
+def test_a_pdf_made_during_an_outage_does_not_keep_the_template(client, ai, two_seasons, printed):
+    pdf = "/api/scout/export-pdf/wr1?season=2025"
+    ai.text = None
+    assert [client.get(pdf).status_code for _ in range(2)] == [200, 200]  # the second try fails as well
+    ai.text = "AI report"
+    assert [client.get(pdf).status_code for _ in range(2)] == [200, 200]
+
+    assert [is_built_in(text) for text in printed] == [True, True, False, False]
+    assert ai.calls == 3 and stored(two_seasons).dossier_text == printed[-1] == "AI report 3"
+
+
+@pytest.mark.parametrize("limit, key", [("0", "test-key"), ("20", None)])
+def test_a_pdf_uses_the_built_in_text_when_no_report_can_be_written(client, ai, two_seasons, monkeypatch, printed, limit, key):
+    monkeypatch.setenv("AI_REPORTS_PER_VISITOR", limit)
+    ai.api_key = key
+    save(two_seasons, "wr1", "Tactical Scouting Profile: X", VECTOR)
+    assert client.get("/api/scout/export-pdf/wr1?season=2025").status_code == 200
+    assert (printed, ai.calls) == (["Tactical Scouting Profile: X"], 0)
+
+
+def test_a_player_below_the_cutoff_gets_the_leaderboards_separation_index(client, two_seasons):
+    listed = main.receiver_numbers(two_seasons, "wr1", 2025)["route_separation_index"]
+    two_seasons.query(main.NGSRecipientMetric).update({"targets": 3})
+    two_seasons.commit()
+    assert main.receiver_numbers(two_seasons, "wr1", 2025)["route_separation_index"] == listed

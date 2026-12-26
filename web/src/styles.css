@@ -80,7 +80,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 28px 28px 64px; display: grid
 .button:hover { background: var(--raised); border-color: var(--muted); }
 .button.primary { background: var(--chalk); border-color: var(--chalk); color: var(--turf); }
 .button.primary:hover { background: #fff; }
-.button:disabled { opacity: 0.55; cursor: progress; }
+.button:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: progress; }
 
 .segmented { display: inline-flex; flex: none; background: var(--panel); border-radius: var(--radius-small); padding: 3px; }
 .segmented button {

@@ -30,7 +30,7 @@ export function Weekly<W extends ReceiverWeek | QuarterbackWeek, T>({ title, que
       <h3>{title}</h3>
       {query.isPending ? (
         <p className={css.wait} role="status">Loading weeks</p>
-      ) : query.isError ? (
+      ) : query.isError && !query.data ? (
         <div className="row" role="alert">
           <span className="muted">{query.error.message}</span>
           <button type="button" className="button" onClick={() => void query.refetch()}>Try again</button>

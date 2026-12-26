@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,14 +43,17 @@ afterEach(() => {
 function Where() {
   return <output data-testid="url">{useLocation().search}</output>;
 }
-const show = (url = "/coverage") =>
+let client: QueryClient;
+const show = (url = "/coverage") => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <SeasonContext value={2025}><Coverage /><Where /></SeasonContext>
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
 const checked = () => screen.getAllByRole<HTMLInputElement>("radio").find((r) => r.checked)?.value;
 const order = () => screen.getAllByRole<HTMLInputElement>("radio").map((r) => r.value).join("");
 
@@ -61,12 +64,14 @@ describe("Coverage", () => {
     expect(checked()).toBe("4");
     expect(screen.getByText("Note on Cover 4 (Quarters / Match)")).toBeTruthy();
     expect(screen.queryByText(/LOCKDOWN|ADVANTAGE/)).toBeNull();
-    expect(screen.getByRole("link", { name: "Export PDF report" }).getAttribute("href")).toBe("/api/scout/export-pdf/b?season=2025");
+    expect(screen.getByRole("button", { name: "Export PDF report" })).toBeTruthy();
+    expect(screen.queryByText(/you had selected/)).toBeNull();
   });
 
-  it("falls back when the URL names an unknown receiver or coverage", async () => {
+  it("falls back when the URL names an unknown receiver or coverage, and says so for the receiver", async () => {
     show("/coverage?wr=gone&cov=5&order=what");
     expect(await screen.findByRole("heading", { name: "Top Index against Cover 4" })).toBeTruthy();
+    expect(screen.getByText("The player you had selected has no 2025 figures, so this is Top Index, who has the highest separation index.")).toBeTruthy();
     expect(order()).toBe("12346");
   });
 
@@ -94,6 +99,19 @@ describe("Coverage", () => {
     failMatchup = false;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect((await screen.findAllByRole("radio")).length).toBe(5);
+  });
+
+  it("keeps what is loaded when loading it again in the background fails", async () => {
+    show();
+    await screen.findAllByRole("radio");
+    vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+    await act(async () => {
+      await client.refetchQueries();
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+    });
+    expect(client.getQueryCache().getAll().every((q) => q.isDisabled() || q.state.status === "error")).toBe(true);
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says when a season has no receivers", async () => {

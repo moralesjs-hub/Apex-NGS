@@ -53,7 +53,11 @@ def question(**changes):
 
 
 def used(db):
-    return {row.kind: row.count for row in db.query(AiUsage)}
+    """Counts by kind, "all" being the whole site's. The site's own count of questions has to agree with that."""
+    rows = db.query(AiUsage).all()
+    site = {row.kind: row.count for row in rows if row.visitor == "site"}
+    assert site.get("question") == site.get("all")
+    return {**site, **{row.kind: row.count for row in rows if row.visitor != "site"}}
 
 
 def test_status(client, db):
@@ -276,3 +280,10 @@ def test_track_record_with_a_label_nobody_got_in_a_season(client, db):
     assert response.status_code == 200
     assert response.json()["accuracy"]["by_season"]["2025"]["labels"]["Strong"] is None
 
+
+
+def test_another_websites_page_cannot_save_picks(client, db):
+    body = json.dumps({"player_ids": ["a", "b"]})
+    response = client.post("/api/fantasy/pick", content=body, headers={"Origin": "https://evil.example"})
+    assert response.status_code == 403 and used(db) == {}
+    assert client.post("/api/fantasy/pick", content=body, headers={"Origin": "http://testserver"}).status_code == 200

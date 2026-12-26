@@ -1,10 +1,12 @@
 """The route the host's scheduler calls to refresh the data."""
 from datetime import date
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
 from src.api import main, refresh
+from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.fantasy import ingest
 from src.ingestion import ngs_loader
 from tests.conftest import passer, receiver
@@ -82,3 +84,41 @@ def test_only_the_current_season_and_incomplete_ones_are_loaded_again(db):
     db.commit()
 
     assert ngs_loader.seasons_to_refresh(db, date(2026, 12, 26)) == [2025, 2026]
+
+
+@pytest.fixture
+def full_seasons(db):
+    """2024 to 2026 loaded, with nothing wrong."""
+    for season in (2024, 2025, 2026):
+        db.add_all([receiver("wr1", season), receiver("wr1", season, week=1), passer("qb1", season), passer("qb1", season, week=1)])
+    db.commit()
+    return db
+
+
+@pytest.mark.parametrize("model", [NGSRecipientMetric, NGSPassingMetric])
+@pytest.mark.parametrize("week, team", [(0, "MIN"), (1, "LAR")])  # not the team of the volume, and an old code
+def test_a_loaded_season_with_wrong_teams_is_loaded_again(full_seasons, model, week, team):
+    db = full_seasons
+    assert ngs_loader.seasons_to_refresh(db, date(2026, 12, 26)) == [2026]
+    db.query(model).filter_by(season=2024, week=week).update({"team": team})
+    db.commit()
+
+    assert ngs_loader.seasons_to_refresh(db, date(2026, 12, 26)) == [2024, 2026]
+
+
+@pytest.mark.parametrize("source_has_the_season", [True, False])
+def test_wrong_teams_are_only_loaded_again_once(full_seasons, monkeypatch, source_has_the_season):
+    """The source still has the wrong teams, or no longer has the season at all."""
+    db = full_seasons
+    for model in (NGSRecipientMetric, NGSPassingMetric):
+        db.query(model).filter_by(season=2024).update({"team": "LAR"})
+        db.query(model).filter_by(season=2024, week=0).update({"team": "MIN"})
+    db.commit()
+    rows = [{"player_gsis_id": "p1", "season": 2024, "week": week, "team_abbr": team, "targets": 9, "attempts": 9}
+            for week, team in ((0, "MIN"), (1, "LAR"))]
+    data = pd.DataFrame(rows if source_has_the_season else [])
+    monkeypatch.setattr(ngs_loader.nfl, "import_ngs_data", lambda stat_type, years: data)
+    ngs_loader.ingest_seasons([2024], db=db)
+
+    assert ngs_loader.seasons_to_refresh(db, date(2026, 12, 26)) == [2026]
+    assert {team for (team,) in db.query(NGSRecipientMetric.team).filter_by(season=2024)} == {"LA"}

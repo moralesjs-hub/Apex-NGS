@@ -96,6 +96,12 @@ def test_matchup_covers_low_volume_receiver(db, add_receiver):
     assert len(simulate_coverage_matchups("a", db)["schemes"]) == 5
 
 
+def test_matchup_index_is_the_same_formula_for_a_low_volume_receiver(db, add_receiver):
+    add_receiver("a", targets=2, avg_separation=3.0, avg_cushion=5.9, avg_intended_air_yards=10.0)
+
+    assert simulate_coverage_matchups("a", db)["route_separation_index"] == 1.0  # 3.0 / (5.9 + 0.1) * (1 + 10 / 10)
+
+
 def test_matchup_unknown_player(db):
     assert simulate_coverage_matchups("nobody", db) == {"error": "Player not found"}
 

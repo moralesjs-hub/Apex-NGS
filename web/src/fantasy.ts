@@ -118,17 +118,13 @@ export interface Question {
 const ASK_TIMEOUT_MS = 60_000;
 const STATUS_KEY = ["fantasy-status"];
 
-/** Without this a phone that is offline waits forever instead of saying so. */
-const networkMode = "always";
-
 export const useFantasyStatus = () =>
-  useQuery({ queryKey: STATUS_KEY, queryFn: () => request<FantasyStatus>("/api/fantasy/status"), networkMode });
+  useQuery({ queryKey: STATUS_KEY, queryFn: () => request<FantasyStatus>("/api/fantasy/status") });
 
 export const useFantasyPlayers = () =>
   useQuery({
     queryKey: ["fantasy-players"],
     queryFn: async () => (await request<{ players: FantasyPlayer[] }>("/api/fantasy/players")).players,
-    networkMode,
   });
 
 export const useTrackRecord = (scoring: Scoring) =>
@@ -136,7 +132,6 @@ export const useTrackRecord = (scoring: Scoring) =>
     queryKey: ["fantasy-record", scoring],
     queryFn: () => request<TrackRecord>(`/api/fantasy/track-record?scoring=${scoring}`),
     placeholderData: keepPreviousData,
-    networkMode,
   });
 
 /** The pick for two to four players. A null week means the current one. */
@@ -156,7 +151,6 @@ export function usePick(playerIds: string[], week: number | null, scoring: Scori
     // Someone who comes back to this tab near kickoff needs to know that a game has started.
     staleTime: 60_000,
     refetchOnWindowFocus: true,
-    networkMode,
   });
 }
 

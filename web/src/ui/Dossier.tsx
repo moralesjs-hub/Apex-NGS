@@ -1,7 +1,8 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, pdfUrl, postJson, request, useStatus, type GeneratedDossier, type Player, type SavedDossier } from "../api";
+import { ApiError, postJson, request, useStatus, writeDossierKey, type GeneratedDossier, type Player, type SavedDossier } from "../api";
 import css from "./Dossier.module.css";
 import { Message } from "./Message";
+import { PdfExport } from "./PdfExport";
 import { Prose } from "./Prose";
 
 export interface DossierProps { player: Player; kind: "receiver" | "qb"; season: number }
@@ -18,7 +19,7 @@ function Report({ player, kind, season }: DossierProps) {
   const client = useQueryClient();
   const status = useStatus();
   const savedKey = ["dossier", id, season];
-  const writeKey = ["write-dossier", kind, id, season];
+  const writeKey = writeDossierKey(kind, id, season);
 
   const saved = useQuery({
     queryKey: savedKey,
@@ -52,7 +53,7 @@ function Report({ player, kind, season }: DossierProps) {
 
       {saved.isPending ? (
         <Message title="Loading the saved report" busy />
-      ) : saved.isError ? (
+      ) : saved.isError && !saved.data ? (
         <Message title={saved.error.message} onRetry={() => void saved.refetch()}>The saved report could not be loaded.</Message>
       ) : text ? (
         <>
@@ -74,12 +75,12 @@ function Report({ player, kind, season }: DossierProps) {
       )}
 
       <div className="row">
-        {saved.isSuccess && (writing || saved.data.can_rewrite) && (
+        {saved.data && (writing || saved.data.can_rewrite) && (
           <button type="button" className="button" disabled={writing} onClick={() => mutate()}>
             {writing ? "Writing" : text ? "Write again" : "Write scouting report"}
           </button>
         )}
-        {kind === "receiver" && <a className="button" href={pdfUrl(id, season)} download>Export PDF report</a>}
+        {kind === "receiver" && <PdfExport playerId={id} season={season} />}
       </div>
     </section>
   );

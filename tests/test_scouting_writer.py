@@ -86,3 +86,18 @@ def test_the_log_names_the_model_and_what_it_used(write, caplog):
     answer["usageMetadata"] = {"promptTokenCount": 900, "candidatesTokenCount": 200, "thoughtsTokenCount": 50}
     write(httpx.Response(200, json=answer))
     assert f"{gemini.PRIMARY_MODEL} replied in 0.0 s, 900 tokens in, 250 out" in caplog.text
+
+
+@pytest.mark.parametrize("reply_with, sent", [
+    (httpx.Response(503), False), (httpx.Response(400), False), (httpx.ConnectError("down"), False),
+    (httpx.ReadTimeout("slow"), True), (httpx.Response(200, json={}), True), (httpx.Response(200, text="?"), True),
+])
+def test_the_writer_says_whether_gemini_may_have_charged(reply_with, sent):
+    def server(request):
+        if isinstance(reply_with, Exception):
+            raise reply_with
+        return reply_with
+
+    for use in (lambda agent: agent.embed_text("a"), lambda agent: agent._call_resilient_llm("a")):
+        agent = ScoutingAgent(api_key="k", transport=httpx.MockTransport(server))
+        assert not use(agent) and agent.sent is sent

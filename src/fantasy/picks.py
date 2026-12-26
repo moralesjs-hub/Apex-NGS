@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import and_, case, distinct, func, or_
+from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, aliased
@@ -910,39 +910,53 @@ def track_record(db: Session, scoring: str) -> dict:
         chosen, other = aliased(FantasyWeek), aliased(FantasyWeek)
         chosen_player, other_player = aliased(FantasyPlayer), aliased(FantasyPlayer)
 
+        # A pair is saved again with every other player it is compared with, but it is one prediction. Only the latest
+        # counts, or a visitor could repeat a pair until it decides the record.
+        ordered = FantasyPick.pick < FantasyPick.runner_up
+        place = func.row_number().over(
+            partition_by=(
+                FantasyPick.season, FantasyPick.week, FantasyPick.scoring,
+                case((ordered, FantasyPick.pick), else_=FantasyPick.runner_up),
+                case((ordered, FantasyPick.runner_up), else_=FantasyPick.pick),
+            ),
+            order_by=(FantasyPick.updated_at.desc(), FantasyPick.players),
+        )
+        ranked = select(FantasyPick, place.label("place")).where(FantasyPick.scoring == scoring).subquery()
+        saved = aliased(FantasyPick, ranked)
+
         def points(row):
             return row.base_points + PER_CATCH[scoring] * row.receptions
 
         def with_games(query):
-            for row, player_id in ((chosen, FantasyPick.pick), (other, FantasyPick.runner_up)):
+            for row, player_id in ((chosen, saved.pick), (other, saved.runner_up)):
                 query = query.outerjoin(row, and_(
-                    row.player_id == player_id, row.season == FantasyPick.season, row.week == FantasyPick.week))
-            return query.filter(FantasyPick.scoring == scoring)
+                    row.player_id == player_id, row.season == saved.season, row.week == saved.week))
+            return query.filter(ranked.c.place == 1)
 
         def count(condition):
             return func.coalesce(func.sum(case((condition, 1), else_=0)), 0)
 
         lead = points(chosen) - points(other)
         right, wrong = lead > SAME, lead < -SAME
-        average_right = or_(and_(right, FantasyPick.average_rule_pick == FantasyPick.pick),
-                            and_(wrong, FantasyPick.average_rule_pick == FantasyPick.runner_up))
+        average_right = or_(and_(right, saved.average_rule_pick == saved.pick),
+                            and_(wrong, saved.average_rule_pick == saved.runner_up))
         both_played = and_(chosen.week.isnot(None), other.week.isnot(None))
         totals = with_games(db.query(
-            FantasyPick.season, FantasyPick.week, count(right), count(wrong), count(average_right),
+            saved.season, saved.week, count(right), count(wrong), count(average_right),
             count(or_(chosen.week.is_(None), other.week.is_(None))),
-        ).select_from(FantasyPick)).group_by(FantasyPick.season, FantasyPick.week).all()
+        ).select_from(saved)).group_by(saved.season, saved.week).all()
 
         finished = {season: Calendar.load(db, season).finished for season in {row[0] for row in totals}}
         waiting = [row for row in totals if row[1] not in finished[row[0]]]
         shown = or_(both_played, *(
-            and_(FantasyPick.season == row[0], FantasyPick.week == row[1]) for row in waiting
+            and_(saved.season == row[0], saved.week == row[1]) for row in waiting
         ))
         latest = with_games(db.query(
-            FantasyPick, chosen_player.player_name, other_player.player_name, points(chosen), points(other),
-        ).select_from(FantasyPick)).join(
-            chosen_player, chosen_player.player_id == FantasyPick.pick
-        ).join(other_player, other_player.player_id == FantasyPick.runner_up).filter(shown).order_by(
-            FantasyPick.season.desc(), FantasyPick.week.desc(), FantasyPick.updated_at.desc(), FantasyPick.players
+            saved, chosen_player.player_name, other_player.player_name, points(chosen), points(other),
+        ).select_from(saved)).join(
+            chosen_player, chosen_player.player_id == saved.pick
+        ).join(other_player, other_player.player_id == saved.runner_up).filter(shown).order_by(
+            saved.season.desc(), saved.week.desc(), saved.updated_at.desc(), saved.players
         ).limit(SAVED_SHOWN).all()
 
     def outcome(ours: Optional[float], theirs: Optional[float]) -> Optional[bool]:
@@ -959,11 +973,11 @@ def track_record(db: Session, scoring: str) -> dict:
         "waiting": sum(row[5] for row in waiting),
         "picks": [
             {
-                "season": saved.season, "week": saved.week, "pick": name, "over": over, "label": saved.label,
+                "season": pick.season, "week": pick.week, "pick": name, "over": over, "label": pick.label,
                 "pick_points": None if ours is None else _round(ours, 2),
                 "over_points": None if theirs is None else _round(theirs, 2),
                 "right": outcome(ours, theirs),
             }
-            for saved, name, over, ours, theirs in latest
+            for pick, name, over, ours, theirs in latest
         ],
     }

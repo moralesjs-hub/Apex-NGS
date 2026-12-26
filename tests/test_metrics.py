@@ -3,7 +3,9 @@ from src.analytics.metrics import (
     available_seasons,
     calculate_qb_pressure_profile,
     calculate_receiver_efficiency,
+    find_player_record,
 )
+from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from tests.conftest import passer, receiver
 
 
@@ -63,3 +65,31 @@ def test_low_volume_receiver_falls_back_to_the_selected_seasons_total(db):
     db.commit()
 
     assert simulate_coverage_matchups("wr3", db, season=2025)["baseline_separation"] == 2.5
+
+
+def test_a_player_without_a_season_total_gets_the_average_of_the_weeks(db):
+    db.add_all([
+        receiver("wr3", 2025, week=1, team="CIN", avg_separation=6.0, avg_cushion=None, targets=1, receptions=1, yards=10, tds=0),
+        receiver("wr3", 2025, week=4, team="CLE", avg_separation=2.0, avg_cushion=5.0, targets=3, receptions=2, yards=30, tds=1),
+        receiver("wr3", 2025, week=19, team="BUF", avg_separation=9.0, targets=50),  # playoffs
+        receiver("wr3", 2024, week=1, avg_separation=9.0, targets=50),
+        passer("qb2", 2025, week=2, passer_rating=60.0, attempts=10, completions=5),
+        passer("qb2", 2025, week=3, passer_rating=90.0, attempts=20, completions=15),
+    ])
+    db.commit()
+    record = find_player_record(db, NGSRecipientMetric, "wr3")
+    qb = find_player_record(db, NGSPassingMetric, "qb2", 2025)
+
+    assert (record.player_id, record.player_name, record.team, record.season, record.week) == ("wr3", "WR wr3", "CLE", 2025, 0)
+    assert (record.avg_separation, record.avg_cushion) == (3.0, 5.0)  # (6 * 1 + 2 * 3) / 4; a missing value isn't a zero
+    assert (record.targets, record.receptions, record.yards, record.tds) == (4, 3, 40, 1)
+    assert (qb.passer_rating, qb.attempts, qb.completions) == (80.0, 30, 20)
+    db.commit()
+    assert db.query(NGSRecipientMetric).count() == 4  # the average is not saved
+
+
+def test_the_playoffs_alone_are_not_a_season(db):
+    db.add(receiver("wr3", 2025, week=19))
+    db.commit()
+
+    assert find_player_record(db, NGSRecipientMetric, "wr3", 2025) is None

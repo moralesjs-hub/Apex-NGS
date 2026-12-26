@@ -214,13 +214,30 @@ TEAM_SCORE = re.compile(
     r"\b(?:expected|projected|implied) (?:(?:team|final|opponent) )?(?:scores?|totals?)\b"
     r"|\b(?:expected|projected|favored) to score\b", re.IGNORECASE,
 )
+HIS_SCORE = re.compile(rf"(?:{NAME}(?:'s?)?|\b(?:he|his))(?: is| was)? $", re.IGNORECASE)  # "Chase is projected to score"
 NOT_TEAM_SCORE = re.compile(
-    rf"{NAME}|\b(?:allow\w*|giv\w+|averag\w+|rank\w*|per game|a game|season|scored)\b", re.IGNORECASE,
+    rf"{NAME}|\b(?:allow\w*|giv\w+|averag\w+|rank\w*|per game|a game|season|scored|projection)\b", re.IGNORECASE,
 )
 RANKING = re.compile(
     r"\b(?:rank\w*|place|spot|number|most|fewest|least|best|worst|easiest|toughest|hardest|matchups?|of 32)\b", re.IGNORECASE,
 )
 NOT_THAT_WEEK = re.compile(r"\b(?:since|after|through|before|until|by|into|from|entering|past)(?: \w+)? $", re.IGNORECASE)
+
+PROJECTED = re.compile(  # "projected for 18.7 points", "his projection for week 16 is 18.7"
+    rf"\b(?:projected(?: (?:for|at|(?:total|score) (?:is|of)))?|(?:projected|expected) to (?:score|get)|projects? (?:for|to|at)"
+    rf"|projections?(?: (?:for )?(?:{NAME}|this week|(?:in )?week \d+)){{0,2}} (?:of|is|at))"
+    r" (?:about |around |only |just |roughly )?$", re.IGNORECASE,
+)
+PROJECTION = re.compile(
+    r"[- ](?:(?:fantasy|ppr) )?(?:projected (?:fantasy )?points?\b|(?:points? )?projection\b)", re.IGNORECASE,
+)
+FROM_AVERAGE = re.compile(r"(?: (?:fantasy |ppr )?points?)? (?:above|below|over|under)\b", re.IGNORECASE)
+_SEASON_NAMED = r"(?:(?:the )?(?P<year>20[2-9]\d)(?! (?:\w+ )?yards)(?: season)?|(?P<which>last|this) (?:season|year))"
+SEASON_NAMED = re.compile(rf"\b{_SEASON_NAMED}\b", re.IGNORECASE)
+SEASON_FIRST = re.compile(rf" *(?:(?:in|during|for|over) )?{_SEASON_NAMED}", re.IGNORECASE)
+OTHER_SEASON = re.compile(
+    r"\b(?:than|from|over(?= (?:the )?(?:20|last|this))|since|before|previous|prior|earlier|after|above|below)\b", re.IGNORECASE,
+)
 
 
 class Claim(NamedTuple):
@@ -241,6 +258,8 @@ class Fact(NamedTuple):
     units: FrozenSet[str]  # what it can be called; empty when unknown
     week: Optional[int]  # the week its row is about
     weeks: FrozenSet[int]  # every week that has a row in its table
+    season: Optional[int] = None  # the one season its table is about
+    projected: Optional[bool] = None  # whether it is a projection; None when that isn't clear
 
 
 NOBODY: FrozenSet[str] = frozenset()
@@ -407,17 +426,19 @@ def _units(label: object) -> FrozenSet[str]:
 def _facts(tables: List[dict], names: _Names) -> List[Fact]:
     facts = []
 
-    def add(value, owners, units=NOBODY, week=None, weeks=NOBODY):
+    def add(value, owners, units=NOBODY, week=None, weeks=NOBODY, projected=None):
         if isinstance(value, bool) or value is None:
             return
         if isinstance(value, str):
             for claim in _claims(_plain(value)):
-                facts.append(Fact(claim.value, owners, frozenset({claim.unit} - {""}), week, weeks))
+                facts.append(Fact(claim.value, owners, frozenset({claim.unit} - {""}), week, weeks, season))
         else:
-            facts.append(Fact(Decimal(str(value)), owners, units, week, weeks))
+            facts.append(Fact(Decimal(str(value)), owners, units, week, weeks, season, projected))
 
     for table in tables:
         columns, rows = table["columns"], table["rows"]
+        years = {int(year) for text in [table["title"], *columns] for year in re.findall(r"\b20\d\d\b", str(text))}
+        season = years.pop() if len(years) == 1 else None
         for text in [table["title"], table.get("note"), *columns]:
             add(text, NOBODY)
         in_title, title_units = names.full(table["title"]), _units(table["title"])
@@ -439,7 +460,10 @@ def _facts(tables: List[dict], names: _Names) -> List[Fact]:
                 kind = units[position] or in_label or title_units
                 if "percent" in kind and columns[position] in ("Change", "Difference"):
                     kind |= {"points"}  # a share that went from 30% to 40% is up 10 points
-                add(cell, in_row | in_columns[position] or in_title, kind, week, weeks)
+                projected = "projected" in str(columns[position]).lower() or "team score" in kind
+                if "expected fantasy points" in f"{table['title']} {row[0]}".lower():
+                    projected = None  # what his chances were worth: "he was expected to score 22.7" is fair
+                add(cell, in_row | in_columns[position] or in_title, kind, week, weeks, projected)
     return facts
 
 
@@ -554,6 +578,34 @@ def _named_weeks(text: str, claims: List[Claim], number: Claim) -> set:
     return weeks
 
 
+def _is_projection(text: str, claim: Claim) -> bool:
+    """True if the number itself is called a projection, not how far a projection is from something else."""
+    if claim.unit not in ("", "points") or DIFFERENCE.match(text, claim.end) or FROM_AVERAGE.match(text, claim.end):
+        return False
+    return bool(PROJECTED.search(text[:claim.start]) or PROJECTION.match(text, claim.end))
+
+
+def _wrong_season(text: str, claims: List[Claim], number: Claim, facts: List[Fact], ctx: lookups.Context) -> bool:
+    """True if a number is given for one season but only fits a table about another.
+
+    "His 18.7 projection beats last season's 17.2" is fine: another number there does fit the named season.
+    """
+    clauses = _clauses(text, WEEK_CLAUSES)
+    here = next(i for i in reversed(range(len(clauses))) if clauses[i][0] <= number.start)
+    start, end = clauses[here]
+    if here and SEASON_FIRST.fullmatch(text, *clauses[here - 1]):
+        start = clauses[here - 1][0]  # "In 2025, Chase had 185 targets"
+    named = list(SEASON_NAMED.finditer(text, start, end))
+    seasons = {int(match["year"]) if match["year"] else ctx.season - (match["which"].lower() == "last") for match in named}
+    if len(seasons) != 1 or OTHER_SEASON.search(text[start:end]):
+        return False
+    inside = [claim for claim in claims if start <= claim.start < end and claim.unit not in ("week", "time", "top")
+              and not any(match.start() <= claim.start < match.end() for match in named)]
+    fitting = [[fact.season for fact in facts if _same(claim, fact) and _same_kind(claim, fact)] for claim in inside]
+    return number in inside and bool(fitting[inside.index(number)]) and not any(
+        {None, *seasons} & set(found) for found in fitting)
+
+
 def _wrong_way(text: str, claim: Claim, facts: List[Fact], names: _Names) -> bool:
     """True if the gap to the best pick is told the wrong way round, as in "Mayfield is 3.0 points ahead of Lawrence"."""
     trailing = [fact.owners for fact in facts if "behind" in fact.units and fact.value and _same(claim, fact)]
@@ -571,7 +623,8 @@ def _wrong_way(text: str, claim: Claim, facts: List[Fact], names: _Names) -> boo
 
 def _is_team_score(text: str, claim: Claim) -> bool:
     """True if the number is given as what a team is expected to score."""
-    said = [match.end() for match in TEAM_SCORE.finditer(text[:claim.start])]
+    said = [match.end() for match in TEAM_SCORE.finditer(text[:claim.start])
+            if "team" in match[0].lower() or not HIS_SCORE.search(text[:match.start()])]
     return bool(
         said and claim.unit in ("", "points") and not NOT_TEAM_SCORE.search(text[said[-1]:claim.start])
         and not NOT_TEAM_SCORE.match(text[claim.end:].lstrip(" ").removeprefix("points "))
@@ -595,7 +648,8 @@ def _problems(text: str, tables: List[dict], ctx: lookups.Context, names: _Names
                           for table in tables for column in table["columns"])
     missing, misplaced = [], []
 
-    def check(claim: Claim, owners: FrozenSet[str], weeks: set, averaged=False, ranking=True, team_score=False) -> None:
+    def check(claim: Claim, owners: FrozenSet[str], weeks: set, averaged=False, ranking=True, team_score=False,
+              projection=False) -> None:
         # The season and week are known, but only as a season and a week.
         if (claim.unit, claim.value) == ("week", ctx.week) or claim.shown == str(ctx.season):
             return
@@ -624,6 +678,8 @@ def _problems(text: str, tables: List[dict], ctx: lookups.Context, names: _Names
             misplaced.append(f"{claim.shown} is from one game, not an average")
         elif not found:
             misplaced.append(f"{claim.shown} is not a number for {' or '.join(sorted(owners))}")
+        elif projection and all(fact.projected is False for fact in found):
+            misplaced.append(f"{claim.shown} is not a projection")
         elif weeks and all(fact.week and fact.week not in weeks and weeks & fact.weeks for fact in found):
             misplaced.append(f"{claim.shown} is not from week {min(weeks)}")
 
@@ -638,7 +694,10 @@ def _problems(text: str, tables: List[dict], ctx: lookups.Context, names: _Names
                 averaged = bool(AVERAGED.search(sentence[:claim.start]))
                 check(claim, owner, _named_weeks(sentence, claims, claim), averaged,
                       ranking=bool(RANKING.search(sentence)),
-                      team_score=has_team_scores and _is_team_score(sentence, claim))
+                      team_score=has_team_scores and _is_team_score(sentence, claim),
+                      projection=_is_projection(sentence, claim))
+                if _wrong_season(sentence, claims, claim, facts, ctx):
+                    misplaced.append(f"{claim.shown} is from another season")
                 if _wrong_way(sentence, claim, facts, names):
                     misplaced.append(f"the {claim.shown} is the other way round")
 

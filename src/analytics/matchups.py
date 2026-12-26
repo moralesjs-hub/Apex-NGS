@@ -1,6 +1,6 @@
 from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
-from src.analytics.metrics import calculate_receiver_efficiency, find_player_record
+from src.analytics.metrics import calculate_receiver_efficiency, find_player_record, route_separation_index
 from src.db.models import NGSRecipientMetric
 
 ESTIMATE_NOTE = (
@@ -25,8 +25,10 @@ def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int
             "team": record.team,
             "cushion": float(record.avg_cushion or 0.0),
             "separation": float(record.avg_separation or 0.0),
-            "route_separation_index": round(
-                (float(record.avg_separation or 0.0) / (float(record.avg_cushion or 0.0) + 0.1)), 2
+            "route_separation_index": route_separation_index(
+                float(record.avg_separation or 0.0),
+                float(record.avg_cushion or 0.0),
+                float(record.avg_intended_air_yards or 0.0),
             ),
             "air_yards": float(record.avg_intended_air_yards or 0.0),
             "catch_pct": float(record.catch_percentage or 0.0),

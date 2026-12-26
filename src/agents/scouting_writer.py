@@ -34,6 +34,16 @@ class ScoutingAgent:
     def __init__(self, api_key: Optional[str] = None, transport: Optional[httpx.BaseTransport] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         self._transport = transport
+        self.sent = False  # whether Gemini may have charged for anything this agent asked for
+
+    def _post(self, client: httpx.Client, *args, **options) -> dict:
+        try:
+            reply = gemini.post(client, self.api_key, *args, **options)
+        except gemini.Failed as failure:
+            self.sent = self.sent or failure.sent
+            raise
+        self.sent = True
+        return reply
 
     def _call_resilient_llm(self, prompt: str) -> Optional[str]:
         if not self.api_key:
@@ -51,7 +61,7 @@ class ScoutingAgent:
                 }
                 seconds = remaining if model == models[-1] else min(remaining, MODEL_TIME)
                 try:
-                    text = gemini.text_of(gemini.post(client, self.api_key, model, body, seconds))
+                    text = gemini.text_of(self._post(client, model, body, seconds))
                 except gemini.Failed as failure:
                     logger.warning("Gemini model %s failed: %s", model, failure)
                     if failure.final:
@@ -76,9 +86,7 @@ class ScoutingAgent:
         with httpx.Client(transport=self._transport) as client:
             for _ in range(2):
                 try:
-                    reply = gemini.post(
-                        client, self.api_key, gemini.EMBEDDING_MODEL, body, EMBEDDING_TIME, method="embedContent"
-                    )
+                    reply = self._post(client, gemini.EMBEDDING_MODEL, body, EMBEDDING_TIME, method="embedContent")
                     return [float(x) for x in reply["embedding"]["values"]][:768]
                 except gemini.Failed as failure:
                     logger.warning("Embedding failed: %s", failure)

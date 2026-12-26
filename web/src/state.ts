@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useState } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { UNSAFE_NavigationContext, useLocation, useNavigate, useSearchParams, type Location } from "react-router";
 
 /** The season on screen. App only renders screens once it is known. */
 export const SeasonContext = createContext<number | null>(null);
@@ -10,36 +10,51 @@ export function useSeason(): number {
   return season;
 }
 
+/** What a link to another screen keeps. */
+const CARRIED = ["season", "wr", "qb"];
+
+/** Returns a function that reads the real address. The other hooks only know the screen that is up, which lags behind while the next one downloads. */
+export function useAddressNow(): () => Location {
+  const { navigator } = useContext(UNSAFE_NavigationContext);
+  // The router's history has the address, but the router's types hide it here.
+  return useCallback(() => (navigator as typeof navigator & { location: Location }).location, [navigator]);
+}
+
 /**
  * Screen state lives in the URL, so any view can be bookmarked or sent.
  * Shared keys: `season`, `wr` and `qb` (selected player ids). Those three follow the user between screens.
+ *
+ * After a menu click the address changes at once, but the old screen stays up until the next one has downloaded.
+ * What it still writes must not undo the click: shared keys go to the next screen, and its own are dropped.
  */
 export function useUrlState() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const addressNow = useAddressNow();
   const set = useCallback(
-    (changes: Record<string, string | number | null>) =>
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          for (const [key, value] of Object.entries(changes)) {
-            if (value === null || value === "") next.delete(key);
-            else next.set(key, String(value));
-          }
-          return next;
-        },
-        { replace: true, preventScrollReset: true },
-      ),
-    [setParams],
+    (changes: Record<string, string | number | null>) => {
+      const { pathname, search } = addressNow();
+      const leaving = pathname !== location.pathname;
+      const writes = Object.entries(changes).filter(([key]) => !leaving || CARRIED.includes(key));
+      if (writes.length === 0) return;
+      const next = new URLSearchParams(search);
+      for (const [key, value] of writes) {
+        if (value === null || value === "") next.delete(key);
+        else next.set(key, String(value));
+      }
+      void navigate({ pathname, search: next.toString() }, { replace: true, preventScrollReset: true });
+    },
+    // The whole location, so an effect that writes runs again when a visitor turns back to the screen they were leaving.
+    [navigate, addressNow, location],
   );
   return { get: (key: string) => params.get(key), set };
 }
 
-const CARRIED = ["season", "wr", "qb"];
-
 /** Keys that only their own screen understands. Its menu link brings them back; links to other screens never hold them. */
 const OWN: Record<string, string[]> = { "/start-sit": ["p", "week", "scoring"] };
 
-/** What each screen in OWN last had in its URL, for `useScreenLink`. Lasts until the page is reloaded. */
+/** What each screen in OWN last had in its URL, for its menu link. Lasts until the page is reloaded. */
 export function useOwnParams(path: string): Record<string, Record<string, string>> {
   const [params] = useSearchParams();
   const [own, setOwn] = useState<Record<string, Record<string, string>>>({});
@@ -48,18 +63,15 @@ export function useOwnParams(path: string): Record<string, Record<string, string
   return own;
 }
 
-/** Returns a function that builds a link to another screen, keeping the season and selected players. */
-export function useScreenLink() {
-  const { search } = useLocation();
-  return (path: string, extra: Record<string, string> = {}) => {
-    const now = new URLSearchParams(search);
-    const next = new URLSearchParams();
-    for (const key of CARRIED) {
-      const value = now.get(key);
-      if (value) next.set(key, value);
-    }
-    for (const [key, value] of Object.entries(extra)) next.set(key, value);
-    const query = next.toString();
-    return query ? `${path}?${query}` : path;
-  };
+/** A link to another screen that keeps the season and selected players of `search`, the query of an address. */
+export function screenLink(search: string, path: string, extra: Record<string, string> = {}): string {
+  const now = new URLSearchParams(search);
+  const next = new URLSearchParams();
+  for (const key of CARRIED) {
+    const value = now.get(key);
+    if (value) next.set(key, value);
+  }
+  for (const [key, value] of Object.entries(extra)) next.set(key, value);
+  const query = next.toString();
+  return query ? `${path}?${query}` : path;
 }

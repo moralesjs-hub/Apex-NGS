@@ -26,6 +26,7 @@ from src.fantasy.sources import POSITIONS, plain_name
 MAX_ROWS = 20
 RECENT = 4  # games that count as recent when looking for a changing role
 SMALL_SAMPLE = 4
+LAST_WEEK = 18
 ROLE_CHANGE = 0.1  # a role is growing or shrinking when it changes by more than this part, and by a chance a game
 EASTERN = ZoneInfo("America/New_York")
 
@@ -110,10 +111,11 @@ DECLARATIONS: List[dict] = [
     ),
     _declare(
         "compare_players",
-        "Who to start among 2 to 4 players in one week: projected points, season average, availability, the "
-        "recommended player and how often such picks are right. Use it first for any start or sit question.",
+        "Projected points for 1 to 4 players in one week, with season average and availability. For 2 or more it also "
+        "gives who to start and how often such picks are right. The only lookup with projections: use it first for any "
+        "start, sit or projection question.",
         {
-            "players": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 full player names."},
+            "players": {"type": "array", "items": {"type": "string"}, "description": "1 to 4 full player names."},
             "week": {"type": "integer", "description": "Week 1 to 18. Leave out for the week being viewed."},
             "scoring": {"type": "string", "enum": list(NAMES),
                         "description": "Leave out for the visitor's own scoring format."},
@@ -137,10 +139,10 @@ DECLARATIONS: List[dict] = [
     ),
     _declare(
         "opponent_allowed",
-        "How good a matchup a defense is: fantasy points it allows per game to one position this season, league "
+        "How good a matchup a defense is: fantasy points it allows per game to one position in a season, league "
         "rank, league average and its last 5 games.",
         {"team": {**_TEAM, "description": "The defense: a team name or abbreviation, such as Bengals or CIN."},
-         "position": {"type": "string", "enum": list(POSITIONS)}},
+         "position": {"type": "string", "enum": list(POSITIONS)}, "season": _SEASON},
         ["team", "position"],
     ),
     _declare(
@@ -166,16 +168,17 @@ DECLARATIONS: List[dict] = [
     ),
     _declare(
         "leaders",
-        "Top 10 players per game in one statistic, or the 10 whose average has risen most.",
+        "Top 10 players of a season in one statistic, per game or in total, or the 10 whose average has risen most.",
         {
             "stat": {"type": "string", "enum": list(STATS)},
             "position": {"type": "string", "enum": [*POSITIONS, "FLEX"],
                          "description": "FLEX means RB, WR and TE. Leave out for all positions."},
             "window": {"type": "string", "enum": ["season", "last4"],
-                       "description": "This season (default) or each player's last 4 games."},
-            "sort": {"type": "string", "enum": ["average", "rising"],
-                     "description": "average (default) for the highest average. rising for the biggest gain in the "
-                                    "last 4 games over earlier this season."},
+                       "description": "The whole season (default) or each player's last 4 games of it."},
+            "sort": {"type": "string", "enum": ["average", "total", "rising"],
+                     "description": "average (default) for the most per game. total for who led the league over a "
+                                    "season. rising for the biggest gain in the last 4 games over earlier games."},
+            "season": _SEASON,
         }, ["stat"],
     ),
     _declare(
@@ -382,6 +385,9 @@ class _Data:
         """The last week whose games may be used."""
         return self.ctx.week - 1 if self.replay else self.ctx.week
 
+    def no_games(self, season: int) -> str:
+        return self.nothing_yet if season == self.ctx.season else f"No games of {season} are loaded."
+
     @property
     def nothing_yet(self) -> str:
         return f"No games of {self.ctx.season} are loaded before week {self.ctx.week}."
@@ -442,12 +448,13 @@ class _Data:
         until = [team for week, team in rows if week <= self.ctx.week]
         return until[-1] if until else rows[0].team if rows else player.team
 
-    def allowed(self, position: str) -> list:
-        """Points each defense allowed to a position before the week being viewed, one row per game.
+    def allowed(self, position: str, season: int) -> list:
+        """Points each defense allowed to a position, one row per game: all of a past season, or before the week viewed.
 
         Leaves out games already played in that week, so that ranks agree with the ones in a pick.
         """
-        return picks.defense_games(self.db, self.ctx.season, self.ctx.week, self.ctx.scoring, position)
+        before = self.ctx.week if season == self.ctx.season else LAST_WEEK + 1
+        return picks.defense_games(self.db, season, before, self.ctx.scoring, position)
 
     def games_missed(self, frame: pd.DataFrame) -> Optional[str]:
         """Says so when a player's last game is not his team's last one."""
@@ -579,31 +586,55 @@ STATUS = {
 }
 
 
+def _projection(data: _Data, player_id: str, week: int, scoring: str) -> dict:
+    """What make_pick returns, for a player with nobody to compare him with."""
+    db, season, now = data.db, data.ctx.season, data.ctx.now
+    with picks._loaded(db):
+        calendar = picks.Calendar.load(db, season)
+        replay = calendar.is_replay(week, now)
+        [entry] = picks._load(db, [player_id], calendar, week, scoring, replay)
+        picks._set_status(entry, now, calendar, replay)
+        able = [entry] if entry.status == "ok" else []
+        if able and not replay:
+            teams = {entry.team, *(row.team for row in entry.season(season))} if entry.player.position == "QB" else set()
+            picks._set_idle(entry, calendar, week, picks._passers(db, season, week, teams) if teams else {})
+        if entry.status in ("ok", "started"):
+            entry.points = picks._projected(entry, entry.projection is not None and entry.projection.points is not None)
+    warning = None if replay else picks._data_warning(calendar, week, now, bool(able))
+    return {"season": season, "week": week, "pick": None, "label": None, "headline": None,
+            "notice": picks._notice(warning, able, None), "players": [picks._describe(entry, season, scoring)]}
+
+
 def compare_players(data: _Data, players: List[str], week: Optional[int] = None,
                     scoring: Optional[str] = None) -> dict:
     ids = list(dict.fromkeys(data.player(name).player_id for name in players))
-    if not 2 <= len(ids) <= 4:
-        raise LookupFailed("compare_players needs 2 to 4 different players.")
+    if not 1 <= len(ids) <= 4:
+        raise LookupFailed("compare_players needs 1 to 4 different players.")
     week = data.ctx.week if week is None else _between(week, 1, 18, "week")
     scoring = scoring or data.ctx.scoring
     try:
-        pick = picks.make_pick(data.db, ids, week, scoring, data.ctx.now)
+        pick = (picks.make_pick(data.db, ids, week, scoring, data.ctx.now) if len(ids) > 1
+                else _projection(data, ids[0], week, scoring))
     except (picks.NotLoaded, picks.UnknownPlayer, ValueError) as error:
         raise LookupFailed(str(error) or f"There are no projections for week {week}.") from None
 
     by_id = {player["player_id"]: player for player in pick["players"]}
     best = by_id.get(pick["pick"])
     played = any(player["actual"] is not None for player in pick["players"])
-    columns = ["Player", "Position", "Team", "Opponent", "Projected points", "Behind the pick",
+    alone = len(ids) == 1
+    columns = ["Player", "Position", "Team", "Opponent", "Projected points",
+               "Above or below season average" if alone else "Behind the pick",
                "Season average", "Status", "Note"]
     rows = []
     for player in pick["players"]:
         opponent = player["opponent"]
-        behind = _minus(best["points"], player["points"]) if pick["label"] and player["status"] == "ok" else None
+        gap = _minus(best["points"], player["points"]) if pick["label"] and player["status"] == "ok" else None
+        if alone:
+            gap = _minus(player["points"], player["season_average"])
         rows.append([
             player["player_name"], player["position"], player["team"],
             opponent and f"{'vs' if player['home'] else 'at'} {opponent}",
-            player["points"], behind, player["season_average"], STATUS[player["status"]], player["note"],
+            player["points"], gap, player["season_average"], STATUS[player["status"]], player["note"],
         ] + ([player["actual"]] if played else []))
 
     notes = [f"{pick['headline']}." if pick["headline"] else None]
@@ -613,10 +644,13 @@ def compare_players(data: _Data, players: List[str], week: Optional[int] = None,
         notes.append(f"{pick['label']}: projected {gap} points ahead of {runner_up['player_name']}.")
         if pick["chance"] is not None:
             notes.append(f"Picks with this label have been right {_plain(pick['chance'])}% of the time.")
+    if alone and pick["players"][0]["points"] is None:
+        notes.append(f"{pick['players'][0]['player_name']} has no projection for week {week}.")
     notes.append(pick["notice"])
     notes += [f"{player['player_name']}: {player['note']}." for player in pick["players"] if player["note"]]
+    what = f"Projection for {pick['players'][0]['player_name']}" if alone else "Start/sit comparison"
     return _table(
-        f"Start/sit comparison, {pick['season']} week {week} ({NAMES[scoring]})",
+        f"{what}, {pick['season']} week {week} ({NAMES[scoring]})",
         columns + (["Points scored"] if played else []), rows, *notes,
     )
 
@@ -690,17 +724,19 @@ def role_trend(data: _Data, player: str) -> dict:
     )
 
 
-def opponent_allowed(data: _Data, team: str, position: str) -> dict:
-    team = _team(team)
-    games = data.allowed(position)
+def opponent_allowed(data: _Data, team: str, position: str, season: Optional[int] = None) -> dict:
+    team, season = _team(team), data.season(season)
+    this_season = season == data.ctx.season
+    games = data.allowed(position, season)
     frame = pd.DataFrame(games, columns=["defense", "week", "offense", "points"])
     own = frame[frame.defense == team]
     if own.empty:
-        raise LookupFailed(data.nothing_yet)
+        raise LookupFailed(data.no_games(season))
     ranks = picks.rank_defenses(games)
     league = statistics.mean(rank.average for rank in ranks.values())
     rank = ranks[team]
-    rows = [[f"This season ({_span(own.week)})", rank.games, rank.average, league, _minus(rank.average, league),
+    period = "This season" if this_season else f"All of {season}"
+    rows = [[f"{period} ({_span(own.week)})", rank.games, rank.average, league, _minus(rank.average, league),
              rank.place]]
     if len(own) > 5:
         ranks = picks.rank_defenses(games, last=5)
@@ -711,13 +747,14 @@ def opponent_allowed(data: _Data, team: str, position: str) -> dict:
         rows.append([f"Week {game.week} against {game.offense}", 1, game.points, league,
                      _minus(game.points, league), None])
     return _table(
-        f"Fantasy points the {TEAMS[team]} allow to {position}s, {data.ctx.season} ({data.format})",
+        f"Fantasy points the {TEAMS[team]} allow to {position}s, {season} ({data.format})",
         ["Period", "Games", f"Points allowed per game to {position}s", "League average", "Above or below average",
          "Rank"],
         rows,
         f"Rank 1 allows the most points to {position}s, the best matchup for them. "
         f"Rank {frame.defense.nunique()} allows the fewest.",
-        f"Points are for all {position}s on a team together.", data.unfinished(frame),
+        f"Points are for all {position}s on a team together.", data.unfinished(frame) if this_season
+        else f"These are final numbers of the {season} season.",
     )
 
 
@@ -913,15 +950,18 @@ def with_without_teammate(data: _Data, player: str, teammate: str, season: Optio
 
 
 def leaders(data: _Data, stat: str, position: Optional[str] = None, window: str = "season",
-            sort: str = "average") -> dict:
-    season, label = data.ctx.season, STATS[stat][1]
+            sort: str = "average", season: Optional[int] = None) -> dict:
+    season, label = data.season(season), STATS[stat][1]
     label = label[0].lower() + label[1:]
+    if sort == "total" and stat in SHARES:
+        raise LookupFailed(f"There is no total for {label}. Use sort average.")
     wanted = {None: POSITIONS, "FLEX": ("RB", "WR", "TE")}.get(position, (position,))
     frame = data.games(season)
     if frame.empty:
-        raise LookupFailed(data.nothing_yet)
+        raise LookupFailed(data.no_games(season))
     weeks = sorted(int(week) for week in frame.week.unique())
-    unfinished = data.unfinished(frame)
+    status = (data.unfinished(frame) if season == data.ctx.season
+              else f"These are final numbers of the {season} season.")
     frame = frame[frame.position.isin(wanted)]
     games = frame.groupby("player_id")
     left = games.cumcount(ascending=False)
@@ -944,9 +984,9 @@ def leaders(data: _Data, stat: str, position: Optional[str] = None, window: str 
         info["change"] = [_minus(a, b) for a, b in zip(info.recent, info.earlier)]
         info = info[info.change > 0].sort_values(["change", "name"], ascending=[False, True]).head(10)
         title = f"Biggest rise in {label} per game, {group}, last 4 games against earlier in {season}"
-        columns = ["Last 4 games", f"Earlier in {season}", "Change", "Games this season"]
+        columns = ["Last 4 games", f"Earlier in {season}", "Change", f"Games in {season}"]
         values = ["recent", "earlier", "change", "games"]
-        rule = f"Players with at least {RECENT + 3} games this season, the last 4 of them since week " \
+        rule = f"Players with at least {RECENT + 3} games in {season}, the last 4 of them since week " \
                f"{max(weeks[-1] - 5, 1)}."
     elif window == "last4":
         need = min(RECENT, len(weeks))
@@ -955,13 +995,18 @@ def leaders(data: _Data, stat: str, position: Optional[str] = None, window: str 
         title = f"Leaders in {label} per game, {group}, last {_count(need, 'game')} of {season}"
         columns, values = ["Average per game", "Total", "Games counted"], ["recent", "recent_total", "recent_games"]
         rule = f"Each player's last {_count(need, 'game')}, all since week {max(weeks[-1] - 5, 1)}."
+    elif sort == "total":
+        info = info[info.total > 0].sort_values(["total", "name"], ascending=[False, True]).head(10)
+        title = f"Leaders in total {label}, {group}, {season} {_span(weeks)}"
+        columns, values = ["Total", "Average per game", "Games"], ["total", "average", "games"]
+        rule = "Ranked by total, not per game."
     else:
         need = math.ceil(len(weeks) / 2)
         info = info[(info.games >= need) & (info.average > 0)]
         info = info.sort_values(["average", "name"], ascending=[False, True]).head(10)
         title = f"Leaders in {label} per game, {group}, {season} {_span(weeks)}"
         columns, values = ["Average per game", "Total", "Games"], ["average", "total", "games"]
-        rule = f"Players with at least {_count(need, 'game')}."
+        rule = f"Ranked per game, not by total. Players with at least {_count(need, 'game')}."
     if info.empty:
         raise LookupFailed(f"Nobody qualifies for this list ({group}). {rule}")
     if stat in SHARES and "Total" in columns:
@@ -974,7 +1019,7 @@ def leaders(data: _Data, stat: str, position: Optional[str] = None, window: str 
     return _table(
         title + (f" ({data.format})" if stat in ("fantasy_points", "expected_points") else ""),
         ["Place", "Player", "Position", "Team", *columns], rows, rule,
-        EXPECTED_NOTE if stat == "expected_points" else None, unfinished,
+        EXPECTED_NOTE if stat == "expected_points" else None, status,
     )
 
 

@@ -1,6 +1,11 @@
-from typing import Any, Dict, List, Optional, Type, Union
+from collections import defaultdict
+from types import SimpleNamespace
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Type, Union
+from sqlalchemy import Float
 from sqlalchemy.orm import Session
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
+
+LAST_REGULAR_WEEK = 18  # later weeks are the playoffs, which season totals leave out
 
 
 def available_seasons(db: Session) -> List[int]:
@@ -15,21 +20,58 @@ def latest_season(db: Session) -> Optional[int]:
     return next(iter(available_seasons(db)), None)
 
 
+def main_team(weeks: Iterable[Tuple[int, str, int]]) -> Optional[str]:
+    """The team with the most volume in a player's (week, team, volume) rows. A tie goes to the latest team."""
+    totals = defaultdict(lambda: (0, 0))
+    for week, team, volume in weeks:
+        if 1 <= week <= LAST_REGULAR_WEEK:
+            total, latest = totals[team]
+            totals[team] = (total + (volume or 0), max(latest, week))
+    return max(totals, key=lambda team: (totals[team], team), default=None)
+
+
 def find_player_record(
     db: Session,
     model: Type[Union[NGSRecipientMetric, NGSPassingMetric]],
     player_id: str,
     season: Optional[int] = None,
-) -> Optional[Union[NGSRecipientMetric, NGSPassingMetric]]:
-    """Returns a player's row for one season (latest loaded by default), preferring the season total (week 0)."""
+) -> Optional[Union[NGSRecipientMetric, NGSPassingMetric, SimpleNamespace]]:
+    """A player's season total (week 0) for one season (latest loaded by default), or else the average of the weeks."""
     if season is None:
         season = latest_season(db)
-    return (
+    rows = (
         db.query(model)
-        .filter(model.player_id == str(player_id), model.season == season)
+        .filter(model.player_id == str(player_id), model.season == season, model.week <= LAST_REGULAR_WEEK)
         .order_by(model.week)
-        .first()
+        .all()
     )
+    if not rows or rows[0].week == 0:
+        return next(iter(rows), None)
+    return _average_of_weeks(model, rows)
+
+
+def _average_of_weeks(model: Type[Union[NGSRecipientMetric, NGSPassingMetric]], rows: List[Any]) -> SimpleNamespace:
+    """Weekly rows as one season: averages weighted by targets or attempts, and summed counts. Not a database row, so it can't be saved."""
+    volume = "targets" if model is NGSRecipientMetric else "attempts"
+    first = rows[0]
+    season = SimpleNamespace(
+        player_id=first.player_id, player_name=first.player_name, season=first.season, week=0,
+        team=main_team((row.week, row.team, getattr(row, volume)) for row in rows),
+    )
+    counts = ("targets", "receptions", "yards", "tds", "attempts", "completions")
+    for column in model.__table__.columns:
+        name = column.name
+        if name in counts:
+            setattr(season, name, sum(getattr(row, name) or 0 for row in rows))
+        elif isinstance(column.type, Float):
+            weighted = [(getattr(row, name), getattr(row, volume) or 0) for row in rows if getattr(row, name) is not None]
+            weight = sum(w for _, w in weighted)
+            setattr(season, name, sum(value * w for value, w in weighted) / weight if weight else None)
+    return season
+
+
+def route_separation_index(separation: float, cushion: float, air_yards: float) -> float:
+    return round(separation / (cushion + 0.1) * (1.0 + air_yards / 10.0), 3)
 
 
 def find_weekly_trend(db: Session, player_id: str, season: Optional[int]) -> List[Dict[str, Any]]:
@@ -92,8 +134,7 @@ def calculate_receiver_efficiency(
     ]
 
     for row in data:
-        openness = row["separation"] / (row["cushion"] + 0.1)
-        row["route_separation_index"] = round(openness * (1.0 + row["air_yards"] / 10.0), 3)
+        row["route_separation_index"] = route_separation_index(row["separation"], row["cushion"], row["air_yards"])
         row["cushion_delta"] = round(row["separation"] - row["cushion"], 3)
     return data
 

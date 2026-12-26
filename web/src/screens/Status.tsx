@@ -94,6 +94,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 /** The previous season's list stays cached during a switch, but its count would be wrong under the new year. */
 function count(query: { data: unknown[] | undefined; isError: boolean; isPlaceholderData: boolean }) {
-  if (query.isError) return "Could not be loaded";
+  if (query.isError && !query.data) return "Could not be loaded";
   return query.data && !query.isPlaceholderData ? query.data.length : "Loading";
 }
