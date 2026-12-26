@@ -1,4 +1,4 @@
-import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
+import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation } from "react-router";
 import { useSeasons } from "./api";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
@@ -23,16 +23,30 @@ const Search = screen(async () => (await import("./screens/Search")).Search);
 const Status = screen(async () => (await import("./screens/Status")).Status);
 
 /** `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
-const SCREENS: { path: string; label: string; element: ReactNode; ownData?: boolean }[] = [
-  { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
-  { path: "/lineup", label: "Lineup", element: <Lineup />, ownData: true },
-  { path: "/", label: "Receivers", element: <Receivers /> },
-  { path: "/quarterbacks", label: "Quarterbacks", element: <Quarterbacks /> },
-  { path: "/compare", label: "Compare", element: <Compare /> },
-  { path: "/coverage", label: "Coverage", element: <Coverage /> },
-  { path: "/search", label: "Search", element: <Search /> },
-  { path: "/status", label: "Status", element: <Status /> },
+interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean }
+/** The two entries in the top menu. Each opens on the screen last used there, or on its first one. */
+const SECTIONS: { label: string; screens: Screen[] }[] = [
+  {
+    label: "Fantasy",
+    screens: [
+      { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
+      { path: "/lineup", label: "Lineup", element: <Lineup />, ownData: true },
+    ],
+  },
+  {
+    label: "Stats",
+    screens: [
+      { path: "/", label: "Receivers", element: <Receivers /> },
+      { path: "/quarterbacks", label: "Quarterbacks", element: <Quarterbacks /> },
+      { path: "/compare", label: "Compare", element: <Compare /> },
+      { path: "/coverage", label: "Coverage", element: <Coverage /> },
+      { path: "/search", label: "Search", element: <Search /> },
+    ],
+  },
 ];
+/** Linked from the foot of every page instead of the menu. */
+const STATUS: Screen = { path: "/status", label: "Status", element: <Status /> };
+const SCREENS = [...SECTIONS.flatMap((s) => s.screens), STATUS];
 
 export function App() {
   const seasons = useSeasons();
@@ -42,17 +56,19 @@ export function App() {
   const path = pathname.replace(/\/+$/, "") || "/";
   const own = useOwnParams(path);
   const current = SCREENS.find((s) => s.path === path);
+  const section = SECTIONS.find((s) => s.screens.some((screen) => screen.path === path));
+  const [last, setLast] = useState<Record<string, string>>({});
+  if (section && last[section.label] !== path) setLast({ ...last, [section.label]: path });
   const title = current?.label ?? "Not found";
 
-  // On a small screen the menu scrolls sideways, so bring the current screen's tab into view.
-  // The season buttons take room from the menu, so do it again when they arrive.
+  // On a very narrow screen the second row scrolls sideways, so bring the current screen's tab into view.
   useEffect(() => {
     const tab = nav.current?.querySelector<HTMLElement>("[aria-current]");
     if (tab && nav.current) {
       nav.current.scrollLeft = tab.offsetLeft - nav.current.offsetLeft - (nav.current.clientWidth - tab.offsetWidth) / 2;
     }
     document.title = `${title} | Apex-NGS`;
-  }, [pathname, title, seasons.isSuccess]);
+  }, [pathname, title]);
 
   const loaded = seasons.data?.seasons ?? [];
   const asked = Number(get("season"));
@@ -62,21 +78,25 @@ export function App() {
     <>
       <header className="topbar">
         <ScreenLink path="/" className="brand" aria-label="Apex-NGS home">Apex-NGS</ScreenLink>
-        <nav aria-label="Screens" ref={nav}>
-          {SCREENS.map((s) => (
+        <nav aria-label="Sections">
+          {SECTIONS.map((s) => {
+            const to = last[s.label] ?? s.screens[0]!.path;
+            return <ScreenLink key={s.label} path={to} extra={own[to]} end aria-current="true">{s.label}</ScreenLink>;
+          })}
+        </nav>
+        {season !== null && !current?.ownData && (
+          <select className="input season" aria-label="Season" value={season} onChange={(e) => set({ season: e.target.value })}>
+            {loaded.map((year) => <option key={year}>{year}</option>)}
+          </select>
+        )}
+      </header>
+      {section && (
+        <nav className="subnav" aria-label="Screens" ref={nav}>
+          {section.screens.map((s) => (
             <ScreenLink key={s.path} path={s.path} extra={own[s.path]} end>{s.label}</ScreenLink>
           ))}
         </nav>
-        {season !== null && !current?.ownData && (
-          <div className="segmented" role="group" aria-label="Season">
-            {loaded.map((year) => (
-              <button key={year} type="button" aria-pressed={year === season} onClick={() => set({ season: year })}>
-                {year}
-              </button>
-            ))}
-          </div>
-        )}
-      </header>
+      )}
       <main>
         {/* The menu keeps the old screen up while the next one downloads, so this only shows on a first visit. */}
         <Suspense fallback={<Message title="Loading" busy />}>
@@ -102,6 +122,7 @@ export function App() {
           )}
         </Suspense>
       </main>
+      <footer><ScreenLink path={STATUS.path} end>Data status</ScreenLink></footer>
     </>
   );
 }
