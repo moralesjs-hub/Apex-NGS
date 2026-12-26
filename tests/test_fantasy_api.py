@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from src.api import fantasy, limits, main
 from src.db.models import AiUsage, FantasyFormula, FantasyPlayer
 from src.db.session import get_db
-from src.fantasy import chat, picks
+from src.fantasy import chat, picks, sleeper
 
 NOW = datetime(2026, 12, 26, 2, 40)
 PICK = {"season": 2026, "week": 16, "scoring": "ppr", "upcoming": True, "pick": "a", "runner_up": "b",
@@ -287,3 +287,37 @@ def test_another_websites_page_cannot_save_picks(client, db):
     response = client.post("/api/fantasy/pick", content=body, headers={"Origin": "https://evil.example"})
     assert response.status_code == 403 and used(db) == {}
     assert client.post("/api/fantasy/pick", content=body, headers={"Origin": "http://testserver"}).status_code == 200
+
+
+ROSTER = "gsis_id,sleeper_id,position\na,101,WR\nb,102.0,WR\nold,103,WR\nkicker,104,K\n,105,WR\nnobody,,TE\n"
+
+
+def test_sleeper_ids_are_translated_kept_and_survive_a_failed_download(client, monkeypatch):
+    monkeypatch.setattr(sleeper, "_kept", {})
+    calls = []
+
+    def answer(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, text=ROSTER) if len(calls) == 1 else httpx.Response(500)
+
+    real = sleeper.people
+    monkeypatch.setattr(sleeper, "people", lambda season: real(season, httpx.MockTransport(answer)))
+    first = client.get("/api/fantasy/sleeper-ids")
+    # "old" last played in 2024, so there is nothing to project.
+    assert first.json() == {"season": 2026, "players": {"101": "a", "102": "b"}, "others": {"103": "WR", "104": "K"}}
+    assert "max-age=3600" in first.headers["cache-control"]
+    assert client.get("/api/fantasy/sleeper-ids").json() == first.json()
+    assert len(calls) == 1 and calls[0].endswith("/rosters/roster_2026.csv")
+    monkeypatch.setattr(sleeper, "KEEP_SECONDS", 0)
+    assert client.get("/api/fantasy/sleeper-ids").json() == first.json()
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(404), httpx.Response(200, text="gsis_id,position\na,WR\n")])
+def test_sleeper_ids_say_so_when_there_are_none(client, monkeypatch, answer):
+    monkeypatch.setattr(sleeper, "_kept", {})
+    real = sleeper.people
+    monkeypatch.setattr(sleeper, "people", lambda season: real(season, httpx.MockTransport(lambda request: answer)))
+    response = client.get("/api/fantasy/sleeper-ids")
+    assert (response.status_code, response.json()["detail"]) == (
+        503, "Teams can't be read from Sleeper right now. Try again later.")

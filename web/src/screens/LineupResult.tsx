@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formatPoints, formatResults, gameTime, zone, type PickPlayer, type Scoring } from "../fantasy";
 import { slotInfo, type Call, type Lineup, type Slot } from "../lineup";
 import { ScreenLink } from "../ui/ScreenLink";
@@ -31,15 +32,17 @@ export function totalLabel(lineup: Pick<Lineup, "starters">): string {
 }
 
 interface Props {
+  /** What to change in Sleeper, which also knows who has been started. */
+  changes?: ReactNode;
   lineup: Lineup;
   started: string[];
   onStarted: (id: string, on: boolean, name: string) => void;
 }
 
-export function LineupResult({ lineup, started, onStarted }: Props) {
+export function LineupResult({ changes, lineup, started, onStarted }: Props) {
   const kickoff = [...lineup.starters.map((s) => s.player), ...lineup.bench].find((p) => p?.kickoff)?.kickoff;
-  const row = (player: PickPlayer, slot: Slot | null, absent: boolean) => (
-    <PlayerRow key={player.player_id} player={player} slot={slot} started={started.includes(player.player_id)} absent={absent} />
+  const row = (player: PickPlayer, slot: Slot | null, locked: boolean, absent: boolean) => (
+    <PlayerRow key={player.player_id} player={player} slot={slot} locked={locked} absent={absent} />
   );
   return (
     <section className={`panel ${css.result}`} aria-labelledby="lineup-title">
@@ -49,11 +52,11 @@ export function LineupResult({ lineup, started, onStarted }: Props) {
           <p className={css.total} aria-live="polite"><b>{formatPoints(lineup.total)}</b> <span className="muted">{totalLabel(lineup)}</span></p>
         )}
       </div>
-      <Started lineup={lineup} started={started} onStarted={onStarted} />
+      {changes ?? <Started lineup={lineup} started={started} onStarted={onStarted} />}
       {lineup.notice && <p className={css.caution}>{lineup.notice}</p>}
       <ol className={css.players} aria-label="Starters">
-        {lineup.starters.map(({ slot, player, absent }, i) =>
-          player ? row(player, slot, absent) : (
+        {lineup.starters.map(({ slot, player, locked, absent }, i) =>
+          player ? row(player, slot, locked, absent) : (
             <li key={`${slot}-${i}`} className={css.empty}>
               <SlotName slot={slot} />
               <span className={css.who}><b>Empty</b><span className={css.game}>{whyEmpty(slot, lineup)}</span></span>
@@ -64,7 +67,7 @@ export function LineupResult({ lineup, started, onStarted }: Props) {
       {lineup.bench.length > 0 && (
         <>
           <h3>Bench</h3>
-          <ul className={css.players} data-bench aria-label="Bench">{lineup.bench.map((p) => row(p, null, !lineup.upcoming && p.status === "ok" && p.actual === null))}</ul>
+          <ul className={css.players} data-bench aria-label="Bench">{lineup.bench.map((p) => row(p, null, false, !lineup.upcoming && p.status === "ok" && p.actual === null))}</ul>
         </>
       )}
       {kickoff && <p className={`muted ${css.fine}`}>Kickoffs are in your time ({zone(kickoff)}).</p>}
@@ -99,7 +102,7 @@ function Started({ lineup, started, onStarted }: Props) {
   );
 }
 
-interface RowProps { player: PickPlayer; slot: Slot | null; started: boolean; absent: boolean }
+interface RowProps { player: PickPlayer; slot: Slot | null; locked: boolean; absent: boolean }
 
 /** The narrow column has no room for "Superflex". */
 function SlotName({ slot }: { slot: Slot }) {
@@ -107,11 +110,11 @@ function SlotName({ slot }: { slot: Slot }) {
   return <span className={css.slot}>{label === short ? label : <><span aria-hidden="true">{short}</span><span className="sr-only">{label}</span></>}</span>;
 }
 
-function PlayerRow({ player: p, slot, started, absent }: RowProps) {
+function PlayerRow({ player: p, slot, locked, absent }: RowProps) {
   // The points already say that he didn't play.
   const note = absent && /^(Already played|Did not play)$/.test(p.note ?? "") ? null : statusNote(p);
   return (
-    <li data-unavailable={(p.status !== "ok" && !started) || undefined}>
+    <li data-unavailable={(p.status !== "ok" && !locked) || undefined}>
       {slot ? <SlotName slot={slot} /> : <span className={css.slot}>{p.position}</span>}
       <span className={css.who}>
         <b>{p.player_name}</b>

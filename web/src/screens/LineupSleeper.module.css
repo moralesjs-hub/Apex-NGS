@@ -1,0 +1,54 @@
+.start, .form, .leagues { display: grid; gap: 10px; }
+.start button { justify-self: start; }
+.start p { font-size: 14px; }
+.form { padding: 14px; border-radius: var(--radius-small); background: var(--raised); }
+.form label { display: block; padding-bottom: 6px; font-size: 14px; font-weight: 560; }
+.ask { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask input { flex: 1 1 160px; width: auto; min-width: 0; }
+.ask button { flex: none; }
+.error { padding-left: 12px; border-left: 3px solid var(--bad); overflow-wrap: anywhere; }
+.league {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--panel); color: var(--chalk); font: inherit; text-align: left; cursor: pointer;
+  transition: border-color 0.15s;
+}
+.league:hover { border-color: var(--muted); }
+.league[aria-disabled="true"] { cursor: progress; }
+.league > span:first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.league > span > span { color: var(--muted); font-size: 13px; }
+.go { flex: none; color: var(--muted); font-size: 13px; }
+
+.bar { display: grid; gap: 8px; }
+.barRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.barRow p { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.barRow p span { color: var(--muted); font-size: 13px; }
+.barRow > button { flex: none; }
+.again { padding: 6px 4px; margin: -6px -4px; border: 0; background: none; color: var(--chalk); font: inherit; font-weight: 560; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bar summary { width: fit-content; padding: 4px 0; color: var(--muted); font-size: 14px; cursor: pointer; }
+.bar summary:hover { color: var(--chalk); }
+.bar ul { display: grid; gap: 4px; padding-left: 18px; max-width: 70ch; font-size: 14px; }
+
+.changes { display: grid; gap: 12px; padding: 14px; border-radius: var(--radius-small); background: var(--raised); animation: in 0.25s var(--ease); }
+.changes h3 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; font-size: 16px; }
+.gain { color: var(--offense-bright); font-size: 15px; }
+.changes ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; padding: 0; list-style: none; }
+.changes li { display: grid; gap: 4px; align-content: start; padding: 10px 12px; border-radius: var(--radius-small); background: var(--panel); }
+.changes li p { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+.changes li p[class="muted"] { display: block; padding-left: 52px; font-size: 14px; }
+.word { font-size: 13px; font-weight: 620; color: var(--offense-bright); }
+[data-word="Bench"] .word, [data-word="Bench"] b, .worth { color: var(--muted); }
+[data-word="Bench"] b { font-weight: 480; }
+.worth { font-variant-numeric: tabular-nums; }
+.changes > a { justify-self: start; }
+.changes > .muted, .changes > p:last-child { font-size: 14px; }
+.changes[data-done] svg { vertical-align: -2px; color: var(--offense-bright); }
+@keyframes in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .changes { animation: none; } }
+@media (max-width: 760px) {
+  .start button { justify-self: stretch; min-height: 48px; font-size: 16px; }
+  .ask button, .ask input { min-height: 48px; }
+  /* iOS zooms in on a smaller one. */
+  .ask input { font-size: 16px; }
+  .bar summary { padding-block: 10px; }
+  .again { padding-block: 12px; margin-block: -12px; }
+}

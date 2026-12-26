@@ -42,6 +42,7 @@ const makeHistory = (over: Partial<LineupHistory> = {}): LineupHistory => ({
 let lineup: (body: Record<string, unknown>) => Response;
 let history: () => Response;
 let loaded: boolean;
+let sleeper: (path: string) => Response;
 const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/status") {
     return json({
@@ -50,6 +51,8 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
     });
   }
   if (url === "/api/fantasy/players") return json({ players: all });
+  if (url === "/api/fantasy/sleeper-ids") return json({ players: Object.fromEntries(all.map((p, i) => [String(i + 1), p.player_id])), others: { 50: "K", 51: "WR" } });
+  if (url.startsWith("https://api.sleeper.app/v1")) return sleeper(url.slice(26));
   if (url === "/api/fantasy/lineup") return lineup(JSON.parse(String(init.body)));
   if (url === "/api/fantasy/lineup/history") return history();
   return json({ detail: "Not in this test" }, 404);
@@ -289,6 +292,64 @@ it("shows the lineup first on a phone, and the roster when asked", async () => {
   await user.click(screen.getByRole("button", { name: "See my lineup" }));
   expect(screen.queryByRole("combobox", { name: "Add a player" })).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: /^Your best lineup/ })));
+});
+
+/** Sleeper numbers the players of `all` from 1. */
+const league = (league_id: string, name: string) => ({ league_id, name, total_rosters: 10, roster_positions: ["QB", "RB", "WR", "FLEX", "K", "BN"], scoring_settings: { rec: 0.5, pass_td: 4 } });
+const onSleeper = (leagues: unknown[], team: Record<string, unknown>) => (path: string) =>
+  path === "/user/jaden" ? json({ user_id: "7", display_name: "Jaden" })
+  : path === "/user/7/leagues/nfl/2026" ? json(leagues)
+  : path === "/state/nfl" ? json({ week: 16, leg: 16 })
+  : path.endsWith("/rosters") ? json([{ owner_id: "8", players: ["6"] }, { owner_id: "7", ...team }])
+  : json(null);
+const TEAM = { players: ["1", "2", "4", "5", "7", "50", "DEN"], starters: ["1", "7", "50", "DEN"] };
+async function enter(user: ReturnType<typeof open>, name: string) {
+  const box = screen.queryByLabelText("Your Sleeper username");
+  if (!box) await user.click(await screen.findByRole("button", { name: "Get my team from Sleeper" }));
+  await user.clear(screen.getByLabelText("Your Sleeper username"));
+  await user.type(screen.getByLabelText("Your Sleeper username"), `${name}{Enter}`);
+}
+
+it("loads a team from Sleeper and lists what to change there", async () => {
+  sleeper = onSleeper([league("L1", "Office"), league("L2", "Family")], TEAM);
+  const user = open();
+  await enter(user, "nobody");
+  expect((await screen.findByRole("alert")).textContent).toMatch(/^Sleeper has no user called "nobody"/);
+  await enter(user, "jaden");
+  await user.click(await screen.findByRole("button", { name: /^Family/ }));
+  // Allen starts in both. Jefferson takes the place of Collins.
+  const changes = await screen.findByRole("region", { name: /^1 change to make in Sleeper/ });
+  expect(within(changes).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["StartJustin Jefferson18.2BenchNico Collins17.0"]);
+  expect(changes.textContent).toContain("+1.2 projected");
+  expect(within(changes).getByRole("link", { name: /^Open Sleeper/ }).getAttribute("href")).toBe("https://sleeper.com/leagues/L2");
+});
+
+it("keeps the Sleeper team fresh, but not over a roster that was changed here", async () => {
+  sleeper = onSleeper([league("L1", "Office")], TEAM);
+  const user = open();
+  // The only league needs no choosing.
+  await enter(user, "jaden");
+  await title();
+  expect(url.get("roster")).toBe("10001.10007.10002.10004.10005");
+  expect(url.get("scoring")).toBe("half");
+  expect(url.get("slots")).toBe("1-1-1-0-1-0");
+  expect(sent().at(-1).started).toEqual([id(10001), id(10007)]);
+  expect(screen.queryByRole("button", { name: /^I started/ })).toBeNull();
+
+  sleeper = onSleeper([], { ...TEAM, players: [...TEAM.players, "3"] });
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(url.get("roster")).toBe("10001.10007.10002.10004.10005.10003"));
+
+  await user.click(screen.getByRole("button", { name: "Remove Chase Brown" }));
+  expect(await screen.findByText(/^You changed this roster here/)).toBeTruthy();
+  expect(screen.queryByText(/in Sleeper$/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Use my Sleeper team" }));
+  await waitFor(() => expect(url.get("roster")).toContain("10003"));
+
+  sleeper = () => { throw new TypeError("offline"); };
+  await user.click(await screen.findByRole("button", { name: "Check again" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/^Sleeper can't be reached/);
+  await title();
 });
 
 it("grades itself on the roster, in a chart and a table", async () => {

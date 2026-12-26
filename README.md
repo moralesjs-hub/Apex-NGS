@@ -109,6 +109,8 @@ Data: [nflverse](https://github.com/nflverse/nflverse-data) and [ffopportunity](
 
 Enter a roster of up to 25 players and the slots of your league, and the page fills in the best legal lineup for the week, with reasons for the closest calls. It uses the start/sit projections, no AI, and saves nothing on the server.
 
+**From Sleeper.** Type a Sleeper username and choose a league. The page reads the team, the lineup spots and the scoring, locks in starters whose games have begun, and lists the changes to make in Sleeper. The browser asks [Sleeper's public API](https://docs.sleeper.com/) directly, so no username or password reaches this server; `/api/fantasy/sleeper-ids` only translates player ids. Sleeper's API is free for non-commercial use, and it can't change a lineup.
+
 **From a screenshot.** Players can be typed, pasted or read from a screenshot of a fantasy app. Reading happens in the browser with [Tesseract.js](https://github.com/naptha/tesseract.js) and the picture isn't uploaded. The reader is about 7 MB, comes from this site, and is only downloaded when someone uses it.
 
 - Players who are on a bye, ruled out or already playing are never put in. Players who haven't been playing lately only start if nobody else fits.

@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from src.api import limits
 from src.db.models import FantasyFormula, FantasyPlayer
 from src.db.session import get_db
-from src.fantasy import chat, lineup, lookups, picks
+from src.fantasy import chat, lineup, lookups, picks, sleeper
 from src.fantasy.scoring import Scoring
 
 logger = logging.getLogger(__name__)
@@ -220,6 +220,23 @@ def get_players(db: Session = Depends(get_db), now: datetime = Depends(get_now))
             }
             for player in players
         ]
+    }
+
+
+@router.get("/sleeper-ids")
+def get_sleeper_ids(response: Response, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
+    """For reading a team from Sleeper: our id for each player we cover, and the position of everyone else."""
+    season, _ = picks.current_week(db, now)
+    covered = set(db.scalars(select(FantasyPlayer.player_id).where(FantasyPlayer.last_season >= season - 1)))
+    try:
+        people = sleeper.people(season)
+    except sleeper.Unavailable as error:
+        raise HTTPException(status_code=503, detail="Teams can't be read from Sleeper right now. Try again later.") from error
+    response.headers["Cache-Control"] = "public, max-age=3600, s-maxage=3600"
+    return {
+        "season": season,
+        "players": {number: who["player_id"] for number, who in people.items() if who["player_id"] in covered},
+        "others": {number: who["position"] for number, who in people.items() if who["player_id"] not in covered},
     }
 
 

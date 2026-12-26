@@ -27,6 +27,8 @@ interface Props {
   roster: string[];
   /** What the last change was, and how to take it back. */
   undo: { text: string; run: () => void } | null;
+  /** Reads a team from Sleeper. */
+  sleeper: ReactNode;
   /** The league's lineup spots, which belong to the roster. */
   spots: ReactNode;
   /** `said` is for screen readers, and `undo` for a change that can be taken back. */
@@ -36,7 +38,7 @@ interface Props {
   onDone: () => void;
 }
 
-export function LineupRoster({ all, roster, undo, spots, onChange, onExample, onDone }: Props) {
+export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onExample, onDone }: Props) {
   const root = useRef<HTMLElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
   const pasteButton = useRef<HTMLButtonElement>(null);
@@ -83,6 +85,7 @@ export function LineupRoster({ all, roster, undo, spots, onChange, onExample, on
         <h2 id="roster-title" tabIndex={-1}>{roster.length === 0 ? "Add your players" : "Your roster"}</h2>
         {roster.length > 0 && <span className="muted">{countPlayers(roster.length)}</span>}
       </div>
+      {sleeper}
       <Screenshots all={all} roster={roster} onChange={onChange} />
       {full ? (
         <p className="muted">That's the most this page can take. Remove someone to add another player.</p>
@@ -216,11 +219,11 @@ function Screenshots({ all, roster, onChange }: Pick<Props, "all" | "roster" | "
           void read(files);
         }}
       />
-      <button ref={button} type="button" className={`button ${roster.length === 0 ? "primary" : ""}`} aria-disabled={busy || undefined} onClick={() => { if (!busy) file.current?.click(); }}>
+      <button ref={button} type="button" className="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) file.current?.click(); }}>
         {busy ? `Reading, ${Math.round(reading.share * 100)}%` : "Add from a screenshot"}
       </button>
       {roster.length === 0 && !reading && (
-        <p className="muted">Take a screenshot of your team in your fantasy app and choose it here. It's read on your device and never uploaded.</p>
+        <p className="muted">For any other app. The screenshot is read on your device and never uploaded.</p>
       )}
       <div role="status" className={css.pasted}>
         {reading?.state === "failed" && <p>That picture couldn't be read. Check your connection and try again, or type the names below.</p>}

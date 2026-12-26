@@ -6,16 +6,21 @@ import {
   countPlayers, describeSlots, exampleRoster, MAX_ROSTER, readRoster, readSaved, readSlots, readStored, sameRoster, save, slotInfo,
   slotsParam, spotsFilled, SLOTS, useLineup, useLineupHistory, USUAL_SLOTS, writeRoster, writeSlots, type Saved,
 } from "../lineup";
+import { changesFor, loadTeam, readSynced, saveSynced, type SleeperLeague, type SleeperUser, type Synced } from "../sleeper";
 import { useAddressNow, useUrlState } from "../state";
 import { Message } from "../ui/Message";
 import { LineupHistoryCard } from "./LineupHistory";
 import { LineupCalls, LineupResult } from "./LineupResult";
 import { LineupRoster, LineupSpots, useWide } from "./LineupRoster";
+import { SleeperBar, SleeperChanges, SleeperForm } from "./LineupSleeper";
 import { askedFor, DataFooter, isStatus, NotLoaded, Settings, WeekNotice } from "./StartSitShared";
 import css from "./Lineup.module.css";
 
 /** How much of the lineup has to be filled before replaying the season says anything. */
 const MOST = 2 / 3;
+
+/** Sleeper itself answers from a copy that can be a minute old. */
+const RECHECK_AFTER = 45_000;
 
 interface State extends Saved { started: string[] }
 
@@ -37,9 +42,15 @@ export function Lineup() {
   const players = useFantasyPlayers();
 
   const [saved, setSaved] = useState(readSaved);
-  const { linked, roster, slots, started } = readState(get, saved);
+  const { linked, roster, slots, started: marked } = readState(get, saved);
+  const [synced, setSynced] = useState(readSynced);
   const scoring = readScoring(get("scoring"));
   const { week, askedWeek, unknown } = askedFor(get("week"), status.data);
+
+  /** Once the visitor changes the roster here, it is no longer the one in Sleeper. */
+  const inSync = synced !== null && sameRoster(roster, synced.roster);
+  // Sleeper's starters are for its current week. Those whose games have begun are then locked without asking.
+  const started = inSync && synced.week === (week ?? status.data?.week) ? synced.starters : marked;
 
   const lineup = useLineup(roster, slots, started, week, scoring);
   const fresh = lineup.data && !lineup.isPlaceholderData ? lineup.data : null;
@@ -73,6 +84,10 @@ export function Lineup() {
     if (!wide) window.scrollTo({ top: 0 });
     setTurnTo(null);
   });
+  function editRoster() {
+    setEditing(true);
+    setTurnTo("roster");
+  }
   function finishRoster() {
     setEditing(false);
     setTurnTo("lineup");
@@ -178,6 +193,72 @@ export function Lineup() {
     setSaid(on ? `${name} is locked in.` : `${name} is no longer locked in.`);
   }
 
+  function applyTeam(next: Synced) {
+    setSynced(next);
+    saveSynced(next);
+  }
+
+  /** Loads a team the visitor has chosen, with the spots and scoring of its league. */
+  async function importTeam(user: SleeperUser, league: SleeperLeague) {
+    const team = await loadTeam(user, league);
+    const before = now();
+    applyTeam({ ...team, user, league, at: Date.now() });
+    change({ roster: team.roster, slots: league.slots, started: [] });
+    rememberScoring(league.scoring);
+    set({ scoring: league.scoring, week: null });
+    setUndo(before.roster.length > 0 && !sameRoster(before.roster, team.roster) ? {
+      text: `Replaced your roster with ${league.name}.`,
+      run: () => { change(before); setUndo(null); setSaid("Your earlier roster is back."); },
+    } : null);
+    setSaid(`${countPlayers(team.roster.length)} loaded from ${league.name}.`);
+    finishRoster();
+  }
+
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const checkingNow = useRef(false);
+  /** Reads the same team again. Without being asked, it never replaces a roster that was changed here. */
+  async function checkSleeper(asked: boolean) {
+    if (!synced || checkingNow.current) return;
+    checkingNow.current = true;
+    setChecking(true);
+    try {
+      const team = await loadTeam(synced.user, synced.league);
+      takeTeam({ ...synced, ...team, at: Date.now() }, asked);
+      setCheckError(null);
+    } catch (error) {
+      // What was read earlier is still on screen, with its time.
+      if (asked) setCheckError(error instanceof Error ? error.message : "Sleeper didn't answer. Try again.");
+    } finally {
+      checkingNow.current = false;
+      setChecking(false);
+    }
+  }
+  const takeTeam = useEffectEvent((next: Synced, asked: boolean) => {
+    if (!synced || synced.league.league_id !== next.league.league_id) return;
+    const current = now();
+    if (!asked && !sameRoster(current.roster, synced.roster)) return;
+    applyTeam(next);
+    if (!sameRoster(current.roster, next.roster)) {
+      change({ ...current, roster: next.roster });
+      setUndo(null);
+    }
+    if (asked) setSaid("Checked Sleeper.");
+  });
+
+  // Someone who changes the lineup in Sleeper and comes back here sees it without asking.
+  const onReturn = useEffectEvent(() => {
+    if (inSync && document.visibilityState === "visible" && Date.now() - synced.at > RECHECK_AFTER) void checkSleeper(false);
+  });
+  const ready = status.data !== undefined;
+  useEffect(() => {
+    if (!ready) return;
+    onReturn();
+    const listen = () => onReturn();
+    document.addEventListener("visibilitychange", listen);
+    return () => document.removeEventListener("visibilitychange", listen);
+  }, [ready]);
+
   const queries = [status, players, lineup];
   if (status.data?.loaded === false || queries.some((q) => q.data === undefined && isStatus(q.error, 503))) {
     return (
@@ -190,6 +271,9 @@ export function Lineup() {
 
   const isExample = players.data !== undefined && roster.length > 0 && sameRoster(roster, exampleRoster(players.data));
   const foreign = roster.length > 0 && saved.roster.length > 0 && !sameRoster(roster, saved.roster);
+
+  const season = status.data?.season;
+  const sleeperForm = season ? <SleeperForm key={synced?.league.league_id} season={season} synced={synced} first={roster.length === 0} onImport={importTeam} /> : null;
 
   const spotsEditor = (
     <LineupSpots
@@ -211,6 +295,7 @@ export function Lineup() {
     />
   );
 
+  const changes = inSync && lineup.data ? changesFor(lineup.data, synced) : null;
   let answer: ReactNode = null;
   if (roster.length === 0) {
     // The first step stands alone.
@@ -225,7 +310,12 @@ export function Lineup() {
         )}
         {/* While another lineup loads this is still the last one, so it can't be used. */}
         <div className={css.answer} inert={lineup.isPlaceholderData}>
-          <LineupResult lineup={lineup.data} started={started} onStarted={markStarted} />
+          <LineupResult
+            lineup={lineup.data}
+            started={started}
+            onStarted={markStarted}
+            changes={changes && synced ? <SleeperChanges lineup={lineup.data} team={synced} changes={changes} /> : undefined}
+          />
           <LineupCalls lineup={lineup.data} scoring={lineup.data.scoring} />
         </div>
       </div>
@@ -288,10 +378,13 @@ export function Lineup() {
           )}
         </div>
       )}
-      {!rosterOpen && (
+      {synced && roster.length > 0 && !foreign && (
+        <SleeperBar synced={synced} inSync={inSync} checking={checking} error={checkError} onCheck={() => void checkSleeper(true)} onEdit={rosterOpen ? undefined : editRoster} />
+      )}
+      {!rosterOpen && (!inSync || foreign) && (
         <div className={css.bar}>
           <p><b>{countPlayers(roster.length)}</b> <span className="muted">{describeSlots(slots)}</span></p>
-          <button type="button" className="button" onClick={() => { setEditing(true); setTurnTo("roster"); }}>Edit roster</button>
+          <button type="button" className="button" onClick={editRoster}>Edit roster</button>
         </div>
       )}
       <div className={css.layout} data-alone={roster.length === 0 || undefined}>
@@ -301,6 +394,7 @@ export function Lineup() {
               all={players.data}
               roster={roster}
               undo={undo}
+              sleeper={sleeperForm}
               spots={spotsEditor}
               onChange={changeRoster}
               onExample={showExample}
