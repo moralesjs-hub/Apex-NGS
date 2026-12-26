@@ -20,6 +20,15 @@ EMBEDDING_TIME = 8.0
 NO_COMPARISON = """These are all the numbers there are. No league averages, rankings or results against single coverages are
 given, so don't claim any, and don't compare him with the league. Give each number the meaning stated above."""
 
+# How the texts that no AI wrote begin: the ones made for the search index, and the templates below.
+INDEX_TEXT = "Tactical Scouting Profile:"
+TEMPLATE_NOTE = "*(Synthesized via"
+
+
+def is_built_in(report: str) -> bool:
+    """True for a text made by this site's own rules, false for one that Gemini wrote."""
+    return report.startswith(INDEX_TEXT) or TEMPLATE_NOTE in report
+
 
 class ScoutingAgent:
     def __init__(self, api_key: Optional[str] = None, transport: Optional[httpx.BaseTransport] = None):

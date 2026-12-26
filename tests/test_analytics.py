@@ -1,8 +1,9 @@
 """Expected values are worked out by hand from the documented formulas."""
 import pytest
 
-from src.analytics.matchups import simulate_coverage_matchups
+from src.analytics.matchups import ESTIMATE_NOTE, simulate_coverage_matchups
 from src.analytics.metrics import calculate_qb_pressure_profile, calculate_receiver_efficiency
+from src.services import pdf_report
 
 
 def test_receiver_formulas(db, add_receiver):
@@ -97,3 +98,20 @@ def test_matchup_covers_low_volume_receiver(db, add_receiver):
 
 def test_matchup_unknown_player(db):
     assert simulate_coverage_matchups("nobody", db) == {"error": "Player not found"}
+
+
+def test_matchups_say_that_they_are_estimates(db, add_receiver):
+    add_receiver("a")
+    assert simulate_coverage_matchups("a", db)["note"] == ESTIMATE_NOTE
+
+
+def test_the_pdf_says_that_win_rates_are_estimates(db, add_receiver, monkeypatch):
+    add_receiver("a")
+    texts = []
+    real = pdf_report.Paragraph
+    monkeypatch.setattr(pdf_report, "Paragraph", lambda text, style: texts.append(text) or real(text, style))
+
+    pdf_report.generate_scouting_pdf({}, simulate_coverage_matchups("a", db)["schemes"], "")
+
+    assert ESTIMATE_NOTE in texts
+    assert "Est. Win Rate" in texts and "Win Rate" not in texts

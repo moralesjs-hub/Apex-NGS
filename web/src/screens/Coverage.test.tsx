@@ -109,3 +109,10 @@ it("shows a change that matches the rounded figures", () => {
   expect(changeFromBaseline(2.5, 3)).toBe("−0.5");
   expect(changeFromBaseline(3.01, 2.98)).toBe("no change");
 });
+
+it("labels win rates as estimates", async () => {
+  show("/coverage?wr=a&cov=2");
+  expect(await screen.findByRole("radio", { name: /Estimated win rate \d+ percent/, checked: true })).toBeTruthy();
+  expect(screen.getByText("Estimated win rate")).toBeTruthy();
+  expect(screen.getByText(/hand-written rules.*not measured results/)).toBeTruthy();
+});

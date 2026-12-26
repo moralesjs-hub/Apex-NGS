@@ -1,13 +1,13 @@
 import logging
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from src.agents.gemini import FALLBACK_MODEL, PRIMARY_MODEL
-from src.agents.scouting_writer import ScoutingAgent
+from src.agents.scouting_writer import ScoutingAgent, is_built_in
 from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
@@ -18,7 +18,7 @@ from src.analytics.metrics import (
     find_weekly_trend,
     latest_season,
 )
-from src.api import fantasy, limits
+from src.api import fantasy, limits, refresh
 from src.api.web import mount_web
 from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
@@ -65,12 +65,71 @@ class DossierResponse(BaseModel):
     position_type: str
     dossier: str
     indexed: bool
+    can_rewrite: bool
 
 
 class SearchQuery(BaseModel):
     query: str
     limit: int = 5
     season: Optional[int] = None
+
+
+def saved_report(db: Session, player_id: str, season: Optional[int]) -> Optional[ScoutingDossier]:
+    return (
+        db.query(ScoutingDossier)
+        .filter(ScoutingDossier.player_id == str(player_id), ScoutingDossier.season == season)
+        .first()
+    )
+
+
+def can_rewrite(saved: Optional[ScoutingDossier], agent: ScoutingAgent, request: Request) -> bool:
+    """Only the owner may replace a report. Visitors may have a text that no AI wrote replaced by an AI report."""
+    return saved is None or limits.is_owner(request) or (has_key(agent) and is_built_in(saved.dossier_text))
+
+
+def write_report(
+    db: Session, request: Request, matched: Dict[str, Any], position_type: str, generate: Callable[[ScoutingAgent], str]
+) -> DossierResponse:
+    """Writes and saves a report, or returns the saved one, free of charge, if this visitor may not replace it."""
+    player_id, season = matched["player_id"], matched["season"]
+    agent = get_agent()
+    saved = saved_report(db, player_id, season)
+
+    if can_rewrite(saved, agent, request):
+        with paid(agent, db, request):
+            text = generate(agent)
+            vector = agent.embed_text(text)
+
+        # Writing can take a minute, so someone else may have saved a report since.
+        saved = saved_report(db, player_id, season)
+        if can_rewrite(saved, agent, request):
+            if saved and is_built_in(text) and (has_key(agent) or not is_built_in(saved.dossier_text)):
+                raise HTTPException(
+                    status_code=503, detail="The AI couldn't write a new report right now, so the saved report was kept."
+                )
+            if not vector and saved:
+                vector = saved.embedding  # made from an older text on the same player, which beats not being found
+            db.query(ScoutingDossier).filter(
+                ScoutingDossier.player_id == player_id, ScoutingDossier.season == season
+            ).delete()
+            saved = ScoutingDossier(
+                player_id=player_id,
+                player_name=matched["player_name"],
+                season=season,
+                dossier_text=text,
+                embedding=vector if vector is not None and len(vector) else None,
+            )
+            db.add(saved)
+            db.commit()
+
+    return DossierResponse(
+        player_id=player_id,
+        player_name=matched["player_name"],
+        position_type=position_type,
+        dossier=saved.dossier_text,
+        indexed=saved.embedding is not None,
+        can_rewrite=can_rewrite(saved, agent, request),
+    )
 
 
 @app.get("/health")
@@ -180,7 +239,7 @@ def get_player_trend(player_id: str, season: Optional[int] = None, db: Session =
 
 @app.get("/api/analytics/matchup-simulation/{player_id}")
 def get_matchup_simulation(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
-    """Simulates coverage scheme matchup metrics for a receiver."""
+    """Rule-based estimates for a receiver against each coverage, not measured results."""
     simulation = simulate_coverage_matchups(player_id=player_id, db=db, season=season)
     if "error" in simulation:
         raise HTTPException(status_code=404, detail=simulation["error"])
@@ -213,11 +272,7 @@ def export_scouting_packet_pdf(player_id: str, request: Request, season: Optiona
         }
 
     sim_res = simulate_coverage_matchups(player_id=player_id, db=db, season=season)
-    dossier_record = (
-        db.query(ScoutingDossier)
-        .filter(ScoutingDossier.player_id == str(player_id), ScoutingDossier.season == matched["season"])
-        .first()
-    )
+    dossier_record = saved_report(db, player_id, matched["season"])
 
     if dossier_record and dossier_record.dossier_text:
         dossier_text = dossier_record.dossier_text
@@ -243,19 +298,16 @@ def export_scouting_packet_pdf(player_id: str, request: Request, season: Optiona
 
 
 @app.get("/api/scout/dossier/{player_id}")
-def get_saved_dossier(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+def get_saved_dossier(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     """The dossier already saved for a player, without generating one. `dossier` is null if there is none."""
     season = season if season is not None else latest_season(db)
-    saved = (
-        db.query(ScoutingDossier)
-        .filter(ScoutingDossier.player_id == player_id, ScoutingDossier.season == season)
-        .first()
-    )
+    saved = saved_report(db, player_id, season)
     return {
         "player_id": player_id,
         "season": season,
         "dossier": saved.dossier_text if saved else None,
         "indexed": saved is not None and saved.embedding is not None,
+        "can_rewrite": can_rewrite(saved, get_agent(), request),
     }
 
 
@@ -285,32 +337,9 @@ def scout_receiver(player_id: str, request: Request, season: Optional[int] = Non
             "targets": int(record.targets or 0),
         }
 
-    agent = get_agent()
-    with paid(agent, db, request):
-        dossier_text = agent.generate_receiver_dossier(
-            player_name=matched["player_name"], metrics=matched
-        )
-        vector = agent.embed_text(dossier_text)
-
-    db.query(ScoutingDossier).filter(
-        ScoutingDossier.player_id == matched["player_id"], ScoutingDossier.season == matched["season"]
-    ).delete()
-    saved = ScoutingDossier(
-        player_id=matched["player_id"],
-        player_name=matched["player_name"],
-        season=matched["season"],
-        dossier_text=dossier_text,
-        embedding=vector if vector else None,
-    )
-    db.add(saved)
-    db.commit()
-
-    return DossierResponse(
-        player_id=matched["player_id"],
-        player_name=matched["player_name"],
-        position_type="WR/TE",
-        dossier=dossier_text,
-        indexed=bool(vector),
+    return write_report(
+        db, request, matched, "WR/TE",
+        lambda agent: agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched),
     )
 
 
@@ -336,32 +365,9 @@ def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db:
             ),
         }
 
-    agent = get_agent()
-    with paid(agent, db, request):
-        dossier_text = agent.generate_qb_pressure_dossier(
-            player_name=matched["player_name"], metrics=matched
-        )
-        vector = agent.embed_text(dossier_text)
-
-    db.query(ScoutingDossier).filter(
-        ScoutingDossier.player_id == matched["player_id"], ScoutingDossier.season == matched["season"]
-    ).delete()
-    saved = ScoutingDossier(
-        player_id=matched["player_id"],
-        player_name=matched["player_name"],
-        season=matched["season"],
-        dossier_text=dossier_text,
-        embedding=vector if vector else None,
-    )
-    db.add(saved)
-    db.commit()
-
-    return DossierResponse(
-        player_id=matched["player_id"],
-        player_name=matched["player_name"],
-        position_type="QB",
-        dossier=dossier_text,
-        indexed=bool(vector),
+    return write_report(
+        db, request, matched, "QB",
+        lambda agent: agent.generate_qb_pressure_dossier(player_name=matched["player_name"], metrics=matched),
     )
 
 
@@ -484,6 +490,7 @@ def semantic_search(payload: SearchQuery, request: Request, db: Session = Depend
 
 
 app.include_router(fantasy.router)
+app.include_router(refresh.router)
 
 # Last, because it adds a catch-all route.
 mount_web(app)

@@ -7,3 +7,5 @@ __pycache__/
 .gitignore
 web/node_modules/
 web/dist/
+
+.vercel/

@@ -78,7 +78,9 @@ def test_built_web_app_is_served_without_hiding_the_api(tmp_path):
 
     assert client.get("/").text == "web app"
     assert client.get("/compare").text == "web app"
-    assert client.get("/assets/app.js").text == "js"
+    script = client.get("/assets/app.js")
+    assert script.text == "js" and "immutable" in script.headers["cache-control"]
+    assert "immutable" not in client.get("/").headers["cache-control"]
     assert client.get("/api/thing").json() == "thing"
     assert client.get("/api/unknown").status_code == 404
 

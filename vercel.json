@@ -1,20 +1,19 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "services": {
-    "web": {
-      "root": "web/",
-      "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
-    },
-    "api": {
-      "root": ".",
-      "entrypoint": "src.api.main:app"
+  "framework": "fastapi",
+  "buildCommand": "cd web && npm ci && npm run build",
+  "functions": {
+    "index.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{web/node_modules/**,web/src/**,tests/**,docs/**,.github/**,.vscode/**}"
     }
   },
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": { "service": "api" } },
-    { "source": "/health", "destination": { "service": "api" } },
-    { "source": "/docs", "destination": { "service": "api" } },
-    { "source": "/openapi.json", "destination": { "service": "api" } },
-    { "source": "/(.*)", "destination": { "service": "web" } }
-  ]
+  "schedules": {
+    "refresh-data": {
+      "schedule": "0 6,12,18 * * *",
+      "timezone": "America/New_York",
+      "path": "/api/cron/refresh",
+      "requestMethod": "GET"
+    }
+  }
 }

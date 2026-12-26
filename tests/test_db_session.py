@@ -37,3 +37,10 @@ def test_engine_uses_database_url_from_environment(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "db.example.test"
+
+
+def test_the_short_postgres_scheme_works(tmp_path):
+    result = load_session_module(tmp_path, "postgres://user:pw@db.example.test/app")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "db.example.test"

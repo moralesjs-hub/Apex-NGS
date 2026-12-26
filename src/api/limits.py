@@ -59,6 +59,11 @@ def _setting(name: str, default: int) -> int:
         return default
 
 
+def _proxies() -> int:
+    """How many proxies to trust. Vercel is always one: it replaces whatever X-Forwarded-For the visitor sent."""
+    return _setting("TRUSTED_PROXIES", 1 if os.getenv("VERCEL") else 0)
+
+
 def limit(kind: Kind) -> int:
     return _setting(*PER_VISITOR[kind])
 
@@ -89,7 +94,7 @@ def _hops(request: Request) -> list:
 def client_address(request: Request) -> str:
     """The visitor's address, with IPv6 cut to the /64 that one household or server gets."""
     host = request.client.host if request.client else ""
-    proxies = _setting("TRUSTED_PROXIES", 0)
+    proxies = _proxies()
     if proxies:
         # Each proxy appends the address it saw. Anything further left was typed by the visitor.
         hops = _hops(request)
@@ -128,7 +133,7 @@ def from_this_network(request: Request) -> bool:
     proxies replace it. A public site has to set ADMIN_TOKEN.
     """
     hops = _hops(request)
-    if len(hops) < _setting("TRUSTED_PROXIES", 0) or {"forwarded", "x-real-ip"} & set(request.headers):
+    if len(hops) < _proxies() or {"forwarded", "x-real-ip"} & set(request.headers):
         return False
     peer = request.client.host if request.client else ""
     if not all(_is_local(_parse_address(address)) for address in [peer, *hops]):
@@ -166,15 +171,19 @@ def own_pages_only(request: Request) -> None:
         )
 
 
-def owner_only(request: Request) -> None:
-    """Lets in whoever sends ADMIN_TOKEN. Without one set, only this computer and its private network."""
+def is_owner(request: Request) -> bool:
+    """True for whoever sends ADMIN_TOKEN. Without one set, for this computer and its private network."""
     token = os.getenv("ADMIN_TOKEN", "").strip()
     if token:
-        if hmac.compare_digest(request.headers.get("x-admin-token", "").encode(), token.encode()):
-            return
-        detail = "Only the site's owner can do this. Send the ADMIN_TOKEN setting in an X-Admin-Token header."
-    elif from_this_network(request):
+        return hmac.compare_digest(request.headers.get("x-admin-token", "").encode(), token.encode())
+    return from_this_network(request)
+
+
+def owner_only(request: Request) -> None:
+    if is_owner(request):
         return
+    if os.getenv("ADMIN_TOKEN", "").strip():
+        detail = "Only the site's owner can do this. Send the ADMIN_TOKEN setting in an X-Admin-Token header."
     else:
         detail = (
             "This only works from the computer or private network the site runs on. To allow it from elsewhere, set "

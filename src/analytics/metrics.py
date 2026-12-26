@@ -1,5 +1,4 @@
 from typing import Any, Dict, List, Optional, Type, Union
-import polars as pl
 from sqlalchemy.orm import Session
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
 
@@ -92,19 +91,11 @@ def calculate_receiver_efficiency(
         for m in records
     ]
 
-    df = pl.DataFrame(data)
-
-    df_calc = df.with_columns(
-        (
-            (pl.col("separation") / (pl.col("cushion") + 0.1))
-            * (1.0 + (pl.col("air_yards") / 10.0))
-        ).round(3).alias("route_separation_index"),
-        (
-            pl.col("separation") - pl.col("cushion")
-        ).round(3).alias("cushion_delta"),
-    )
-
-    return df_calc.to_dicts()
+    for row in data:
+        openness = row["separation"] / (row["cushion"] + 0.1)
+        row["route_separation_index"] = round(openness * (1.0 + row["air_yards"] / 10.0), 3)
+        row["cushion_delta"] = round(row["separation"] - row["cushion"], 3)
+    return data
 
 
 def calculate_qb_pressure_profile(
@@ -140,12 +131,6 @@ def calculate_qb_pressure_profile(
         for m in records
     ]
 
-    df = pl.DataFrame(data)
-
-    df_calc = df.with_columns(
-        (
-            (pl.col("time_to_throw") * (pl.col("aggressiveness") / 10.0))
-        ).round(3).alias("pressure_risk_index")
-    )
-
-    return df_calc.to_dicts()
+    for row in data:
+        row["pressure_risk_index"] = round(row["time_to_throw"] * (row["aggressiveness"] / 10.0), 3)
+    return data

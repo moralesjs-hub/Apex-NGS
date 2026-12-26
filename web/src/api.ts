@@ -62,8 +62,9 @@ export interface Matchup extends Player {
 export interface ReceiverWeek { week: number; targets: number; separation: number | null; cushion: number | null }
 export interface QuarterbackWeek { week: number; attempts: number; time_to_throw: number | null; passer_rating: number | null }
 
-export interface SavedDossier { player_id: string; season: number; dossier: string | null; indexed: boolean }
-export interface GeneratedDossier { player_id: string; player_name: string; position_type: string; dossier: string; indexed: boolean }
+/** `can_rewrite` is false when a report is saved and this visitor may not replace it. */
+export interface SavedDossier { player_id: string; season: number; dossier: string | null; indexed: boolean; can_rewrite: boolean }
+export interface GeneratedDossier { player_id: string; player_name: string; position_type: string; dossier: string; indexed: boolean; can_rewrite: boolean }
 
 export interface SearchMatch { player_id: string; player_name: string; season: number; dossier: string; similarity_score: number }
 export interface SearchResponse { results: SearchMatch[]; total_indexed: number }
