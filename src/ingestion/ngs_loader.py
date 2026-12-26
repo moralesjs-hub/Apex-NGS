@@ -1,8 +1,13 @@
+import argparse
+from typing import List, Optional, Sequence
 import nfl_data_py as nfl
 import pandas as pd
 from sqlalchemy.orm import Session
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.db.session import SessionLocal, init_db
+
+# Add a year here once nflverse publishes it, or pass seasons on the command line.
+DEFAULT_SEASONS = (2024, 2025, 2026)
 
 
 def safe_float(val, default=0.0):
@@ -23,7 +28,7 @@ def safe_int(val, default=0):
         return default
 
 
-def ingest_receiving_ngs(season: int = 2024, db: Session = None):
+def ingest_receiving_ngs(season: int, db: Session = None):
     close_session = False
     if db is None:
         db = SessionLocal()
@@ -77,7 +82,7 @@ def ingest_receiving_ngs(season: int = 2024, db: Session = None):
             db.close()
 
 
-def ingest_passing_ngs(season: int = 2024, db: Session = None):
+def ingest_passing_ngs(season: int, db: Session = None):
     close_session = False
     if db is None:
         db = SessionLocal()
@@ -131,8 +136,21 @@ def ingest_passing_ngs(season: int = 2024, db: Session = None):
             db.close()
 
 
+def ingest_seasons(seasons: Sequence[int] = DEFAULT_SEASONS, db: Optional[Session] = None) -> None:
+    """Loads receiving and passing data, replacing each season's existing rows."""
+    for season in seasons:
+        ingest_receiving_ngs(season, db=db)
+        ingest_passing_ngs(season, db=db)
+
+
+def parse_seasons(argv: Optional[Sequence[str]] = None) -> List[int]:
+    parser = argparse.ArgumentParser(description="Load Next Gen Stats seasons from nflverse.")
+    parser.add_argument("seasons", nargs="*", type=int, help="seasons to load, e.g. 2025 2026")
+    return parser.parse_args(argv).seasons or list(DEFAULT_SEASONS)
+
+
 if __name__ == "__main__":
+    selected_seasons = parse_seasons()
     init_db()
-    ingest_receiving_ngs(2024)
-    ingest_passing_ngs(2024)
+    ingest_seasons(selected_seasons)
     print("Ingestion pipeline finished successfully!", flush=True)

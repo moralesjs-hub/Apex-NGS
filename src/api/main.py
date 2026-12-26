@@ -7,8 +7,11 @@ from sqlalchemy.orm import Session
 from src.agents.scouting_writer import ScoutingAgent
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
+    available_seasons,
     calculate_qb_pressure_profile,
     calculate_receiver_efficiency,
+    find_player_record,
+    latest_season,
 )
 from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
@@ -44,6 +47,7 @@ class DossierResponse(BaseModel):
 class SearchQuery(BaseModel):
     query: str
     limit: int = 5
+    season: Optional[int] = None
 
 
 @app.get("/health")
@@ -51,22 +55,31 @@ def health_check():
     return {"status": "online", "system": "Apex-NGS Core"}
 
 
+@app.get("/api/analytics/seasons")
+def get_seasons(db: Session = Depends(get_db)):
+    """Lists loaded seasons, newest first. Other endpoints use the default when no season is given."""
+    seasons = available_seasons(db)
+    return {"seasons": seasons, "default": seasons[0] if seasons else None}
+
+
 @app.get("/api/analytics/receivers")
-def get_receivers(min_targets: int = 15, db: Session = Depends(get_db)):
-    results = calculate_receiver_efficiency(db=db, min_targets=min_targets)
-    return {"count": len(results), "data": results}
+def get_receivers(min_targets: int = 15, season: Optional[int] = None, db: Session = Depends(get_db)):
+    season = season if season is not None else latest_season(db)
+    results = calculate_receiver_efficiency(db=db, min_targets=min_targets, season=season)
+    return {"season": season, "count": len(results), "data": results}
 
 
 @app.get("/api/analytics/qbs")
-def get_qbs(min_attempts: int = 20, db: Session = Depends(get_db)):
-    results = calculate_qb_pressure_profile(db=db, min_attempts=min_attempts)
-    return {"count": len(results), "data": results}
+def get_qbs(min_attempts: int = 20, season: Optional[int] = None, db: Session = Depends(get_db)):
+    season = season if season is not None else latest_season(db)
+    results = calculate_qb_pressure_profile(db=db, min_attempts=min_attempts, season=season)
+    return {"season": season, "count": len(results), "data": results}
 
 
 @app.get("/api/analytics/player-percentiles/{player_id}")
-def get_player_percentiles(player_id: str, db: Session = Depends(get_db)):
+def get_player_percentiles(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Computes percentile rankings across position cohort (WR or QB)."""
-    receivers = calculate_receiver_efficiency(db=db, min_targets=15)
+    receivers = calculate_receiver_efficiency(db=db, min_targets=15, season=season)
     matched_rec = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
 
     if matched_rec:
@@ -90,7 +103,7 @@ def get_player_percentiles(player_id: str, db: Session = Depends(get_db)):
             "raw": matched_rec,
         }
 
-    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20)
+    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20, season=season)
     matched_qb = next((q for q in qbs if str(q["player_id"]) == str(player_id)), None)
 
     if matched_qb:
@@ -118,30 +131,27 @@ def get_player_percentiles(player_id: str, db: Session = Depends(get_db)):
 
 
 @app.get("/api/analytics/matchup-simulation/{player_id}")
-def get_matchup_simulation(player_id: str, db: Session = Depends(get_db)):
+def get_matchup_simulation(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Simulates coverage scheme matchup metrics for a receiver."""
-    simulation = simulate_coverage_matchups(player_id=player_id, db=db)
+    simulation = simulate_coverage_matchups(player_id=player_id, db=db, season=season)
     if "error" in simulation:
         raise HTTPException(status_code=404, detail=simulation["error"])
     return simulation
 
 
 @app.get("/api/scout/export-pdf/{player_id}")
-def export_scouting_packet_pdf(player_id: str, db: Session = Depends(get_db)):
+def export_scouting_packet_pdf(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Generates and returns an executive 2-page PDF scouting report."""
-    receivers = calculate_receiver_efficiency(db=db, min_targets=5)
+    receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
 
     if not matched:
-        record = (
-            db.query(NGSRecipientMetric)
-            .filter(NGSRecipientMetric.player_id == str(player_id))
-            .first()
-        )
+        record = find_player_record(db, NGSRecipientMetric, player_id, season)
         if not record:
             raise HTTPException(status_code=404, detail="Player metrics not found.")
         matched = {
             "player_id": record.player_id,
+            "season": record.season,
             "player_name": record.player_name,
             "team": record.team,
             "cushion": float(record.avg_cushion or 0.0),
@@ -154,8 +164,12 @@ def export_scouting_packet_pdf(player_id: str, db: Session = Depends(get_db)):
             "targets": int(record.targets or 0),
         }
 
-    sim_res = simulate_coverage_matchups(player_id=player_id, db=db)
-    dossier_record = db.query(ScoutingDossier).filter(ScoutingDossier.player_id == str(player_id)).first()
+    sim_res = simulate_coverage_matchups(player_id=player_id, db=db, season=season)
+    dossier_record = (
+        db.query(ScoutingDossier)
+        .filter(ScoutingDossier.player_id == str(player_id), ScoutingDossier.season == matched["season"])
+        .first()
+    )
 
     if dossier_record and dossier_record.dossier_text:
         dossier_text = dossier_record.dossier_text
@@ -170,7 +184,7 @@ def export_scouting_packet_pdf(player_id: str, db: Session = Depends(get_db)):
     )
 
     clean_name = matched["player_name"].replace(" ", "_")
-    filename = f"Scouting_Dossier_{clean_name}.pdf"
+    filename = f"Scouting_Dossier_{clean_name}_{matched['season']}.pdf"
 
     return Response(
         content=pdf_buffer.getvalue(),
@@ -180,20 +194,17 @@ def export_scouting_packet_pdf(player_id: str, db: Session = Depends(get_db)):
 
 
 @app.post("/api/scout/receiver/{player_id}", response_model=DossierResponse)
-def scout_receiver(player_id: str, db: Session = Depends(get_db)):
-    metrics_list = calculate_receiver_efficiency(db=db, min_targets=5)
+def scout_receiver(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+    metrics_list = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
 
     if not matched:
-        record = (
-            db.query(NGSRecipientMetric)
-            .filter(NGSRecipientMetric.player_id == str(player_id))
-            .first()
-        )
+        record = find_player_record(db, NGSRecipientMetric, player_id, season)
         if not record:
             raise HTTPException(status_code=404, detail="Receiver not found.")
         matched = {
             "player_id": record.player_id,
+            "season": record.season,
             "player_name": record.player_name,
             "cushion": float(record.avg_cushion or 0.0),
             "separation": float(record.avg_separation or 0.0),
@@ -214,11 +225,13 @@ def scout_receiver(player_id: str, db: Session = Depends(get_db)):
     )
     vector = agent.embed_text(dossier_text)
 
-    db.query(ScoutingDossier).filter(ScoutingDossier.player_id == matched["player_id"]).delete()
+    db.query(ScoutingDossier).filter(
+        ScoutingDossier.player_id == matched["player_id"], ScoutingDossier.season == matched["season"]
+    ).delete()
     saved = ScoutingDossier(
         player_id=matched["player_id"],
         player_name=matched["player_name"],
-        season=2024,
+        season=matched["season"],
         dossier_text=dossier_text,
         embedding=vector if vector else None,
     )
@@ -235,20 +248,17 @@ def scout_receiver(player_id: str, db: Session = Depends(get_db)):
 
 
 @app.post("/api/scout/qb/{player_id}", response_model=DossierResponse)
-def scout_qb(player_id: str, db: Session = Depends(get_db)):
-    metrics_list = calculate_qb_pressure_profile(db=db, min_attempts=5)
+def scout_qb(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+    metrics_list = calculate_qb_pressure_profile(db=db, min_attempts=5, season=season)
     matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
 
     if not matched:
-        record = (
-            db.query(NGSPassingMetric)
-            .filter(NGSPassingMetric.player_id == str(player_id))
-            .first()
-        )
+        record = find_player_record(db, NGSPassingMetric, player_id, season)
         if not record:
             raise HTTPException(status_code=404, detail="QB not found.")
         matched = {
             "player_id": record.player_id,
+            "season": record.season,
             "player_name": record.player_name,
             "time_to_throw": float(record.avg_time_to_throw or 0.0),
             "aggressiveness": float(record.aggressiveness_pct or 0.0),
@@ -265,11 +275,13 @@ def scout_qb(player_id: str, db: Session = Depends(get_db)):
     )
     vector = agent.embed_text(dossier_text)
 
-    db.query(ScoutingDossier).filter(ScoutingDossier.player_id == matched["player_id"]).delete()
+    db.query(ScoutingDossier).filter(
+        ScoutingDossier.player_id == matched["player_id"], ScoutingDossier.season == matched["season"]
+    ).delete()
     saved = ScoutingDossier(
         player_id=matched["player_id"],
         player_name=matched["player_name"],
-        season=2024,
+        season=matched["season"],
         dossier_text=dossier_text,
         embedding=vector if vector else None,
     )
@@ -286,11 +298,11 @@ def scout_qb(player_id: str, db: Session = Depends(get_db)):
 
 
 @app.post("/api/scout/batch-index")
-def batch_index_leaders(db: Session = Depends(get_db)):
+def batch_index_leaders(season: Optional[int] = None, db: Session = Depends(get_db)):
     """Indexes top 6 WRs and 4 QBs with immediate commit per player."""
     agent = get_agent()
-    receivers = calculate_receiver_efficiency(db=db, min_targets=15)[:6]
-    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20)[:4]
+    receivers = calculate_receiver_efficiency(db=db, min_targets=15, season=season)[:6]
+    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20, season=season)[:4]
 
     indexed_count = 0
 
@@ -304,12 +316,14 @@ def batch_index_leaders(db: Session = Depends(get_db)):
         )
         vec = agent.embed_text(profile_text)
         if vec:
-            db.query(ScoutingDossier).filter(ScoutingDossier.player_id == r["player_id"]).delete()
+            db.query(ScoutingDossier).filter(
+                ScoutingDossier.player_id == r["player_id"], ScoutingDossier.season == r["season"]
+            ).delete()
             db.add(
                 ScoutingDossier(
                     player_id=r["player_id"],
                     player_name=r["player_name"],
-                    season=2024,
+                    season=r["season"],
                     dossier_text=profile_text,
                     embedding=vec,
                 )
@@ -326,12 +340,14 @@ def batch_index_leaders(db: Session = Depends(get_db)):
         )
         vec = agent.embed_text(profile_text)
         if vec:
-            db.query(ScoutingDossier).filter(ScoutingDossier.player_id == q["player_id"]).delete()
+            db.query(ScoutingDossier).filter(
+                ScoutingDossier.player_id == q["player_id"], ScoutingDossier.season == q["season"]
+            ).delete()
             db.add(
                 ScoutingDossier(
                     player_id=q["player_id"],
                     player_name=q["player_name"],
-                    season=2024,
+                    season=q["season"],
                     dossier_text=profile_text,
                     embedding=vec,
                 )
@@ -351,11 +367,11 @@ def semantic_search(payload: SearchQuery, db: Session = Depends(get_db)):
     if not query_vector:
         raise HTTPException(status_code=400, detail="Failed to compute embedding for query.")
 
-    total_indexed = (
-        db.query(ScoutingDossier)
-        .filter(ScoutingDossier.embedding.is_not(None))
-        .count()
-    )
+    filters = [ScoutingDossier.embedding.is_not(None)]
+    if payload.season is not None:
+        filters.append(ScoutingDossier.season == payload.season)
+
+    total_indexed = db.query(ScoutingDossier).filter(*filters).count()
     if total_indexed == 0:
         return {"results": [], "total_indexed": 0}
 
@@ -363,7 +379,7 @@ def semantic_search(payload: SearchQuery, db: Session = Depends(get_db)):
 
     matches = (
         db.query(ScoutingDossier, dist_expr.label("distance"))
-        .filter(ScoutingDossier.embedding.is_not(None))
+        .filter(*filters)
         .order_by(dist_expr.asc())
         .limit(payload.limit)
         .all()

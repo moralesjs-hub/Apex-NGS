@@ -1,24 +1,21 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
-from src.analytics.metrics import calculate_receiver_efficiency
+from src.analytics.metrics import calculate_receiver_efficiency, find_player_record
 from src.db.models import NGSRecipientMetric
 
 
-def simulate_coverage_matchups(player_id: str, db: Session) -> Dict[str, Any]:
+def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int] = None) -> Dict[str, Any]:
     """Simulates receiver separation and route win probability against NFL defensive coverages."""
-    receivers = calculate_receiver_efficiency(db=db, min_targets=5)
+    receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
 
     if not matched:
-        record = (
-            db.query(NGSRecipientMetric)
-            .filter(NGSRecipientMetric.player_id == str(player_id))
-            .first()
-        )
+        record = find_player_record(db, NGSRecipientMetric, player_id, season)
         if not record:
             return {"error": "Player not found"}
         matched = {
             "player_id": record.player_id,
+            "season": record.season,
             "player_name": record.player_name,
             "team": record.team,
             "cushion": float(record.avg_cushion or 0.0),
@@ -108,6 +105,7 @@ def simulate_coverage_matchups(player_id: str, db: Session) -> Dict[str, Any]:
         "player_id": matched["player_id"],
         "player_name": matched["player_name"],
         "team": matched["team"],
+        "season": matched["season"],
         "baseline_separation": separation,
         "baseline_cushion": cushion,
         "air_yards": air_yards,

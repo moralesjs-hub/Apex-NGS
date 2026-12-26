@@ -25,9 +25,11 @@ cp .env.example .env
 docker compose up -d
 ```
 
-### 3. Seed Data
+### 3. Load Seasons & Seed Data
 ```bash
-python seed_index.py
+python -m src.ingestion.ngs_loader            # 2024, 2025 and 2026
+python -m src.ingestion.ngs_loader 2026       # or refresh specific seasons
+python seed_index.py                          # indexes the latest loaded season
 ```
 
 ### 4. Run Application
