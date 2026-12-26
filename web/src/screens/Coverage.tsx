@@ -58,7 +58,7 @@ export function Coverage() {
     <>
       <header>
         <h1>Coverage matchups</h1>
-        <p className="lede">Projections are rule-based estimates from season averages, not tracked results.</p>
+        <p className="lede">Win rates and projected separation are estimates from hand-written rules and season averages. They are not measured results and have not been shown to predict them.</p>
       </header>
       {receivers.isPending ? (
         <Message title="Loading receivers" busy />
@@ -130,8 +130,8 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
           </div>
         </div>
         <div className={css.columns} aria-hidden="true">
-          <span>Projected separation</span>
-          <span>Route win rate</span>
+          <span>Estimated separation</span>
+          <span>Estimated win rate</span>
         </div>
         <div role="radiogroup" aria-labelledby="coverages-title" className={css.list}>
           {listed.map((s) => {
@@ -143,8 +143,8 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
                   type="radio" name="coverage" className="sr-only" value={s.cover} checked={s === selected}
                   onChange={() => set({ cov: s.cover })}
                   aria-label={
-                    `${s.name}, ${s.detail}. ${leverage.label}. Projected separation ${s.projected_separation.toFixed(1)} yards, ` +
-                    `${change === "no change" ? change : `${change} yards`} from average. Route win rate ${Math.round(s.win_rate)} percent.`
+                    `${s.name}, ${s.detail}. ${leverage.label}. Estimated separation ${s.projected_separation.toFixed(1)} yards, ` +
+                    `${change === "no change" ? change : `${change} yards`} from average. Estimated win rate ${Math.round(s.win_rate)} percent.`
                   }
                 />
                 <ShellGlyph cover={s.cover} />

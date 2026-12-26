@@ -3,9 +3,14 @@ from sqlalchemy.orm import Session
 from src.analytics.metrics import calculate_receiver_efficiency, find_player_record
 from src.db.models import NGSRecipientMetric
 
+ESTIMATE_NOTE = (
+    "Win rates and projected separation are estimates from hand-written rules and season averages. "
+    "They are not measured results and have not been shown to predict them."
+)
+
 
 def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int] = None) -> Dict[str, Any]:
-    """Simulates receiver separation and route win probability against NFL defensive coverages."""
+    """Estimates separation and route win rate against each coverage, with hand-written rules."""
     receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
 
@@ -110,5 +115,6 @@ def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int
         "baseline_cushion": cushion,
         "air_yards": air_yards,
         "route_separation_index": rsi,
+        "note": ESTIMATE_NOTE,
         "schemes": schemes,
     }

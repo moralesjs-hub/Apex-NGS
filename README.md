@@ -28,7 +28,7 @@ cp .env.example .env
 ```bash
 docker compose up -d --build --wait
 ```
-This starts PostgreSQL with `pgvector` on `localhost:5433`, the web app and API on port 8000, and the older Streamlit dashboard on port 8501. The app container always uses this bundled database, whatever `DATABASE_URL` is set to in `.env`.
+This starts PostgreSQL with `pgvector` on `localhost:5433`, and the web app and API on port 8000. The app container always uses this bundled database, whatever `DATABASE_URL` is set to in `.env`.
 
 ### 3. Load Data
 Create the tables and download the Next Gen Stats (needs internet access):
@@ -50,14 +50,13 @@ docker compose exec apex-ngs python -m src.fantasy.ingest
 
 ### 4. Open the App
 - Web app: http://localhost:8000 (start/sit is at http://localhost:8000/start-sit)
-- Older Streamlit dashboard: http://localhost:8501
 - API docs: http://localhost:8000/docs
 
 Stop everything with `docker compose down`. Add `-v` to also delete the loaded data.
 
 ## Local Development
 
-To run the app outside Docker, start only the database. If the app container is running, stop it first with `docker compose stop apex-ngs` to free ports 8000 and 8501.
+To run the app outside Docker, start only the database. If the app container is running, stop it first with `docker compose stop apex-ngs` to free port 8000.
 
 ```bash
 docker compose up -d --wait db
@@ -71,12 +70,9 @@ python -m src.fantasy.ingest
 python seed_index.py             # needs GEMINI_API_KEY
 ```
 
-Run the API and the dashboard in separate terminals, with the virtual environment active in both:
+Run the API with the virtual environment active:
 ```bash
 uvicorn src.api.main:app --port 8000
-```
-```bash
-streamlit run app.py
 ```
 
 The web app needs Node 22 or newer. For development, with the API running, start it with hot reload on http://localhost:5173:
@@ -88,7 +84,7 @@ npm run dev
 
 To have the API serve it on port 8000 instead, as Docker does, run `npm run build` and restart the API. `npm test` runs its tests.
 
-In VS Code, the "Launch Apex-NGS (Full Stack)" configuration starts all three.
+In VS Code, the "Launch Apex-NGS (Port 8000)" configuration starts the database and the API.
 
 ## Fantasy Start/Sit
 
@@ -114,10 +110,20 @@ Data: [nflverse](https://github.com/nflverse/nflverse-data) and [ffopportunity](
 Set these in `.env` or your host's settings. `.env.example` explains each one.
 
 - `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
-- `ADMIN_TOKEN`: stops visitors from rebuilding the search index. The index buttons then stop working; use `python seed_index.py`.
+- `ADMIN_TOKEN`: stops visitors from rebuilding the search index and replacing saved scouting reports. In the web app the index buttons then stop working and "Write again" is hidden; [use the token instead](#replacing-a-saved-report).
 - `TRUSTED_PROXIES`: 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
 - `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
 - A paid Gemini key. The free tier allowed only 20 requests a day for each model in December 2026, and one question takes about two. The log names the model that replied and the tokens it used.
 
-Don't expose the Streamlit dashboard on port 8501. It calls the API from the server, so all its visitors share one limit and count as local. Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs. Any visitor can still replace a saved scouting report by generating a new one.
+Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs.
+
+### Replacing a saved report
+
+The first report written for a player and season is kept. Later visitors get that one, and it doesn't count toward their limit. Two texts that no AI wrote are the exception: the short profile made for the search index, and the template used when Gemini fails. Any visitor can have those replaced by an AI report.
+
+You can replace any report, for example when new games have made its numbers old:
+```bash
+curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" "https://stats.example.com/api/scout/receiver/PLAYER_ID?season=2026"
+```
+Use `/api/scout/qb/` for quarterbacks. The id is in the address of the Receivers or Quarterbacks page once you pick a player, after `wr=` or `qb=`. Without an `ADMIN_TOKEN`, the "Write again" button does this on the computer the app runs on. `python seed_index.py` replaces the reports of the players it indexes with short profiles.
