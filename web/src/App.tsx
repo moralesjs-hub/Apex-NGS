@@ -7,10 +7,13 @@ import { Coverage } from "./screens/Coverage";
 import { Quarterbacks } from "./screens/Quarterbacks";
 import { Receivers } from "./screens/Receivers";
 import { Search } from "./screens/Search";
+import { StartSit } from "./screens/StartSit";
 import { Status } from "./screens/Status";
 import { Message } from "./ui/Message";
 
-const SCREENS: { path: string; label: string; element: ReactNode }[] = [
+/** `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
+const SCREENS: { path: string; label: string; element: ReactNode; ownData?: boolean }[] = [
+  { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
   { path: "/", label: "Receivers", element: <Receivers /> },
   { path: "/quarterbacks", label: "Quarterbacks", element: <Quarterbacks /> },
   { path: "/compare", label: "Compare", element: <Compare /> },
@@ -25,13 +28,15 @@ export function App() {
   const link = useScreenLink();
   const { pathname } = useLocation();
   const nav = useRef<HTMLElement>(null);
+  const current = SCREENS.find((s) => s.path === (pathname.replace(/\/+$/, "") || "/"));
+  const title = current?.label ?? "Not found";
 
   // On a phone the menu scrolls sideways, so bring the current screen's tab into view.
   useEffect(() => {
     const tab = nav.current?.querySelector<HTMLElement>("[aria-current]");
     if (tab && nav.current) nav.current.scrollLeft = tab.offsetLeft - (nav.current.clientWidth - tab.offsetWidth) / 2;
-    document.title = `${SCREENS.find((s) => s.path === pathname)?.label ?? "Not found"} | Apex-NGS`;
-  }, [pathname]);
+    document.title = `${title} | Apex-NGS`;
+  }, [pathname, title]);
 
   const loaded = seasons.data?.seasons ?? [];
   const asked = Number(get("season"));
@@ -46,7 +51,7 @@ export function App() {
             <NavLink key={s.path} to={link(s.path)} end>{s.label}</NavLink>
           ))}
         </nav>
-        {season !== null && (
+        {season !== null && !current?.ownData && (
           <div className="segmented" role="group" aria-label="Season">
             {loaded.map((year) => (
               <button key={year} type="button" aria-pressed={year === season} onClick={() => set({ season: year })}>
@@ -57,7 +62,9 @@ export function App() {
         )}
       </header>
       <main>
-        {seasons.isPending ? (
+        {current?.ownData ? (
+          current.element
+        ) : seasons.isPending ? (
           <Message title="Loading seasons" busy />
         ) : seasons.isError && !seasons.data ? (
           <Message title={seasons.error.message} onRetry={() => void seasons.refetch()}>

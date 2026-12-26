@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Optional
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -16,6 +16,7 @@ from src.analytics.metrics import (
     find_weekly_trend,
     latest_season,
 )
+from src.api import fantasy, limits
 from src.api.web import mount_web
 from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
@@ -38,6 +39,17 @@ app.add_middleware(
 
 def get_agent() -> ScoutingAgent:
     return ScoutingAgent()
+
+
+def has_key(agent: ScoutingAgent) -> bool:
+    # .env.example ships a placeholder, which is not a key.
+    return agent.api_key not in (None, "", "your_gemini_api_key_here")
+
+
+def count_report(agent: ScoutingAgent, db: Session, request: Request) -> None:
+    """Call right before anything Gemini charges for. Raises 429 once the daily limit is reached."""
+    if has_key(agent):
+        limits.spend(db, request, "report")
 
 
 class DossierResponse(BaseModel):
@@ -71,8 +83,7 @@ def system_status(db: Session = Depends(get_db)):
     return {
         "seasons": available_seasons(db),
         "indexed_dossiers": {str(season): count for season, count in indexed},
-        # .env.example ships a placeholder, which is not a key.
-        "gemini_configured": get_agent().api_key not in (None, "", "your_gemini_api_key_here"),
+        "gemini_configured": has_key(get_agent()),
         "primary_model": PRIMARY_MODEL,
         "fallback_model": FALLBACK_MODEL,
     }
@@ -170,7 +181,7 @@ def get_matchup_simulation(player_id: str, season: Optional[int] = None, db: Ses
 
 
 @app.get("/api/scout/export-pdf/{player_id}")
-def export_scouting_packet_pdf(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+def export_scouting_packet_pdf(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Generates and returns an executive 2-page PDF scouting report."""
     receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
@@ -205,6 +216,7 @@ def export_scouting_packet_pdf(player_id: str, season: Optional[int] = None, db:
         dossier_text = dossier_record.dossier_text
     else:
         agent = get_agent()
+        count_report(agent, db, request)
         dossier_text = agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched)
 
     pdf_buffer = generate_scouting_pdf(
@@ -241,7 +253,7 @@ def get_saved_dossier(player_id: str, season: Optional[int] = None, db: Session 
 
 
 @app.post("/api/scout/receiver/{player_id}", response_model=DossierResponse)
-def scout_receiver(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+def scout_receiver(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     metrics_list = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
 
@@ -267,6 +279,7 @@ def scout_receiver(player_id: str, season: Optional[int] = None, db: Session = D
         }
 
     agent = get_agent()
+    count_report(agent, db, request)
     dossier_text = agent.generate_receiver_dossier(
         player_name=matched["player_name"], metrics=matched
     )
@@ -295,7 +308,7 @@ def scout_receiver(player_id: str, season: Optional[int] = None, db: Session = D
 
 
 @app.post("/api/scout/qb/{player_id}", response_model=DossierResponse)
-def scout_qb(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     metrics_list = calculate_qb_pressure_profile(db=db, min_attempts=5, season=season)
     matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
 
@@ -317,6 +330,7 @@ def scout_qb(player_id: str, season: Optional[int] = None, db: Session = Depends
         }
 
     agent = get_agent()
+    count_report(agent, db, request)
     dossier_text = agent.generate_qb_pressure_dossier(
         player_name=matched["player_name"], metrics=matched
     )
@@ -345,10 +359,12 @@ def scout_qb(player_id: str, season: Optional[int] = None, db: Session = Depends
 
 
 @app.post("/api/scout/batch-index")
-def batch_index_leaders(season: Optional[int] = None, db: Session = Depends(get_db)):
+def batch_index_leaders(request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
     """Indexes one season's 6 most-targeted receivers and 4 highest-rated QBs with immediate commit per player."""
     agent = get_agent()
     receivers, qbs = select_index_leaders(db, season=season)
+    if receivers or qbs:
+        count_report(agent, db, request)
 
     indexed_count = 0
 
@@ -405,9 +421,11 @@ def batch_index_leaders(season: Optional[int] = None, db: Session = Depends(get_
 
 
 @app.post("/api/analytics/semantic-search")
-def semantic_search(payload: SearchQuery, db: Session = Depends(get_db)):
+def semantic_search(payload: SearchQuery, request: Request, db: Session = Depends(get_db)):
     """Executes pgvector cosine distance search natively using SQLAlchemy pgvector operator."""
     agent = get_agent()
+    if payload.query.strip():  # a blank query never reaches Gemini
+        count_report(agent, db, request)
     query_vector = agent.embed_text(payload.query)
 
     if not query_vector:
@@ -446,4 +464,7 @@ def semantic_search(payload: SearchQuery, db: Session = Depends(get_db)):
     return {"results": results, "total_indexed": total_indexed}
 
 
+app.include_router(fantasy.router)
+
+# Last, because it adds a catch-all route.
 mount_web(app)
