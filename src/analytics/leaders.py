@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 from src.analytics.metrics import (
     calculate_qb_pressure_profile,
@@ -15,14 +15,14 @@ def _top_players(rows: List[Dict[str, Any]], metric: str, limit: int) -> List[Di
 
 
 def select_index_leaders(
-    db: Session, receiver_limit: int = 6, qb_limit: int = 4
+    db: Session, receiver_limit: int = 6, qb_limit: int = 4, season: Optional[int] = None
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Players to embed for semantic search: receivers by targets, QBs by passer rating.
 
     Receivers use volume because Route Separation Index favors low-target deep threats.
     """
-    receivers = calculate_receiver_efficiency(db=db, min_targets=15)
-    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20)
+    receivers = calculate_receiver_efficiency(db=db, min_targets=15, season=season)
+    qbs = calculate_qb_pressure_profile(db=db, min_attempts=20, season=season)
     return (
         _top_players(receivers, "targets", receiver_limit),
         _top_players(qbs, "passer_rating", qb_limit),

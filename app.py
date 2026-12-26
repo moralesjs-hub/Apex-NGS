@@ -141,16 +141,20 @@ with hdr_left:
 
 with hdr_right:
     st.markdown("<div style='height: 18px'></div>", unsafe_allow_html=True)
+    seasons = fetch_api_json("/api/analytics/seasons").get("seasons", [])
+    season = st.selectbox("Season", seasons, key="season_select")
     with st.popover("⚙️ Cohort Filters", use_container_width=True):
         st.caption("Adjust minimum volume thresholds for league cohorts:")
         min_targets = st.slider("Min WR Targets", min_value=5, max_value=80, value=25, step=5)
         min_attempts = st.slider("Min QB Pass Attempts", min_value=10, max_value=150, value=30, step=10)
 
+season_query = f"season={season}" if season else ""
+
 # Fetch core cohorts with automatic startup retry
-rec_payload = fetch_api_json(f"/api/analytics/receivers?min_targets={min_targets}")
+rec_payload = fetch_api_json(f"/api/analytics/receivers?min_targets={min_targets}&{season_query}")
 df_rec = pd.DataFrame(rec_payload.get("data", []))
 
-qb_payload = fetch_api_json(f"/api/analytics/qbs?min_attempts={min_attempts}")
+qb_payload = fetch_api_json(f"/api/analytics/qbs?min_attempts={min_attempts}&{season_query}")
 df_qb = pd.DataFrame(qb_payload.get("data", []))
 
 # ----------------- TOP-LEVEL KPI SUMMARY RIBBON -----------------
@@ -258,7 +262,7 @@ with tabs[0]:
                 m3.metric("Pre-Snap Cushion", f"{selected_row['cushion']:.2f} yds")
                 m4.metric("Catch Rate", f"{selected_row['catch_pct']:.1f}%", delta=f"{selected_row['targets']} Tgts", delta_color="off")
 
-                pdf_url = f"{EXTERNAL_API_URL}/api/scout/export-pdf/{selected_row['player_id']}"
+                pdf_url = f"{EXTERNAL_API_URL}/api/scout/export-pdf/{selected_row['player_id']}?{season_query}"
                 btn_c1, btn_c2 = st.columns(2)
                 with btn_c1:
                     gen_wr = st.button("✨ Synthesize AI Dossier", type="primary", use_container_width=True)
@@ -268,7 +272,7 @@ with tabs[0]:
                 if gen_wr:
                     with st.spinner(f"Synthesizing tactical scouting profile for {selected_player}..."):
                         try:
-                            dossier_res = httpx.post(f"{API_URL}/api/scout/receiver/{selected_row['player_id']}", timeout=45.0)
+                            dossier_res = httpx.post(f"{API_URL}/api/scout/receiver/{selected_row['player_id']}?{season_query}", timeout=45.0)
                             if dossier_res.status_code == 200:
                                 st.markdown(
                                     f"<div class='dossier-box'>{dossier_res.json()['dossier']}</div>",
@@ -316,8 +320,8 @@ with tabs[1]:
         p2_row = active_df[active_df["player_name"] == p2_name].iloc[0]
 
         try:
-            r1 = httpx.get(f"{API_URL}/api/analytics/player-percentiles/{p1_row['player_id']}", timeout=10.0).json()
-            r2 = httpx.get(f"{API_URL}/api/analytics/player-percentiles/{p2_row['player_id']}", timeout=10.0).json()
+            r1 = httpx.get(f"{API_URL}/api/analytics/player-percentiles/{p1_row['player_id']}?{season_query}", timeout=10.0).json()
+            r2 = httpx.get(f"{API_URL}/api/analytics/player-percentiles/{p2_row['player_id']}?{season_query}", timeout=10.0).json()
 
             categories = r1.get("categories", [])
             keys = r1.get("keys", [])
@@ -403,7 +407,7 @@ with tabs[2]:
             s4.metric("RSI Rating", f"{sim_row['route_separation_index']:.2f}")
 
             st.markdown("<div style='height: 10px'></div>", unsafe_allow_html=True)
-            pdf_url = f"{EXTERNAL_API_URL}/api/scout/export-pdf/{sim_row['player_id']}"
+            pdf_url = f"{EXTERNAL_API_URL}/api/scout/export-pdf/{sim_row['player_id']}?{season_query}"
             st.link_button(
                 "📄 Download Executive Matchup Packet (PDF)",
                 url=pdf_url,
@@ -413,7 +417,7 @@ with tabs[2]:
 
         with col_m2:
             try:
-                sim_res = httpx.get(f"{API_URL}/api/analytics/matchup-simulation/{sim_row['player_id']}", timeout=10.0).json()
+                sim_res = httpx.get(f"{API_URL}/api/analytics/matchup-simulation/{sim_row['player_id']}?{season_query}", timeout=10.0).json()
                 schemes_data = sim_res.get("schemes", [])
 
                 if schemes_data:
@@ -529,7 +533,7 @@ with tabs[3]:
             if st.button("⚡ Synthesize Defensive Blitz Game Plan", type="primary", use_container_width=True):
                 with st.spinner(f"Generating pass-rush game plan for {selected_qb}..."):
                     try:
-                        dossier_res = httpx.post(f"{API_URL}/api/scout/qb/{row_qb['player_id']}", timeout=45.0)
+                        dossier_res = httpx.post(f"{API_URL}/api/scout/qb/{row_qb['player_id']}?{season_query}", timeout=45.0)
                         if dossier_res.status_code == 200:
                             st.markdown(
                                 f"<div class='dossier-box'>{dossier_res.json()['dossier']}</div>",
@@ -601,7 +605,7 @@ with tabs[4]:
     if run_batch:
         with st.spinner("Embedding and indexing player profiles into PostgreSQL pgvector..."):
             try:
-                b_res = httpx.post(f"{API_URL}/api/scout/batch-index", timeout=120.0)
+                b_res = httpx.post(f"{API_URL}/api/scout/batch-index?{season_query}", timeout=120.0)
                 if b_res.status_code == 200:
                     st.success(f"Indexed {b_res.json().get('indexed_count', 0)} players into pgvector!")
                 else:
@@ -616,7 +620,7 @@ with tabs[4]:
             try:
                 s_res = httpx.post(
                     f"{API_URL}/api/analytics/semantic-search",
-                    json={"query": search_query, "limit": 4},
+                    json={"query": search_query, "limit": 4, "season": season},
                     timeout=15.0,
                 )
                 payload = s_res.json()

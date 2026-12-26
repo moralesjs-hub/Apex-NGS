@@ -33,11 +33,11 @@ def seed():
         print(f"[{count + 1}/{total}] Embedding WR: {name} ({team})...", end=" ", flush=True)
         vec = agent.embed_text(profile_text)
         if vec:
-            db.query(ScoutingDossier).filter(ScoutingDossier.player_id == r["player_id"]).delete()
+            db.query(ScoutingDossier).filter(ScoutingDossier.player_id == r["player_id"], ScoutingDossier.season == r["season"]).delete()
             dossier = ScoutingDossier(
                 player_id=r["player_id"],
                 player_name=name,
-                season=2024,
+                season=r["season"],
                 dossier_text=profile_text,
                 embedding=vec,
             )
@@ -63,11 +63,11 @@ def seed():
         print(f"[{count + 1}/{total}] Embedding QB: {name} ({team})...", end=" ", flush=True)
         vec = agent.embed_text(profile_text)
         if vec:
-            db.query(ScoutingDossier).filter(ScoutingDossier.player_id == q["player_id"]).delete()
+            db.query(ScoutingDossier).filter(ScoutingDossier.player_id == q["player_id"], ScoutingDossier.season == q["season"]).delete()
             dossier = ScoutingDossier(
                 player_id=q["player_id"],
                 player_name=name,
-                season=2024,
+                season=q["season"],
                 dossier_text=profile_text,
                 embedding=vec,
             )

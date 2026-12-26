@@ -35,7 +35,9 @@ Create the tables and download the Next Gen Stats (needs internet access):
 docker compose exec apex-ngs python -m src.ingestion.ngs_loader
 ```
 
-Then, if you set `GEMINI_API_KEY`, build the semantic search index:
+Pass specific seasons to refresh only those, for example `python -m src.ingestion.ngs_loader 2026`. The default is 2024, 2025 and 2026.
+
+Then, if you set `GEMINI_API_KEY`, build the semantic search index for the latest loaded season:
 ```bash
 docker compose exec apex-ngs python seed_index.py
 ```
