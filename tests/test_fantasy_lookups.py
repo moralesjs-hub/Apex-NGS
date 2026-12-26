@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 import pytest
 
-from src.db.models import FantasyGame, FantasyInjury, FantasyPlayer, FantasyWeek
+from src.db.models import FantasyGame, FantasyInjury, FantasyPlayer, FantasyProjection, FantasyWeek
 from src.fantasy import lookups, picks
 from src.fantasy.lookups import DECLARATIONS, Context, LookupFailed, run
 from src.fantasy.sources import plain_name
@@ -163,7 +163,11 @@ def test_unclear_teams_are_refused(text):
     ("recent_games", {"player": "chase", "sql": "1"}), ("recent_games", {"player": "chase' OR 1=1 --"}),
     ("opponent_allowed", {"team": "CIN", "position": "K"}), ("opponent_allowed", {"team": "CIN"}),
     ("leaders", {"stat": "base_points"}), ("leaders", {"stat": ["targets"]}),
-    ("compare_players", {"players": ["chase"]}), ("compare_players", {"players": ["chase", "Ja'Marr Chase"]}),
+    ("leaders", {"stat": "targets", "season": 2024}), ("leaders", {"stat": "targets", "season": 2027}),
+    ("leaders", {"stat": "target_share", "sort": "total"}),
+    ("opponent_allowed", {"team": "CIN", "position": "WR", "season": 2024}),
+    ("compare_players", {"players": [" "]}),
+    ("compare_players", {"players": ["chase", "allen", "higgins", "flowers", "kelce"]}),
     ("compare_players", {"players": ["chase", {"id": 1}]}),
     ("compare_players", {"players": ["chase", "allen"], "week": 40}),
     ("injury_status", {}), ("schedule", {}), ("schedule", {"team": "CIN", "weeks": -1}),
@@ -391,6 +395,76 @@ def test_leaders(league):
     with pytest.raises(LookupFailed, match="Nobody qualifies"):  # not ten receivers with 0 passing yards
         run(league, "leaders", {"stat": "passing_yards", "position": "WR"}, ctx())
     assert "Total" not in run(league, "leaders", {"stat": "target_share", "position": "WR"}, ctx())["columns"]
+
+
+def test_leaders_in_total_and_of_a_past_season(league):
+    # Back has the most per game, but missed two games.
+    table = run(league, "leaders", {"stat": "fantasy_points", "sort": "total"}, ctx())
+    assert [row[1] for row in table["rows"]][:2] == ["Hurt Back", "Ja'Marr Chase"]
+    assert table["rows"][1] == [2, "Ja'Marr Chase", "WR", "CIN", 130.0, 21.7, 6]
+    assert table["title"] == "Leaders in total fantasy points, all positions, 2026 weeks 1 to 7 (PPR)"
+    assert "Ranked by total" in table["note"] and "Week 7 is still being played." in table["note"]
+    assert "Ranked per game" in run(league, "leaders", {"stat": "targets"}, ctx())["note"]
+
+    league.add_all([played("higgins", 18, "WR", "CIN", "BAL", 5, 3, season=2025, targets=9)])
+    league.commit()
+    past = run(league, "leaders", {"stat": "fantasy_points", "sort": "total", "season": 2025}, ctx(week=4))
+    assert past["rows"] == [[1, "Tee Higgins", "WR", "CIN", 8.0, 8.0, 1], [2, "Ja'Marr Chase", "WR", "CIN", 3.0, 3.0, 1]]
+    assert "2025 weeks 1 to 18" in past["title"] and "2026" not in str(past)
+    assert "These are final numbers of the 2025 season." in past["note"]
+
+
+def test_opponent_allowed_in_a_past_season(league):
+    table = run(league, "opponent_allowed", {"team": "BAL", "position": "WR", "season": 2025}, ctx(week=1))
+    assert table["rows"][0] == ["All of 2025 (week 1)", 1, 3.0, 3.0, 0.0, 1]
+    assert "2025 (PPR)" in table["title"] and "final numbers of the 2025 season" in table["note"]
+    with pytest.raises(LookupFailed, match="No games of 2025 are loaded"):
+        run(league, "opponent_allowed", {"team": "KC", "position": "WR", "season": 2025}, ctx())
+
+
+def test_the_projection_of_one_player(league):
+    for player_id, week in [("chase", 7), ("higgins", 5), ("allen", 7), ("back", 7)]:
+        league.add(FantasyProjection(player_id=player_id, season=SEASON, week=week, scoring="ppr", games=6,
+                                     season_average=21.7, points=24.04, points_without_lines=20.0, parts={}))
+    league.commit()
+
+    def one(name, week=None):
+        table = run(league, "compare_players", {"players": [name], "week": week}, ctx())
+        assert len(table["rows"]) == 1 and "Behind the pick" not in table["columns"]
+        assert "Start" not in table["title"] + (table["note"] or "")
+        return dict(zip(table["columns"], table["rows"][0])), table
+
+    row, table = one("chase")
+    assert table["title"] == "Projection for Ja'Marr Chase, 2026 week 7 (PPR)"
+    assert (row["Projected points"], row["Season average"], row["Above or below season average"]) == (24.0, 21.7, 2.3)
+    assert row["Status"] == "Available" and "Questionable (knee)" in table["note"]
+    row, _ = one("allen")  # his game is over
+    assert (row["Projected points"], row["Points scored"], row["Status"]) == (24.0, 20.0, "Game started or over")
+    for name, week, status, note in [("chase", 8, "On a bye", "On a bye"), ("back", 7, "Out", "On the reserve list"),
+                                     ("higgins", 5, "No projection", "Did not play"),
+                                     ("rookie", 7, "No projection", "Not enough games to project")]:
+        row, table = one(name, week)
+        assert (row["Projected points"], row["Above or below season average"], row["Status"]) == (None, None, status)
+        assert f"{row['Player']} has no projection for week {week}. " in table["note"] and note in table["note"]
+
+
+def test_a_projection_without_the_tables(league):
+    FantasyProjection.__table__.drop(league.get_bind())
+    with pytest.raises(LookupFailed, match="tables have not been created"):
+        run(league, "compare_players", {"players": ["chase"]}, ctx())
+
+
+def test_a_projection_is_the_same_alone_as_in_a_comparison(league):
+    league.add_all([
+        FantasyProjection(player_id=player_id, season=SEASON, week=7, scoring="ppr", games=6, season_average=20.0,
+                          points=points, points_without_lines=10.0, parts={"lines": {}, "no_lines": {}})
+        for player_id, points in [("chase", 24.0), ("flowers", 11.0), ("higgins", 9.0)]
+    ])
+    league.commit()
+    names = ["chase", "flowers", "higgins"]
+    together = run(league, "compare_players", {"players": names}, ctx())["rows"]
+    alone = [run(league, "compare_players", {"players": [name]}, ctx())["rows"][0] for name in names]
+    assert sorted(row[:5] + row[6:] for row in together) == sorted(row[:5] + row[6:] for row in alone)
 
 
 def test_compare_players(league, monkeypatch):

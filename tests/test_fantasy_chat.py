@@ -538,6 +538,44 @@ REAL = {  # from the ten lookups on the real database, 2026 week 16
         ["Samaje Perine", "RB", 16, "Hip", "No designation", "Full Participation in Practice", "Active"],
         note="Quarterbacks, running backs, receivers and tight ends only. No designation means he was not listed as questionable, doubtful or out when this was loaded.",
     ),
+    "lawrence": table(
+        "Projection for Trevor Lawrence, 2026 week 16 (PPR)",
+        ["Player", "Position", "Team", "Opponent", "Projected points", "Above or below season average", "Season average", "Status", "Note"],
+        ["Trevor Lawrence", "QB", "JAX", "at DAL", 18.7, 1.7, 17.0, "Available", None],
+        note=None,
+    ),
+    "lawrence_schedule": table(
+        "Trevor Lawrence (QB, JAX): schedule, 2026 week 16",
+        ["Week", "Opponent", "Home or away", "Kickoff (US Eastern)", "Expected team score", "Expected opponent score", "Opponent rank against QBs", "Points allowed per game to QBs in 2026"],
+        [16, "DAL", "Away", "Sun Dec 27, 8:20 PM", 29.5, 26.0, 4, 19.8],
+        note="Expected scores come from betting lines.",
+    ),
+    "targets_2025": table(
+        "Leaders in total targets, all positions, 2025 weeks 1 to 18",
+        ["Place", "Player", "Position", "Team", "Total", "Average per game", "Games"],
+        [1, "Ja'Marr Chase", "WR", "CIN", 185, 11.6, 16],
+        [2, "Amon-Ra St. Brown", "WR", "DET", 172, 10.1, 17],
+        note="Ranked by total, not per game. These are final numbers of the 2025 season.",
+    ),
+    "targets": table(
+        "Leaders in total targets, all positions, 2026 weeks 1 to 16",
+        ["Place", "Player", "Position", "Team", "Total", "Average per game", "Games"],
+        [1, "CeeDee Lamb", "WR", "DAL", 156, 11.1, 14],
+        [2, "Ja'Marr Chase", "WR", "CIN", 148, 10.6, 14],
+        note="Ranked by total, not per game. Week 16 is still being played.",
+    ),
+    "rushing_2024": table(
+        "Leaders in total rushing yards, RBs, 2024 weeks 1 to 18",
+        ["Place", "Player", "Position", "Team", "Total", "Average per game", "Games"],
+        [1, "Saquon Barkley", "RB", "PHI", 2005, 125.3, 16],
+        note="Ranked by total, not per game.",
+    ),
+    "expected": table(
+        "Leaders in expected fantasy points per game, RBs, 2026 weeks 1 to 16 (PPR)",
+        ["Place", "Player", "Position", "Team", "Average per game", "Total", "Games"],
+        [1, "Jahmyr Gibbs", "RB", "DET", 24.1, 313.3, 13],
+        note="Expected fantasy points are what an average player would score with the same chances.",
+    ),
     "find": table(
         "Players matching Trevor Lawrence",
         ["Player", "Position", "Team", "Roster status now", "Games in 2026", "Fantasy points in 2026 (PPR)", "Fantasy points per game", "Last season played"],
@@ -559,7 +597,8 @@ REAL = {  # from the ten lookups on the real database, 2026 week 16
 def check_real(tables, text):
     found = [REAL[name] for name in tables.split()]
     players = ["Trevor Lawrence", "Baker Mayfield", "Ja'Marr Chase", "Nico Collins", "Tee Higgins", "Chase Brown",
-               "Joe Burrow", "Jahmyr Gibbs", "Chuba Hubbard", "Kenneth Walker III", "Christian McCaffrey"]
+               "Joe Burrow", "Jahmyr Gibbs", "Chuba Hubbard", "Kenneth Walker III", "Christian McCaffrey",
+               "CeeDee Lamb", "Amon-Ra St. Brown", "Saquon Barkley"]
     return chat._problems(text, found, CTX, chat._Names([p for p in players if p in str(found)]))
 
 
@@ -595,6 +634,22 @@ def check_real(tables, text):
     ("track", "Across 98,455 pairs the tool was right 64.2% of the time, 1.7 percentage points better."),
     ("find", "Trevor Lawrence has 220.9 points in 13 games, 17.0 a game."),
     ("chase", "In PPR, which gives 1 point per catch, Chase averaged 16.4 points."),
+    # One player's projection, with what else the AI looked up
+    ("lawrence find", "Yes. He is projected for 18.7 points, above his 17.0 season average."),
+    ("lawrence find lawrence_schedule", "Yes. Trevor Lawrence is projected to score 18.7 points, up from the 17.0 he averages."),
+    ("lawrence", "Lawrence's 18.7-point projection is 1.7 above his 17.0 average."),
+    ("lawrence", "Lawrence is projected 1.7 points above his season average."),
+    ("lawrence_schedule lawrence", "Lawrence's team is projected to score 29.5 points, and his own projection for week 16 is 18.7."),
+    # Expected fantasy points, which are not a projection but can be told as "expected to score"
+    ("role", "Ja'Marr Chase was expected to score 22.7 points per game over his last 4 games, going by his chances."),
+    ("role schedule", "Chase was expected to score 22.7 points a game, but scored 18.5."),
+    ("expected", "Jahmyr Gibbs was expected to score 24.1 points a game, going by his chances."),
+    # Seasons
+    ("targets_2025", "Last season, Ja'Marr Chase led the league with 185 targets, 11.6 a game."),
+    ("targets_2025 targets", "Chase led with 185 targets in 2025. This season CeeDee Lamb leads with 156."),
+    ("targets_2025 targets", "Chase's 10.6 targets a game this season trail last season's 11.6."),
+    ("targets_2025 targets", "Chase is at 10.6 targets a game, down from 11.6 in 2025."),
+    ("rushing_2024", "Saquon Barkley led with 2005 rushing yards in 16 games."),  # not a year
 ])
 def test_right_answers_from_real_tables_pass(tables, text):
     assert check_real(tables, text) == ""
@@ -628,6 +683,16 @@ def test_right_answers_from_real_tables_pass(tables, text):
      "25 is a rank; 29.6 is not an expected team score"),
     ("schedule", "The Bengals are expected to score 29.6 points in week 18.", "29.6 is not an expected team score"),
     ("schedule", "The Bengals are expected to score 25 in week 18.", "25 is a rank"),
+    # Not a projection
+    ("lawrence find", "Yes. Lawrence is projected for 17.0 points.", "17.0 is not a projection"),
+    ("find", "Lawrence's projection this week is 17.0 points.", "17.0 is not a projection"),
+    ("find", "Lawrence has 17.0 projected points.", "17.0 is not a projection"),
+    ("lawrence lawrence_schedule", "Lawrence is expected to score 17.0 points.", "17.0 is not a projection"),
+    ("role", "Chase is expected to score 18.5 points this week.", "18.5 is not a projection"),
+    # The wrong season
+    ("targets", "Last season, CeeDee Lamb led the league with 156 targets.", "156 is from another season"),
+    ("targets_2025", "Chase leads the league with 185 targets this season.", "185 is from another season"),
+    ("targets_2025 targets", "In 2026, Chase had 185 targets.", "185 is from another season"),
     # A changed digit
     ("compare", "Picks like this have been right about 8 in 10 times.", "8 in 10"),
     ("schedule", "The game starts at 5:30 PM Eastern.", "5:30"),
