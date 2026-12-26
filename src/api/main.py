@@ -5,7 +5,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from src.agents.scouting_writer import FALLBACK_MODEL, PRIMARY_MODEL, ScoutingAgent
+from src.agents.gemini import FALLBACK_MODEL, PRIMARY_MODEL
+from src.agents.scouting_writer import ScoutingAgent
 from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (

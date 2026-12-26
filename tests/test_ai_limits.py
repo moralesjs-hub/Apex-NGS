@@ -323,3 +323,10 @@ def test_a_charge_above_the_daily_limit_does_not_say_to_wait(db, monkeypatch):
     with pytest.raises(HTTPException) as error:
         limits.spend(db, visitor(), "report", 10)
     assert "more than this site allows in a day" in error.value.detail
+
+
+def test_a_question_gemini_may_have_charged_for_still_counts_for_the_site(db):
+    request = visitor()
+    limits.spend(db, request, "question")
+    limits.refund(db, request, site=False)
+    assert counts(db) == {("question", False): 0, ("all", True): 1}

@@ -4,13 +4,13 @@ import os
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ.pop("GEMINI_API_KEY", None)
 
-from types import SimpleNamespace
-
+import httpx
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from src.agents import gemini as gemini_api
 from src.agents.scouting_writer import ScoutingAgent
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.db.session import Base
@@ -73,32 +73,33 @@ def add_qb(db):
     return _add
 
 
-class FakeGeminiClient:
-    """Stands in for google-genai only; ScoutingAgent's own code still runs."""
+class FakeGemini:
+    """Stands in for Gemini's servers only; ScoutingAgent's own code still runs."""
 
     def __init__(self):
-        self.models = self
-        self.fail_for = None  # embedding any text containing this raises
+        self.fail_for = None  # embedding any text containing this fails
 
-    def embed_content(self, model, contents, config=None):
-        if self.fail_for and self.fail_for in contents:
-            raise RuntimeError("quota exceeded")
-        return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.1] * 768)])
+    def __call__(self, request):
+        text = request.content.decode()
+        if not request.url.path.endswith(":embedContent") or (self.fail_for and self.fail_for in text):
+            return httpx.Response(429, json={"error": {"message": "quota exceeded"}})
+        return httpx.Response(200, json={"embedding": {"values": [0.1] * 768}})
 
-    def generate_content(self, model, contents):
-        raise RuntimeError("quota exceeded")
+
+@pytest.fixture(autouse=True)
+def rested_models():
+    """No model is still resting from an earlier test."""
+    gemini_api._resting.clear()
 
 
 @pytest.fixture
 def gemini():
-    return FakeGeminiClient()
+    return FakeGemini()
 
 
 @pytest.fixture
 def agent(gemini):
-    scouting_agent = ScoutingAgent(api_key="test-key")
-    scouting_agent._client = gemini
-    return scouting_agent
+    return ScoutingAgent(api_key="test-key", transport=httpx.MockTransport(gemini))
 
 
 def receiver(player_id, season, week=0, **overrides):

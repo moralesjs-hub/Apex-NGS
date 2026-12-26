@@ -6,6 +6,7 @@ from datetime import datetime
 import httpx
 import pytest
 
+from src.agents import gemini
 from src.db.models import FantasyPlayer, FantasyQuestion
 from src.fantasy import chat, lookups
 
@@ -33,8 +34,10 @@ DEFENSE = {
 @pytest.fixture(autouse=True)
 def setup(db, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "secret-key")
-    monkeypatch.setattr(chat, "PRIMARY_MODEL", "gemini-3.8-flash")
-    monkeypatch.setattr(chat, "FALLBACK_MODEL", "gemini-3.6-flash")
+    monkeypatch.setattr(gemini, "PRIMARY_MODEL", "gemini-3.8-flash")
+    monkeypatch.setattr(gemini, "FALLBACK_MODEL", "gemini-3.6-flash")
+    monkeypatch.setattr(gemini, "LAST_MODEL", "gemini-3.6-flash")
+    monkeypatch.setattr(chat.time, "sleep", lambda seconds: None)
     db.add_all([
         FantasyPlayer(player_id=i, player_name=name, search_name=name.lower(), position="WR", team=team, last_season=2026)
         for i, name, team in [("chase", "Ja'Marr Chase", "CIN"), ("collins", "Nico Collins", "HOU")]
@@ -83,6 +86,8 @@ class Gemini:
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if isinstance(reply, httpx.Response):
+            return reply
         if isinstance(reply, int):
             return httpx.Response(reply, json={"error": {"message": "bad key secret-key"}})
         return httpx.Response(200, json=reply)
@@ -140,7 +145,11 @@ def test_parallel_calls_go_back_in_order_with_ids_and_signatures(ask):
     assert [(r["name"], r.get("id")) for r in replies] == [
         ("recent_games", "one"), ("role_trend", "two"), ("opponent_allowed", None),
     ]
-    assert replies[0]["response"] == TABLES["Ja'Marr Chase"]
+    assert replies[0]["response"]["rows"] == [
+        {"Week": 15, "Opponent": "at CAR", "Fantasy points": 27.1, "Receiving yards": 1024},
+        {"Week": 14, "Opponent": "vs KC", "Fantasy points": 15.04, "Receiving yards": 80},
+        {"Week": "Average", "Fantasy points": 21.1, "Receiving yards": 552},  # no empty value to misread
+    ]
     assert replies[1]["response"]["error"].startswith("Allen could be")
 
 
@@ -201,13 +210,44 @@ def test_turns_and_lookups_are_limited(ask, monkeypatch):
 # Failures
 
 @pytest.mark.parametrize("failure", [404, 429, 500, 503, httpx.ReadTimeout("slow"), httpx.ConnectError("down")])
-def test_the_fallback_starts_from_scratch(ask, failure):
-    result, gemini = ask(CHASE, failure, COLLINS, said("Nico Collins averaged 8.2 points over his last 4 games."))
+def test_the_fallback_goes_on_with_what_was_looked_up(ask, failure):
+    result, sent = ask(CHASE, failure, COLLINS, said("Ja'Marr Chase averaged 21.1 points and Nico Collins 8.2."))
 
     assert result["kind"] == "answer"
-    assert result["sources"] == [TABLES["Nico Collins"]]
-    assert gemini.models == ["gemini-3.8-flash"] * 2 + ["gemini-3.6-flash"] * 2
-    assert len(gemini.body(2)["contents"]) == 1
+    assert result["sources"] == [TABLES["Ja'Marr Chase"], TABLES["Nico Collins"]]
+    assert sent.models == ["gemini-3.8-flash"] * 2 + ["gemini-3.6-flash"] * 2
+    (message,) = sent.body(2)["contents"]  # not the first model's words, whose signatures the second can't read
+    found = json.loads(message["parts"][0]["text"])["lookup_results"]
+    assert [table["title"] for table in found] == [TABLES["Ja'Marr Chase"]["title"]]
+    assert "lookup_results" in sent.body(2)["systemInstruction"]["parts"][0]["text"]
+    assert "lookup_results" not in str(sent.body(0))
+
+
+def test_a_model_that_failed_goes_last_for_the_next_question(ask):
+    answer = said("Ja'Marr Chase averaged 21.1 points.")
+    ask(503, CHASE, answer)
+    _, sent = ask(CHASE, answer)
+    assert sent.models == ["gemini-3.6-flash"] * 2
+
+    gemini._resting["gemini-3.8-flash"] = 0.0  # its rest is over
+    assert ask(CHASE, answer)[1].models == ["gemini-3.8-flash"] * 2
+
+
+def test_overload_is_tried_again_after_a_moment(ask, monkeypatch):
+    waits = []
+    monkeypatch.setattr(chat.time, "sleep", waits.append)
+    result, sent = ask(503, 503, 503, 503, CHASE, said("Ja'Marr Chase averaged 21.1 points."))
+    assert result["kind"] == "answer" and waits == [1.0, 2.0]
+    assert len(sent.requests) == 6
+
+
+def test_a_used_up_quota_is_named_and_not_tried_again(ask, caplog):
+    spent = httpx.Response(429, json={"error": {"message": "x" * 300, "details": [
+        {"violations": [{"quotaId": "RequestsPerDay-FreeTier", "quotaValue": "20"}]}, {"retryDelay": "7s"},
+    ]}})
+    with pytest.raises(chat.ChatUnavailable):
+        ask(spent, spent)
+    assert "RequestsPerDay-FreeTier (limit 20)" in caplog.text
 
 
 @pytest.mark.parametrize("status", [400, 401, 403])
@@ -218,9 +258,9 @@ def test_a_bad_request_or_key_is_not_retried(ask, status, caplog):
 
 
 def test_shows_the_numbers_when_gemini_goes_down_after_a_lookup(ask):
-    result, _ = ask(CHASE, 503, 503)
+    result, _ = ask(CHASE, *[503] * 8)
 
-    assert (result["kind"], result["answer"]) == ("numbers", None)
+    assert (result["kind"], result["answer"], result["message"]) == ("numbers", None, chat.TOO_BUSY)
     assert result["sources"] == [TABLES["Ja'Marr Chase"]]
 
 
@@ -234,14 +274,18 @@ def test_an_unusable_reply_counts_as_a_failure(ask, reply):
     assert error.value.billable and str(error.value) == chat.UNFINISHED
 
 
-@pytest.mark.parametrize("replies, billable", [
-    ([503, 429], False), ([400], False), ([httpx.ConnectError("down"), httpx.ConnectTimeout("slow")], False),
-    ([httpx.ReadTimeout("slow"), 503], True), ([503, {}], True), ([httpx.RemoteProtocolError("cut off"), 503], True),
+DOWN = [httpx.ConnectError("down")] * 8
+
+
+@pytest.mark.parametrize("replies, billable, sent", [
+    ([503] * 8, False, False), ([400], False, False), (DOWN, False, False),
+    ([httpx.ReadTimeout("slow"), *[503] * 7], False, True), ([httpx.RemoteProtocolError("cut off"), *DOWN], False, True),
+    ([503, {}, 503, 503, 503], True, True),
 ])
-def test_a_question_is_free_only_if_gemini_never_did_any_work(ask, replies, billable):
+def test_a_visitor_only_pays_for_a_question_gemini_replied_to(ask, replies, billable, sent):
     with pytest.raises(chat.ChatUnavailable) as error:
         ask(*replies)
-    assert error.value.billable is billable
+    assert (error.value.billable, error.value.sent) == (billable, sent)
     assert ("wasn't counted" in str(error.value)) is not billable
 
 
@@ -265,12 +309,12 @@ def test_time_limit_covers_both_models(db, monkeypatch):
 
     with pytest.raises(chat.ChatUnavailable):
         chat.answer(db, "q", CTX, [], transport=httpx.MockTransport(hang))
-    assert timeouts == [25.0, 15.0]
+    assert timeouts == [12.0, 38.0]
 
 
 def test_thinking_level_is_left_out_for_older_models():
-    assert "thinkingConfig" not in chat._generation_config("gemini-2.0-flash")
-    assert chat._generation_config("gemini-3.8-flash")["thinkingConfig"] == {"thinkingLevel": "low"}
+    assert gemini.thinking("gemini-2.0-flash") == {}
+    assert gemini.thinking("gemini-3.8-flash") == {"thinkingConfig": {"thinkingLevel": "low"}}
 
 
 def test_every_lookup_is_declared_and_none_has_empty_parameters():
@@ -541,6 +585,10 @@ def check_real(tables, text):
     ("defense", "The Ravens allow 33.6 points a game to receivers, 11th most and 1.7 above the league average."),
     ("schedule", "Chase plays on Saturday, December 26 at 4:30 PM Eastern. The Colts rank 18th against receivers."),
     ("schedule", "The Bengals are expected to score 31.0 points in week 16 and 28.8 in week 17."),
+    ("schedule", "The expected score is 31 for Cincinnati and 22.5 for Indianapolis."),
+    ("schedule", "The Bengals are expected to score 28.8 points against a defense that allows 33.6 to receivers."),
+    ("schedule", "The Bengals are expected to score 28.8, and the Ravens give up 33.6 per game to receivers."),
+    ("schedule", "The Colts rank 18 against receivers. The Ravens are at 11, a better matchup."),
     ("without", "Chase drew 38.9% of the targets when Higgins was out in weeks 12 and 13, against 28.2% with him."),
     ("injuries", "Chase Brown is questionable for week 16 with an ankle injury. All six players listed are Bengals."),
     ("leaders", "Jahmyr Gibbs leads all backs with 29.5 points a game. Christian McCaffrey ranks 4th at 22.4."),
@@ -575,6 +623,11 @@ def test_right_answers_from_real_tables_pass(tables, text):
     ("chase", "Chase played 34.0% of the snaps.", "34.0 is not a value for percent of snap"),
     ("chase", "Chase had 121 catches.", "121 is not a value for catches"),
     ("defense", "The Ravens rank 5th against receivers.", "5th is not a value for rank"),
+    # What Gemini really said about a game without a betting line: a rank and points allowed, as a score
+    ("schedule", "In week 18 the Bengals host CLE. The expected score is 25 for Cincinnati and 29.6 for Cleveland.",
+     "25 is a rank; 29.6 is not an expected team score"),
+    ("schedule", "The Bengals are expected to score 29.6 points in week 18.", "29.6 is not an expected team score"),
+    ("schedule", "The Bengals are expected to score 25 in week 18.", "25 is a rank"),
     # A changed digit
     ("compare", "Picks like this have been right about 8 in 10 times.", "8 in 10"),
     ("schedule", "The game starts at 5:30 PM Eastern.", "5:30"),

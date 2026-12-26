@@ -192,7 +192,7 @@ def post_ask(body: AskRequest, request: Request, db: Session = Depends(get_db), 
             answer = chat.answer(db, body.question, context, [item.model_dump() for item in body.history])
         except chat.ChatUnavailable as error:
             if not error.billable:
-                limits.refund(db, request)
+                limits.refund(db, request, site=not error.sent)
             raise HTTPException(status_code=503, detail=str(error)) from error
     return {**answer, "questions_left": questions_left}
 

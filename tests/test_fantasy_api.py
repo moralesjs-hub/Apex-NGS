@@ -193,6 +193,7 @@ def test_ask_without_a_key_counts_nothing(client, db, monkeypatch):
 
 def gemini(monkeypatch, reply):
     """The real chat module with a stand-in for Gemini. Returns the requests it gets."""
+    monkeypatch.setattr(chat, "PAUSES", ())
     requests = []
 
     def handle(request):
@@ -217,16 +218,22 @@ def test_question_is_given_back_when_gemini_never_replied(client, db, monkeypatc
 @pytest.mark.parametrize("reply", [
     {"candidates": [{"content": {"parts": [{"text": "Cut o"}]}, "finishReason": "MAX_TOKENS"}]},
     {"candidates": [{"content": {"parts": [{"text": ""}]}, "finishReason": "STOP"}]},
-    httpx.ReadTimeout("slow"),
 ])
-def test_a_question_gemini_may_have_charged_for_stays_counted(client, db, monkeypatch, reply):
+def test_a_question_gemini_replied_to_stays_counted(client, db, monkeypatch, reply):
     requests = gemini(monkeypatch, reply)
     responses = [client.post("/api/fantasy/ask", json=question()) for _ in range(20)]
 
     assert [r.status_code for r in responses] == [503] * 15 + [429] * 5
     assert {r.json()["detail"] for r in responses[:15]} == {chat.UNFINISHED}
     assert "wasn't counted" not in chat.UNFINISHED
-    assert used(db) == {"question": 15, "all": 15} and len(requests) == 30  # two models each
+    assert used(db) == {"question": 15, "all": 15} and len(requests) == 45  # three models each
+
+
+def test_a_question_gemini_was_too_slow_for_counts_for_the_site_alone(client, db, monkeypatch):
+    gemini(monkeypatch, httpx.ReadTimeout("slow"))
+    response = client.post("/api/fantasy/ask", json=question())
+    assert (response.status_code, response.json()["detail"]) == (503, chat.UNAVAILABLE)
+    assert used(db) == {"question": 0, "all": 1}
 
 
 def test_only_so_many_questions_run_at_once(client, db, monkeypatch):

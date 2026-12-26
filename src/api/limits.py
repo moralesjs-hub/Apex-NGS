@@ -292,15 +292,16 @@ def spend(db: Session, request: Request, kind: Kind, amount: int = 1) -> int:
     return min(most - mine, site_most - everyone)
 
 
-def refund(db: Session, request: Request) -> None:
-    """Gives back what `spend` counted for this request."""
+def refund(db: Session, request: Request, site: bool = True) -> None:
+    """Gives back what `spend` counted for this request. Without `site`, only the visitor's own count."""
     spent = getattr(request.state, "ai_spent", None)
     if spent is None:
         return
     request.state.ai_spent = None
     day, kind, visitor, amount = spent
     try:
-        for row_kind, row_visitor in [(kind, visitor), (SITE["kind"], SITE["visitor"])]:
+        rows = [(kind, visitor)] + ([(SITE["kind"], SITE["visitor"])] if site else [])
+        for row_kind, row_visitor in rows:
             db.execute(
                 update(USAGE)
                 .where(

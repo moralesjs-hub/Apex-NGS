@@ -1,76 +1,79 @@
 import logging
 import os
+import time
 from typing import Any, Dict, List, Optional
+
+import httpx
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
-from google.genai.errors import APIError
 
 load_dotenv()
+
+from src.agents import gemini  # noqa: E402  (it reads the model names from .env)
+
 logger = logging.getLogger(__name__)
 
-PRIMARY_MODEL = os.getenv("PRIMARY_MODEL", "gemini-3.8-flash")
-FALLBACK_MODEL = os.getenv("FALLBACK_MODEL", "gemini-3.6-flash")
-MODEL_CANDIDATES = [PRIMARY_MODEL, FALLBACK_MODEL]
+# Together less than the 90 seconds the web app waits for a report.
+REPORT_TIME = 65.0
+MODEL_TIME = 25.0  # for one model, unless it is the last one left
+EMBEDDING_TIME = 8.0
 
 
 class ScoutingAgent:
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None, transport: Optional[httpx.BaseTransport] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        self._client = None
-
-    @property
-    def client(self) -> genai.Client:
-        if self._client is None:
-            if not self.api_key:
-                raise ValueError("GEMINI_API_KEY environment variable is not configured in .env")
-            self._client = genai.Client(api_key=self.api_key)
-        return self._client
+        self._transport = transport
 
     def _call_resilient_llm(self, prompt: str) -> Optional[str]:
-        for model_name in MODEL_CANDIDATES:
-            try:
-                logger.info(f"Dispatching prompt to {model_name}...")
-                response = self.client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                )
-                if response and response.text:
-                    return response.text
-            except (APIError, Exception) as err:
-                logger.warning(f"Model {model_name} unavailable ({err.__class__.__name__}). Attempting fallback...")
+        if not self.api_key:
+            return None
+        deadline = time.monotonic() + REPORT_TIME
+        models = gemini.models()
+        with httpx.Client(transport=self._transport) as client:
+            for model in models:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                body = {
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": gemini.thinking(model),
+                }
+                seconds = remaining if model == models[-1] else min(remaining, MODEL_TIME)
+                try:
+                    text = gemini.text_of(gemini.post(client, self.api_key, model, body, seconds))
+                except gemini.Failed as failure:
+                    logger.warning("Gemini model %s failed: %s", model, failure)
+                    if failure.final:
+                        break
+                    continue
+                if text:
+                    return text
+                logger.warning("Gemini model %s gave no report", model)
 
-        logger.warning("All LLM candidate models exhausted. Activating analytical heuristic engine.")
+        logger.warning("No Gemini model wrote the report, so it comes from the built-in template")
         return None
 
     def embed_text(self, text: str) -> List[float]:
-        """Generates 768-dimensional float vectors for Neon pgvector."""
-        if not text or not text.strip():
+        """A vector of 768 numbers for pgvector, or an empty list if Gemini can't make one."""
+        if not text or not text.strip() or not self.api_key:
             return []
-
-        try:
-            res = self.client.models.embed_content(
-                model="gemini-embedding-001",
-                contents=text.strip(),
-                config=types.EmbedContentConfig(output_dimensionality=768),
-            )
-            if hasattr(res, "embeddings") and res.embeddings:
-                return [float(x) for x in res.embeddings[0].values][:768]
-            elif hasattr(res, "embedding") and res.embedding:
-                return [float(x) for x in res.embedding.values][:768]
-        except Exception:
-            try:
-                res = self.client.models.embed_content(
-                    model="gemini-embedding-001",
-                    contents=text.strip(),
-                )
-                if hasattr(res, "embeddings") and res.embeddings:
-                    return [float(x) for x in res.embeddings[0].values][:768]
-                elif hasattr(res, "embedding") and res.embedding:
-                    return [float(x) for x in res.embedding.values][:768]
-            except Exception as e:
-                logger.error(f"Vector embedding failed: {e}")
-
+        body = {
+            "model": f"models/{gemini.EMBEDDING_MODEL}",
+            "content": {"parts": [{"text": text.strip()}]},
+            "outputDimensionality": 768,
+        }
+        with httpx.Client(transport=self._transport) as client:
+            for _ in range(2):
+                try:
+                    reply = gemini.post(
+                        client, self.api_key, gemini.EMBEDDING_MODEL, body, EMBEDDING_TIME, method="embedContent"
+                    )
+                    return [float(x) for x in reply["embedding"]["values"]][:768]
+                except gemini.Failed as failure:
+                    logger.warning("Embedding failed: %s", failure)
+                    if failure.final:
+                        break
+                except (KeyError, TypeError, ValueError):
+                    logger.warning("Embedding failed: unreadable response")
         return []
 
     def _synthesize_analytical_receiver_dossier(self, player_name: str, metrics: Dict[str, Any]) -> str:
@@ -153,7 +156,7 @@ Analyze the following Next Gen Stats tracking profile for wide receiver {player_
 - Average Separation at Target: {metrics.get('separation', 0.0):.2f} yards
 - Route Separation Index (RSI): {metrics.get('route_separation_index', 0.0):.2f}
 - Cushion Delta: {metrics.get('cushion_delta', 0.0):.2f} yards
-- Catch % Over Expected: {metrics.get('catch_pct', 0.0):.1f}%
+- Catch Rate (share of targets caught, not compared with expectation): {metrics.get('catch_pct', 0.0):.1f}%
 - Intended Air Yard Depth: {metrics.get('air_yards', 0.0):.1f} yards
 - Target Volume: {metrics.get('targets', 0)} targets
 

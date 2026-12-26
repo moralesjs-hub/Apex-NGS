@@ -185,3 +185,11 @@ Errors are `{"detail": "a sentence for the visitor"}`: 404 unknown player or wee
 - `lookups.py` uses the defense ranking and the replay rule from `picks.py` (`defense_ranks`, `is_replay`), so page and chat cannot disagree.
 - A question is refunded only if Gemini never returned a reply. At most 8 questions run at once; the ninth gets a 503 before anything is spent.
 - Stored questions are deleted after 90 days.
+
+### After the first run with real Gemini (2026-12-26)
+
+- `src/agents/gemini.py` makes every Gemini request, for scouting reports too, so all of them have time limits. `google-genai` is gone.
+- Three models are tried: `PRIMARY_MODEL`, `FALLBACK_MODEL`, `LAST_MODEL`. One that failed goes last for a minute. The next model gets the lookups already done.
+- One reply may take 12 seconds while another model is left, and a question 50 seconds. When every model is overloaded, they are tried again after 1, 2 and 4 seconds.
+- A question Gemini never replied to isn't counted for the visitor. It still counts for the site if Gemini may have charged for it.
+- Gemini gets lookup rows with a name on every value. A rank, or points allowed, can't be passed off as a team's expected score.
