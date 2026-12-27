@@ -12,7 +12,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
-from src.analytics.matchups import ESTIMATE_NOTE
+from src.analytics.matchups import CHANCES_NOTE, ESTIMATE_NOTE
 
 
 # Characters that the PDF's built-in font can't draw.
@@ -137,6 +137,8 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
     elements.append(Paragraph(banner, subtitle_style))
     elements.append(Spacer(1, 4))
     title = ", ".join(filter(None, [player_data.get("player_name") or "Target Player", player_data.get("team")]))
+    if player_data.get("now_team"):
+        title += f", now {player_data['now_team']}"
     elements.append(Paragraph(html.escape(title), title_style))
     elements.append(Spacer(1, 6))
 
@@ -188,16 +190,15 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
 
     # Defensive Scheme Vulnerability Matrix
     elements.append(Paragraph("DEFENSIVE SCHEME MATCHUP VULNERABILITY MATRIX", section_heading))
-    elements.append(Paragraph(ESTIMATE_NOTE, body_style))
+    elements.append(Paragraph(f"{ESTIMATE_NOTE} {CHANCES_NOTE}", body_style))
     elements.append(Spacer(1, 6))
 
     scheme_rows = [
         [
             Paragraph("Coverage Scheme", table_header),
-            Paragraph("Est. Sep", table_header),
-            Paragraph("Delta", table_header),
-            Paragraph("Est. Win Rate", table_header),
-            Paragraph("Leverage Rating", table_header),
+            Paragraph("Estimated Separation", table_header),
+            Paragraph("Change From Average", table_header),
+            Paragraph("His Chances", table_header),
             Paragraph("Coaching Note", table_header),
         ]
     ]
@@ -207,12 +208,11 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
             Paragraph(s["scheme"], table_text),
             Paragraph(f"{s['projected_separation']} yds", table_text),
             Paragraph(f"{s['baseline_diff']:+.2f} yds", table_text),
-            Paragraph(f"{s['win_rate']}%", table_text),
-            Paragraph(s["leverage_rating"], table_text),
+            Paragraph(s["chances"], table_text),
             Paragraph(f"<b>For the {s['coaching_note_for']}:</b> {html.escape(s['coaching_mandate'])}", table_text),
         ])
 
-    t_schemes = Table(scheme_rows, colWidths=[105, 50, 50, 55, 105, 175])
+    t_schemes = Table(scheme_rows, colWidths=[125, 65, 75, 55, 220])
     t_schemes.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
         ("ALIGN", (0, 0), (-1, -1), "LEFT"),

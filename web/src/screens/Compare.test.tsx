@@ -143,7 +143,7 @@ test("swaps, and picking the other side's player trades places", async () => {
 test("changing position resets both players and links to the right screen", async () => {
   const user = open("/compare?a=w1&b=w2&wr=w3");
   await summary("Low Lou leads on catch rate, Top Tom on separation");
-  expect(screen.getByRole("link", { name: /Low Lou/ }).getAttribute("href")).toBe("/?wr=w1");
+  expect(screen.getByRole("link", { name: /Low Lou/ }).getAttribute("href")).toBe("/receivers?wr=w1");
   await user.click(screen.getByRole("button", { name: "Quarterbacks" }));
   await summary("Rated Ray leads on completion over expected and passer rating");
   expect(screen.getByTestId("url").textContent).toBe("?wr=w3&pos=qb");
@@ -228,4 +228,10 @@ test("keeps the ranks when loading them again in the background fails", async ()
   expect(client.getQueryCache().getAll().every((q) => q.isDisabled() || q.state.status === "error")).toBe(true);
   await summary("Top Tom leads on catch rate, Mid Max on separation");
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("marks each number with its player's color", async () => {
+  open("/compare?a=w1&b=w2");
+  const row = await screen.findByRole("listitem", { name: /^Separation\./ });
+  expect([...row.querySelectorAll("span[data-tone]")].map((e) => e.getAttribute("data-tone"))).toEqual(["offense", "defense"]);
 });

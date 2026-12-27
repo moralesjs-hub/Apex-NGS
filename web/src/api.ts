@@ -1,9 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useSeason } from "./state";
 
 export interface Receiver {
   player_id: string;
   player_name: string;
   team: string;
+  /** His team today, when it isn't `team`. */
+  now_team?: string | null;
   season: number;
   targets: number;
   receptions: number;
@@ -19,6 +22,7 @@ export interface Quarterback {
   player_id: string;
   player_name: string;
   team: string;
+  now_team?: string | null;
   season: number;
   attempts: number;
   time_to_throw: number;
@@ -28,7 +32,7 @@ export interface Quarterback {
   pressure_risk_index: number;
 }
 
-export type Player = Pick<Receiver, "player_id" | "player_name" | "team">;
+export type Player = Pick<Receiver, "player_id" | "player_name" | "team" | "now_team">;
 
 export interface Percentiles extends Player {
   position: "WR/TE" | "QB";
@@ -44,6 +48,8 @@ export interface Scheme {
   scheme: string;
   projected_separation: number;
   baseline_diff: number;
+  /** The receiver's. It comes from the same limits as `leverage_rating`, which the site no longer shows, nor `win_rate`. */
+  chances: "Low" | "Medium" | "High";
   win_rate: number;
   leverage_rating: "OFFENSIVE ADVANTAGE" | "NEUTRAL" | "DEFENSIVE LOCKDOWN";
   /** Which side the note is for. */
@@ -63,6 +69,9 @@ export interface Matchup extends Player {
 /** Weeks below the Next Gen Stats volume cutoff are missing, so week numbers can skip. */
 export interface ReceiverWeek { week: number; targets: number; separation: number | null; cushion: number | null }
 export interface QuarterbackWeek { week: number; attempts: number; time_to_throw: number | null; passer_rating: number | null }
+
+/** `seasons` has his totals for every season, newest first. An API from before that leaves it out. */
+export interface Trend<W, T> { weeks: W[]; seasons?: T[] }
 
 /** `can_rewrite` is false when a report is saved and this visitor may not replace it. */
 export interface SavedDossier { player_id: string; season: number; dossier: string | null; indexed: boolean; can_rewrite: boolean }
@@ -162,11 +171,25 @@ export async function downloadPdf(playerId: string, season: number) {
   setTimeout(() => URL.revokeObjectURL(link.href), 40_000);
 }
 
+/** Older versions of the API only send the first two. */
+interface Seasons {
+  seasons: number[];
+  default: number | null;
+  /** The latest week with figures, by season. Playoff weeks don't count, as in the season totals. */
+  last_week?: Record<string, number>;
+  /** Whether the default season's last week still has games to come. */
+  in_progress?: boolean;
+  updated_at?: string | null;
+}
+
 export const useSeasons = () =>
-  useQuery({
-    queryKey: ["seasons"],
-    queryFn: () => request<{ seasons: number[]; default: number | null }>("/api/analytics/seasons"),
-  });
+  useQuery({ queryKey: ["seasons"], queryFn: () => request<Seasons>("/api/analytics/seasons") });
+
+/** The latest week in the figures of the season on screen, or null if that isn't known. */
+export function useStatsWeek(): number | null {
+  const season = useSeason();
+  return useSeasons().data?.last_week?.[season] ?? null;
+}
 
 export const useReceivers = (season: number) =>
   useQuery({
@@ -198,11 +221,10 @@ export const useMatchup = (playerId: string | undefined, season: number) =>
     enabled: !!playerId,
   });
 
-export const useTrend = <W extends ReceiverWeek | QuarterbackWeek>(playerId: string | undefined, season: number) =>
+export const useTrend = <W extends ReceiverWeek | QuarterbackWeek, T>(playerId: string | undefined, season: number) =>
   useQuery({
     queryKey: ["trend", playerId, season],
-    queryFn: async () =>
-      (await request<{ weeks: W[] }>(`/api/analytics/player-trend/${encodeURIComponent(playerId!)}?season=${season}`)).weeks,
+    queryFn: () => request<Trend<W, T>>(`/api/analytics/player-trend/${encodeURIComponent(playerId!)}?season=${season}`),
     enabled: !!playerId,
   });
 

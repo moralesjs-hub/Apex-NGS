@@ -1,6 +1,6 @@
 import type { Player } from "./api";
 
-/** What people call each team, by the code in the data: city, nickname, then short forms and other sites' codes. */
+/** What people call each team, by the code in the data: city, nickname, then short forms, other sites' codes and old ones. */
 const TEAMS: Record<string, string[]> = {
   ARI: ["Arizona", "Cardinals", "ARZ"],
   ATL: ["Atlanta", "Falcons"],
@@ -18,9 +18,9 @@ const TEAMS: Record<string, string[]> = {
   IND: ["Indianapolis", "Colts"],
   JAX: ["Jacksonville", "Jaguars", "Jags", "JAC"],
   KC: ["Kansas City", "Chiefs", "KAN"],
-  LA: ["Los Angeles", "Rams", "LAR"],
-  LAC: ["Los Angeles", "Chargers", "LA"],
-  LV: ["Las Vegas", "Raiders", "LVR"],
+  LA: ["Los Angeles", "Rams", "LAR", "STL"],
+  LAC: ["Los Angeles", "Chargers", "LA", "SD"],
+  LV: ["Las Vegas", "Raiders", "LVR", "OAK"],
   MIA: ["Miami", "Dolphins"],
   MIN: ["Minnesota", "Vikings"],
   NE: ["New England", "Patriots", "Pats", "NWE"],
@@ -35,6 +35,13 @@ const TEAMS: Record<string, string[]> = {
   TEN: ["Tennessee", "Titans"],
   WAS: ["Washington", "Commanders", "WSH"],
 };
+
+/** Other sites' codes for teams, in lower case, such as "jac" for JAX. Without the ones that several teams could mean. */
+export const TEAM_ALIASES: Record<string, string> = Object.fromEntries(
+  Object.entries(TEAMS).flatMap(([code, names]) =>
+    names.filter((name) => /^[A-Z]{2,3}$/.test(name) && !(name in TEAMS) && name !== "NY").map((name) => [name.toLowerCase(), code]),
+  ),
+);
 
 /** Words without case, accents and punctuation, so "aj" finds "A.J." and "st brown" finds "St. Brown". */
 const wordsOf = (text: string) =>
@@ -54,12 +61,15 @@ export enum Fit {
   TeamPart,
 }
 
-/** Null when a word fits neither the name nor the team. The team text can hold more than the code, such as "WR, CIN". */
+/** His team in the season shown, and the one he plays for today if that is another. */
+export const teamText = ({ team, now_team: now }: Player) => (now ? `${team}, now\u00a0${now}` : team);
+
+/** Null when a word fits neither the name nor a team of his. The team text can hold more than the code, such as "WR, CIN". */
 export function fitOf(player: Player, query: string): Fit | null {
   const name = wordsOf(player.player_name);
   const joined = name.join(" ");
   const typed = wordsOf(query);
-  const team = wordsOf(player.team).flatMap((word) => [[word], ...(NAMES.get(word) ?? [])]);
+  const team = wordsOf(`${player.team} ${player.now_team ?? ""}`).flatMap((word) => [[word], ...(NAMES.get(word) ?? [])]);
   const whole = team.filter((words) => words.every((word) => typed.includes(word))).flat();
   return typed.reduce<Fit | null>((worst, word) => {
     if (worst === null) return null;

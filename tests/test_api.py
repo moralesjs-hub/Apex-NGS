@@ -1,8 +1,10 @@
+from datetime import datetime
+
 import pytest
 from fastapi.testclient import TestClient
 
 from src.api import main
-from src.db.models import ScoutingDossier
+from src.db.models import FantasyGame, FantasyPlayer, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
 
 
@@ -29,7 +31,41 @@ def dossier_seasons(db, player_id):
 
 
 def test_lists_loaded_seasons(client):
-    assert client.get("/api/analytics/seasons").json() == {"seasons": [2025, 2024], "default": 2025}
+    answer = client.get("/api/analytics/seasons").json()
+    assert (answer["seasons"], answer["default"]) == ([2025, 2024], 2025)
+
+
+def test_says_how_current_each_season_is(client, two_seasons, add_receiver, add_qb):
+    add_receiver("w", season=2024, week=22)  # the playoffs, which season totals leave out
+    add_receiver("w", season=2024, week=18)
+    add_receiver("w", season=2025, week=5)
+    add_qb("q", season=2025, week=6, created_at=datetime(2030, 1, 2, 3, 4, 5, 678))
+    add_receiver("t", season=2023)  # only a season total
+    answer = client.get("/api/analytics/seasons").json()
+    assert answer["last_week"] == {"2024": 18, "2025": 6}
+    assert answer["updated_at"] == "2030-01-02T03:04:05Z"
+    assert answer["in_progress"] is False
+
+    def game(week, score):
+        two_seasons.add(FantasyGame(game_id=f"{week} {score}", season=2025, week=week, kickoff=datetime(2025, 10, 9),
+                                    home_team="A", away_team="B", home_score=score, away_score=score))
+        two_seasons.commit()
+        return client.get("/api/analytics/seasons").json()["in_progress"]
+
+    assert game(6, 20) is False
+    assert game(7, None) is False
+    assert game(6, None) is True
+
+
+def test_seasons_answer_without_data_or_without_the_fantasy_tables(client, two_seasons):
+    FantasyGame.__table__.drop(two_seasons.get_bind())
+    assert client.get("/api/analytics/seasons").json()["in_progress"] is False
+    for model in (NGSRecipientMetric, NGSPassingMetric):
+        two_seasons.query(model).delete()
+    two_seasons.commit()
+    assert client.get("/api/analytics/seasons").json() == {
+        "seasons": [], "default": None, "last_week": {}, "in_progress": False, "updated_at": None,
+    }
 
 
 @pytest.mark.parametrize("path", ["receivers", "qbs"])
@@ -101,3 +137,40 @@ def test_status_says_who_can_build_the_index(client, monkeypatch, key, owner, ca
     monkeypatch.setattr(main, "get_agent", lambda: OfflineAgent(api_key=key))
     headers = {"X-Admin-Token": "secret" if owner else "guess"}
     assert client.get("/api/system/status", headers=headers).json()["can_index"] is can_index
+
+
+def rostered(db, player_id, team, status="ACT", last_season=2025):
+    db.merge(FantasyPlayer(
+        player_id=player_id, player_name="X", search_name="x", position="WR", team=team, roster_status=status,
+        last_season=last_season,
+    ))
+    db.commit()
+
+
+def now_team(client, kind="receivers", season=None):
+    [row] = client.get(f"/api/analytics/{kind}", params={"season": season} if season else {}).json()["data"]
+    return row["now_team"]
+
+
+def test_a_traded_player_has_his_team_of_today(client, two_seasons):
+    rostered(two_seasons, "wr1", "KC")
+    rostered(two_seasons, "qb1", "ATL", "DEV")
+    assert (now_team(client), now_team(client, season=2025), now_team(client, "qbs")) == ("KC", "KC", "ATL")
+    assert {row["now_team"] for row in client.get("/api/analytics/receivers?season=2024").json()["data"]} == {None}
+
+
+@pytest.mark.parametrize("then, roster", [
+    ("CIN", None), ("CIN", ("CIN",)), ("CIN", (None,)), ("CIN", ("KC", "CUT")), ("CIN", ("KC", "ACT", 2024)),
+    ("LA", ("LAR",)), ("WSH", ("WAS",)),
+])
+def test_no_team_of_today_when_it_is_the_same_or_unknown(client, two_seasons, then, roster):
+    two_seasons.query(NGSRecipientMetric).update({"team": then})
+    if roster:
+        rostered(two_seasons, "wr1", *roster)
+    assert now_team(client) is None
+
+
+def test_the_leaderboards_work_without_the_fantasy_tables(client, two_seasons):
+    FantasyPlayer.__table__.drop(two_seasons.connection())
+    two_seasons.commit()
+    assert now_team(client) is None and now_team(client, "qbs") is None

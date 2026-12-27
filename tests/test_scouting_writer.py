@@ -7,7 +7,7 @@ import pytest
 
 from src.agents import gemini, scouting_writer
 from src.agents.scouting_writer import ScoutingAgent
-from src.analytics.matchups import ADVANTAGE, LOCKDOWN, estimate_coverages
+from src.analytics.matchups import estimate_coverages
 from src.analytics.metrics import route_separation_index
 
 METRICS = {"catch_pct": 75.3, "targets": 100}
@@ -123,20 +123,46 @@ def test_the_built_in_report_agrees_with_the_coverage_table(cushion, separation)
     for air_yards in (2.0, 6.9, 7.0, 9.9, 11.5, 13.1, 20.0):
         metrics = numbers(cushion, separation, air_yards)
         table = estimate_coverages(cushion, separation, air_yards, metrics["route_separation_index"])
-        rating = {s["scheme"][:7]: s["leverage_rating"] for s in table}
-        lowest = {s["scheme"][:7] for s in table if s["win_rate"] == min(s["win_rate"] for s in table)}
+        named = {band: {s["scheme"][:7] for s in table if s["chances"] == band} for band in ("Low", "Medium", "High")}
+        best = named["Low"] or named["Medium"]
         finding, plan = built_in(metrics).split("**2. Coverage")[1].split("**3. Defensive")
         advised = set(re.findall(r"Cover \d", plan.split("- Avoid")[0]))
 
-        assert set(re.findall(r"Cover \d", finding)) == lowest
-        assert not any(rating[name] == ADVANTAGE for name in advised)
-        assert advised == (set() if rating[min(lowest)] == ADVANTAGE else lowest)
-        assert ("No coverage favors the defense" in finding) == (LOCKDOWN not in rating.values())
+        for band, coverages in named.items():
+            if len(coverages) == 5:
+                assert f"His chances are {band.lower()} against all five" in finding
+            elif coverages:
+                part = re.search(rf"{band.lower()} against ((?:Cover \d|, (?=Cover)| and (?=Cover))+)", finding)[1]
+                assert set(re.findall(r"Cover \d", part)) == coverages
+        assert advised == best
+        assert ("No coverage favors the defense" in finding) == (not named["Low"] and bool(named["Medium"]))
+        assert ("- Avoid" in plan) == (bool(best) and bool(named["High"]))
         if "- Avoid" in plan:
-            assert set(re.findall(r"Cover \d", plan.split("- Avoid")[1])) == {n for n, r in rating.items() if r == ADVANTAGE}
+            assert set(re.findall(r"Cover \d", plan.split("- Avoid")[1])) == named["High"]
 
 
-def test_coverages_with_the_same_lowest_estimate_are_all_named():
+def test_coverages_with_the_same_chances_are_all_named():
     report = built_in(numbers(7.0, 0.5, -1.5))
     assert "Use Cover 1, Cover 2, Cover 3, Cover 4 or Cover 6. The estimates don't tell these apart." in report
     assert "short, 1.5 yards behind the line of scrimmage" in report
+
+
+def test_three_levels_of_chances_read_as_one_sentence():
+    schemes = [{"scheme": f"Cover {n} (X)", "chances": chances, "coaching_mandate": "Note."}
+               for n, chances in [(1, "High"), (2, "Medium"), (3, "Medium"), (4, "Low"), (6, "Low")]]
+    assert scouting_writer.coverage_advice(schemes) == {
+        "finding": "His chances are low against Cover 4 and Cover 6, medium against Cover 2 and Cover 3, and high against Cover 1.",
+        "plan": "Use Cover 4 or Cover 6. The estimates don't tell these apart.\n- Avoid Cover 1, where his chances are high.",
+    }
+
+
+@pytest.mark.parametrize("cpoe, said", [
+    (6.62, "6.6 percentage points above"), (-3.1, "3.1 percentage points below"), (-0.04, "as many passes as expected"),
+])
+@pytest.mark.parametrize("seconds", [2.4, 3.1])
+def test_the_built_in_quarterback_report_only_says_what_the_numbers_say(cpoe, said, seconds):
+    metrics = {"time_to_throw": seconds, "aggressiveness": 16.9, "cpoe": cpoe, "passer_rating": 99.0, "pressure_risk_index": 4.1}
+    report = ScoutingAgent()._synthesize_analytical_qb_dossier("A Passer", metrics)
+    assert said in report and f"{seconds:.2f} seconds" in report and "16.9% of his passes" in report
+    assert "-0.0" not in report and "don't count pressures, hits or sacks" in report
+    assert not re.search(r"strip|scrambl|slant|struggle|vulnerab|collapse|disguise", report, re.I)

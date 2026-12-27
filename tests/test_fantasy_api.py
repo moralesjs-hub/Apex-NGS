@@ -104,6 +104,14 @@ def test_players_of_this_season_and_last_by_name(client):
     assert client.get("/api/fantasy/players").json()["examples"] == [["a", "b"]]
 
 
+def test_example_lineup(client, monkeypatch):
+    example = {"week": 17, "player_ids": ["a", "b"]}
+    monkeypatch.setattr(picks, "example_lineup", lambda db, now: example)
+    assert client.get("/api/fantasy/lineup/example").json() == example
+    monkeypatch.setattr(picks, "example_lineup", lambda db, now: None)
+    assert client.get("/api/fantasy/lineup/example").json() == {"week": None, "player_ids": []}
+
+
 @pytest.mark.parametrize("path, body, says", [
     ("pick", {"player_ids": ["a"]}, "2 to 4"),
     ("pick", {"player_ids": ["a", "a"]}, "2 to 4"),

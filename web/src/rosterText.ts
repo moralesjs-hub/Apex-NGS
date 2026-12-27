@@ -1,4 +1,5 @@
 import type { FantasyPlayer } from "./fantasy";
+import { TEAM_ALIASES } from "./teams";
 
 /** What a pasted name turned out to be. Only `found` ones are certain enough to add. */
 export interface Unclear { text: string; options: FantasyPlayer[] }
@@ -23,11 +24,6 @@ const STATUS = /^(q|d|o|p|out|gtd|ir|pup|sus|dtd|questionable|doubtful|probable|
 /** The opponent and the time of the game. */
 const GAME = /^(vs|at|sun|mon|tue|wed|thu|fri|sat|am|pm|et)$/;
 const UNCOVERED = /^(k|pk|dst|def|defense)\d?$/;
-/** Other sites' codes for teams that this site writes differently. */
-export const TEAM_ALIASES: Record<string, string> = {
-  jac: "JAX", lar: "LA", stl: "LA", wsh: "WAS", was: "WAS", oak: "LV", lvr: "LV", sd: "LAC", gnb: "GB", kan: "KC", nwe: "NE", nor: "NO",
-  sfo: "SF", tam: "TB", arz: "ARI", blt: "BAL", clv: "CLE", hst: "HOU",
-};
 export const MAX_OPTIONS = 6;
 
 /** Words without case, accents and punctuation. "A.J." is one word, and "Amon-Ra" is two. */
@@ -50,6 +46,22 @@ export const lastName = (name: string) => wordsOf(name.trim().split(/\s+/).slice
 const nameKey = (words: string[]) => words.filter((w, i) => i === 0 || !isSuffix(w)).join("");
 const suffixOf = (words: string[]) => words.slice(1).find(isSuffix);
 
+/** How many letters have to be changed, added or left out. */
+export function edits(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+/** The same for typing, where two letters that changed places are one mistake. */
+const slips = (a: string, b: string) => {
+  const at = [...a].findIndex((letter, i) => letter !== b[i]);
+  return at >= 0 && a.slice(0, at) + (a[at + 1] ?? "") + a[at] + a.slice(at + 2) === b ? 1 : edits(a, b);
+};
+
 interface Known { player: FantasyPlayer; key: string; suffix: string | undefined; initial: string; last: string }
 
 /** Finds the players in a roster pasted from anywhere: a name a line, or separated by commas. */
@@ -59,6 +71,29 @@ export function readPasted(text: string, players: FantasyPlayer[]): PastedRoster
     const plain = words.filter((w, i) => i === 0 || !isSuffix(w));
     return { player, key: plain.join(""), suffix: suffixOf(words), initial: plain[0]?.[0] ?? "", last: lastName(player.player_name) };
   });
+  /** Whoever a misspelled name comes closest to. What stands beside the name must not say that it is someone else. */
+  const nearest = (words: string[], { team, position }: { team?: string; position?: string }) => {
+    const name = words.join("");
+    const last = words.slice(1).join("");
+    let least = 3;
+    let best: Known[] = [];
+    for (const k of known) {
+      if (position && k.player.position !== position) continue;
+      const first = k.key.slice(0, -k.last.length);
+      const sameTeam = team !== undefined && k.player.team === team;
+      const off = !last ? (k.last.length >= 7 && (sameTeam || !team) ? slips(name, k.last) : 3)
+        : name.startsWith(first) ? slips(name.slice(first.length), k.last)
+        : words[0]!.length === 1 ? (sameTeam && words[0] === k.initial ? slips(last, k.last) : 3)
+        : sameTeam ? slips(name, k.key) : 3;
+      // Two wrong letters are only one mistake too many in a long name. Without the first name, one is all there is to go by.
+      const most = !last || words[0]!.length === 1 || k.last.length < 5 || (team && !sameTeam) ? 1 : 2;
+      if (off > most || off > least) continue;
+      if (off < least) best = [];
+      least = off;
+      best.push(k);
+    }
+    return best;
+  };
   const named = (words: string[]) => known.filter((k) => k.key === nameKey(words));
   const teams = new Map<string, string>(Object.entries(TEAM_ALIASES));
   for (const { team } of players) if (team) teams.set(team.toLowerCase(), team);
@@ -164,6 +199,7 @@ export function readPasted(text: string, players: FantasyPlayer[]): PastedRoster
         continue;
       }
     }
+    if (hits.length === 0) hits = nearest(words.filter((w, i) => i === 0 || !isSuffix(w)), entry);
     if (hits.length > 0 && hits.length <= MAX_OPTIONS) result.unclear.push({ text: entry.text, options: hits.map((k) => k.player) });
     else result.missing.push(entry.text);
   }

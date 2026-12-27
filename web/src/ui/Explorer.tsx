@@ -1,12 +1,14 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Player } from "../api";
+import { useLocation, useNavigationType } from "react-router";
+import { useStatsWeek, type Player } from "../api";
 import { useSeason, useUrlState } from "../state";
-import { Fit, fitOf } from "../teams";
+import { Fit, fitOf, teamText } from "../teams";
 import css from "./Explorer.module.css";
 import { Leaderboard, sortRows, type Sort } from "./Leaderboard";
 import { Message } from "./Message";
 import { measured, Scatter, type Measure } from "./Scatter";
+import { LAST_REGULAR_WEEK } from "./TrendChart";
 
 export type SeasonRow = Player & { season: number };
 
@@ -75,6 +77,19 @@ function useLiveFilters() {
   return { q, min, change, save };
 }
 
+/** For a link to a part of the page: Back from there puts the focus on the link again. */
+function useReturnFocus(hash: string) {
+  const link = useRef<HTMLAnchorElement>(null);
+  const now = useLocation().hash;
+  const type = useNavigationType();
+  const before = useRef(now);
+  useEffect(() => {
+    if (type === "POP" && before.current === hash && now === "" && document.activeElement?.closest(hash)) link.current?.focus({ preventScroll: true });
+    before.current = now;
+  }, [now, hash, type]);
+  return link;
+}
+
 interface Props<T> {
   config: ExplorerConfig<T>;
   query: UseQueryResult<T[]>;
@@ -118,17 +133,21 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
   const { get, set } = useUrlState();
   const { q, min: minText, change, save } = useLiveFilters();
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const week = useStatsWeek();
+  // A finished season needs no week.
+  const through = week !== null && week < LAST_REGULAR_WEEK ? ` through week ${week}` : "";
+  const toTable = useReturnFocus("#table");
   const panelRef = useRef<HTMLElement>(null);
 
   const volumes = all.map(size.value);
   const [lowest, highest] = [Math.min(...volumes), Math.max(...volumes)];
   const min = Math.min(Math.max(Number(minText) || lowest, lowest), highest);
-  const teams = useMemo(() => [...new Set(all.map((r) => r.team))].sort(), [all]);
+  const teams = useMemo(() => [...new Set(all.flatMap((r) => (r.now_team ? [r.team, r.now_team] : [r.team])))].sort(), [all]);
   const askedTeam = get("team") ?? "";
   const team = teams.includes(askedTeam) ? askedTeam : "";
 
   const rows = useMemo(
-    () => search(all, q).filter((r) => size.value(r) >= min && (!team || r.team === team)),
+    () => search(all, q).filter((r) => size.value(r) >= min && (!team || r.team === team || r.now_team === team)),
     [all, size, min, team, q],
   );
 
@@ -137,18 +156,22 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
   const known = asked === "player_name" || asked === "team" || columns.some((c) => c.key === asked);
   const sortKey = known ? asked! : main.key;
   const dir = get("dir") === "asc" ? "asc" : "desc";
+  // Names and teams have no rank, so those sorts keep the main measure.
+  const ranking = columns.find((c) => c.key === sortKey) ?? main;
+  const lowestFirst = ranking.key === sortKey && dir === "asc";
   const sorted = useMemo(() => sortRows(rows, columns, { key: sortKey, dir }), [rows, columns, sortKey, dir]);
 
   const askedId = get(urlKey);
   const found = all.find((r) => r.player_id === askedId);
-  const current = found ?? leaderOf(all, main)!;
+  // Nobody picked: the best of those shown, so a search for a team opens on one of its players.
+  const current = found ?? leaderOf(rows, main) ?? leaderOf(all, main)!;
   // The only match is shown without picking him, so the visitor's own player is back when the filters go.
   const filtered = q !== "" || team !== "" || min > lowest;
   const only = filtered && rows.length === 1 ? rows[0]! : undefined;
   const selected = only ?? current;
   const selectedId = selected.player_id;
   const visible = rows.some((r) => r.player_id === selectedId);
-  const rank = 1 + rows.filter((r) => main.value(r) > main.value(selected)).length;
+  const rank = 1 + rows.filter((r) => (lowestFirst ? ranking.value(r) < ranking.value(selected) : ranking.value(r) > ranking.value(selected))).length;
   const among = (team && ` for ${team}`) + (min > lowest ? ` with at least ${min} ${size.label.toLowerCase()}` : "");
 
   const currentId = current.player_id;
@@ -198,10 +221,13 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
           <option value="">All teams</option>
           {teams.map((t) => <option key={t}>{t}</option>)}
         </select>
-        <p className={css.count} role="status">
-          {stale ? `Loading ${season}` : filtered ? `Showing ${rows.length} of ${all.length} ${noun}` : `Showing all ${all.length} ${noun}`}
-        </p>
         {filtered && <button type="button" className="button" onClick={clear}>Clear filters</button>}
+        <div className={css.count}>
+          <p role="status">
+            {stale ? `Loading ${season}` : filtered ? `Showing ${rows.length} of ${all.length} ${noun}` : `${all.length} ${noun}${through}`}
+          </p>
+          {rows.length > 1 && <a ref={toTable} className={css.toTable} href="#table">See all {rows.length}</a>}
+        </div>
       </div>
 
       {/* Below the search box, which would jump if these went away above it. The best of a search is not the best of the season. */}
@@ -241,13 +267,13 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
 
         <section ref={panelRef} className={`panel ${css.player}`} aria-label="Selected player">
           <div>
-            <h2>{selected.player_name} <span className={css.team}>{selected.team}</span></h2>
+            <h2>{selected.player_name} <span className={css.team}>{teamText(selected)}</span></h2>
             <p className={css.standing}>
-              {askedId && !found && !only && `The player you had selected has no ${selected.season} figures, so this is the ${main.label} leader. `}
+              {askedId && !found && !only && `The player you had selected has no ${selected.season} figures, so this is the ${main.name.toLowerCase()} leader. `}
               {only
                 ? `The only one of ${all.length} ${noun} that matches the filters.`
                 : visible
-                ? `${ordinal(rank)} of ${rows.length} shown by ${main.title ?? main.label}.`
+                ? `${ordinal(rank)} of ${rows.length} shown by ${ranking.name.toLowerCase()}${lowestFirst ? ", lowest first" : ""}.`
                 : `${selected.player_name} doesn't match the filters, so the chart and table leave this player out.`}
             </p>
           </div>
@@ -256,7 +282,7 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
       </div>
 
       {rows.length > 0 && (
-        <section className="panel" aria-label="Leaderboard">
+        <section id="table" tabIndex={-1} className={`panel ${css.table}`} aria-label="Leaderboard">
           <Leaderboard
             rows={sorted} columns={columns} sort={{ key: sortKey, dir }}
             onSort={(next: Sort) => set({ sort: next.key, dir: next.dir })}

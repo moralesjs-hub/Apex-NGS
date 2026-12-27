@@ -1,3 +1,24 @@
+.figures { display: grid; gap: 12px; }
+.figures :global(.stat) { position: relative; }
+.term { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted var(--line); text-underline-offset: 4px; }
+/* All of the figure can be tapped. */
+.term::after { content: ""; position: absolute; inset: -6px; border-radius: var(--radius-small); }
+.term:hover, .term[aria-expanded="true"] { color: var(--chalk); text-decoration-color: currentColor; }
+.term:focus-visible { outline: none; }
+.term:focus-visible::after { outline: 2px solid var(--offense-bright); }
+.meaning { color: var(--muted); font-size: 14px; text-wrap: pretty; }
+.meaning b { color: var(--chalk); font-weight: 560; }
+
+.seasons summary { width: fit-content; padding: 10px 0; color: var(--muted); font-size: 14px; cursor: pointer; }
+.seasons summary:hover, .seasons[open] summary { color: var(--chalk); }
+.seasons summary:focus-visible { outline: 2px solid var(--offense-bright); outline-offset: 2px; border-radius: 4px; }
+.seasons table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.seasons :is(th, td) { padding: 3px 0 3px 8px; font-weight: 400; text-align: right; vertical-align: top; white-space: nowrap; color: var(--muted); }
+.seasons :is(th, td):first-child { padding-left: 0; text-align: left; }
+.seasons [data-shown] { color: var(--chalk); }
+.seasons small { display: block; font-size: 12px; line-height: 1.2; }
+.place { height: 42px; }
+
 .weekly { display: grid; gap: 8px; }
 .wait { color: var(--muted); min-height: 198px; }
 .note { color: var(--muted); font-size: 13px; }

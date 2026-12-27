@@ -1,23 +1,22 @@
 import { useQuarterbacks, useTrend, type Quarterback, type QuarterbackWeek } from "../api";
+import { signed, wordsFor } from "../measures";
 import { useSeason } from "../state";
 import { Dossier } from "../ui/Dossier";
 import { Explorer, type ExplorerConfig } from "../ui/Explorer";
-import { Figures, Weekly } from "../ui/PlayerDetail";
+import { Figures, Seasons, Weekly } from "../ui/PlayerDetail";
 import { ScreenLink } from "../ui/ScreenLink";
 import type { Measure } from "../ui/Scatter";
 
 const fixed = (digits: number) => (value: number) => value.toFixed(digits);
-const signed = (value: number) => {
-  const text = value.toFixed(1);
-  return Number(text) > 0 ? `+${text}` : text.replace(/^-0\.0$/, "0.0").replace("-", "\u2212");
-};
 
-const timeToThrow: Measure<Quarterback> = { key: "time_to_throw", label: "Time to throw", title: "Average seconds from snap to release", value: (r) => r.time_to_throw, format: fixed(2), unit: "s" };
-const tightWindow: Measure<Quarterback> = { key: "aggressiveness", label: "Tight-window", title: "Share of throws with a defender within a yard of the receiver", value: (r) => r.aggressiveness, format: (v) => `${v.toFixed(1)}%` };
-const attempts: Measure<Quarterback> = { key: "attempts", label: "Attempts", value: (r) => r.attempts, format: String };
-const pressureRisk: Measure<Quarterback> = { key: "pressure_risk_index", label: "Pressure risk", title: "Time to throw multiplied by the tight-window share", value: (r) => r.pressure_risk_index, format: fixed(2) };
-const rating: Measure<Quarterback> = { key: "passer_rating", label: "Passer rating", title: "passer rating", value: (r) => r.passer_rating, format: fixed(1) };
-const cpoe: Measure<Quarterback> = { key: "cpoe", label: "CPOE", title: "Completion percentage over expected", value: (r) => r.cpoe, format: signed, unit: "points" };
+const timeToThrow: Measure<Quarterback> = { ...wordsFor("time_to_throw"), value: (r) => r.time_to_throw, format: fixed(2), unit: "s" };
+const tightWindow: Measure<Quarterback> = { ...wordsFor("aggressiveness"), value: (r) => r.aggressiveness, format: (v) => `${v.toFixed(1)}%` };
+const attempts: Measure<Quarterback> = { ...wordsFor("attempts"), value: (r) => r.attempts, format: String };
+const pressureRisk: Measure<Quarterback> = { ...wordsFor("pressure_risk_index"), value: (r) => r.pressure_risk_index, format: fixed(2) };
+const rating: Measure<Quarterback> = { ...wordsFor("passer_rating"), value: (r) => r.passer_rating, format: fixed(1) };
+const cpoe: Measure<Quarterback> = { ...wordsFor("cpoe"), value: (r) => r.cpoe, format: (v) => signed(v, 1), unit: "points" };
+
+const main = [timeToThrow, tightWindow, rating, cpoe, attempts, pressureRisk];
 
 const config: ExplorerConfig<Quarterback> = {
   title: "Quarterbacks",
@@ -45,10 +44,11 @@ export function Quarterbacks() {
 
 function Detail({ player }: { player: Quarterback }) {
   const { player_id: id, season } = player;
-  const trend = useTrend<QuarterbackWeek>(id, season);
+  const trend = useTrend<QuarterbackWeek, Quarterback>(id, season);
   return (
     <>
-      <Figures row={player} measures={[timeToThrow, tightWindow, rating, cpoe, attempts, pressureRisk]} />
+      <Figures row={player} measures={main} />
+      <Seasons query={trend} measures={main} />
       <Weekly
         title="Passer rating by week" query={trend} measure={rating} row={player} volume="attempts"
         toPoint={(w) => ({ week: w.week, value: w.passer_rating, note: `${w.attempts} attempts` })}

@@ -1,5 +1,6 @@
 import { memo } from "react";
 import type { Player } from "../api";
+import { teamText } from "../teams";
 import css from "./Leaderboard.module.css";
 import type { Measure } from "./Scatter";
 
@@ -53,7 +54,7 @@ function RowView<T extends Player>({ row, columns, selected, highlighted, onHigh
           {row.player_name}
         </button>
       </th>
-      <td className={css.team}>{row.team}</td>
+      <td className={css.team}>{teamText(row)}</td>
       {columns.map((c) => <td key={c.key}>{c.format(c.value(row))}</td>)}
     </tr>
   );
@@ -85,7 +86,7 @@ export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, cap
           <tr>
             {header("player_name", "Player", undefined, "asc")}
             {header("team", "Team", undefined, "asc")}
-            {columns.map((c) => header(c.key, c.label, c.title ?? c.unit, "desc"))}
+            {columns.map((c) => header(c.key, c.label, c.note, "desc"))}
           </tr>
         </thead>
         <tbody>

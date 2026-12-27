@@ -24,3 +24,13 @@ test("one tab stop, and arrow keys show each week's figure", async () => {
   await user.tab();
   expect(document.activeElement).toBe(document.body);
 });
+
+test("playoff weeks are named, set apart and not joined to the regular season", () => {
+  const { rerender } = render(<TrendChart points={[point(17, 3), point(18, 4), point(19, 5), point(20, 6)]} label="Trend" format={(v) => v.toFixed(1)} average={3} />);
+  expect(screen.getByRole("img", { name: "Playoffs, week 19: 5.0, 7 targets" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Week 18: 4.0, 7 targets" })).toBeTruthy();
+  expect(screen.getAllByTestId("run")).toHaveLength(2);
+  expect(screen.getByText("Playoffs")).toBeTruthy();
+  rerender(<TrendChart points={points} label="Trend" format={(v) => v.toFixed(1)} average={3} />);
+  expect(screen.queryByText("Playoffs")).toBeNull();
+});

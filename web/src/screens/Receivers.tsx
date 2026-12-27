@@ -1,21 +1,24 @@
 import { useReceivers, useTrend, type Receiver, type ReceiverWeek } from "../api";
+import { wordsFor } from "../measures";
 import { useSeason } from "../state";
 import { Dossier } from "../ui/Dossier";
 import { Explorer, type ExplorerConfig } from "../ui/Explorer";
 import { Field } from "../ui/Field";
-import { Figures, Weekly } from "../ui/PlayerDetail";
+import { Figures, Seasons, Weekly } from "../ui/PlayerDetail";
 import { ScreenLink } from "../ui/ScreenLink";
 import type { Measure } from "../ui/Scatter";
 
 const fixed = (digits: number) => (value: number) => value.toFixed(digits);
 
-const separation: Measure<Receiver> = { key: "separation", label: "Separation", title: "Average yards from the nearest defender when the ball arrives", value: (r) => r.separation, format: fixed(2), unit: "yards" };
-const cushion: Measure<Receiver> = { key: "cushion", label: "Cushion", title: "Average yards from the defender at the snap", value: (r) => r.cushion, format: fixed(2), unit: "yards" };
-const rsi: Measure<Receiver> = { key: "route_separation_index", label: "RSI", title: "route separation index", value: (r) => r.route_separation_index, format: fixed(2) };
-const targets: Measure<Receiver> = { key: "targets", label: "Targets", value: (r) => r.targets, format: String };
-const receptions: Measure<Receiver> = { key: "receptions", label: "Catches", value: (r) => r.receptions, format: String };
-const catchRate: Measure<Receiver> = { key: "catch_pct", label: "Catch rate", title: "Share of targets caught", value: (r) => r.catch_pct, format: (v) => `${v.toFixed(1)}%` };
-const airYards: Measure<Receiver> = { key: "air_yards", label: "Air yards", title: "Average yards downfield of a target", value: (r) => r.air_yards, format: fixed(1), unit: "yards" };
+const separation: Measure<Receiver> = { ...wordsFor("separation"), value: (r) => r.separation, format: fixed(2), unit: "yards" };
+const cushion: Measure<Receiver> = { ...wordsFor("cushion"), value: (r) => r.cushion, format: fixed(2), unit: "yards" };
+const rsi: Measure<Receiver> = { ...wordsFor("route_separation_index"), value: (r) => r.route_separation_index, format: fixed(2) };
+const targets: Measure<Receiver> = { ...wordsFor("targets"), value: (r) => r.targets, format: String };
+const receptions: Measure<Receiver> = { ...wordsFor("receptions"), value: (r) => r.receptions, format: String };
+const catchRate: Measure<Receiver> = { ...wordsFor("catch_pct"), value: (r) => r.catch_pct, format: (v) => `${v.toFixed(1)}%` };
+const airYards: Measure<Receiver> = { ...wordsFor("air_yards"), value: (r) => r.air_yards, format: fixed(1), unit: "yards" };
+
+const main = [separation, cushion, rsi, catchRate, targets, airYards];
 
 const config: ExplorerConfig<Receiver> = {
   title: "Receivers",
@@ -40,10 +43,11 @@ export function Receivers() {
 
 function Detail({ player }: { player: Receiver }) {
   const { player_id: id, season } = player;
-  const trend = useTrend<ReceiverWeek>(id, season);
+  const trend = useTrend<ReceiverWeek, Receiver>(id, season);
   return (
     <>
-      <Figures row={player} measures={[separation, cushion, rsi, catchRate, targets, airYards]} />
+      <Figures row={player} measures={main} />
+      <Seasons query={trend} measures={main} />
       <Field cushion={player.cushion} separation={player.separation} airYards={player.air_yards} playerName={player.player_name} />
       <Weekly
         title="Separation by week" query={trend} measure={separation} row={player} volume="targets"

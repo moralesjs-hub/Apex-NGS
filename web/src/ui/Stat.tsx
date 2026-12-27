@@ -1,4 +1,6 @@
-interface Props { label: string; value: string; note?: string }
+import type { ReactNode } from "react";
+
+interface Props { label: ReactNode; value: string; note?: string }
 
 /** One labelled figure. Put several inside <dl className="stats">. */
 export function Stat({ label, value, note }: Props) {

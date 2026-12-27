@@ -29,6 +29,9 @@
 .side { display: grid; line-height: 1.3; font-size: 13px; }
 .side:last-child { text-align: right; }
 .value { font-size: 17px; font-weight: 600; white-space: nowrap; }
+/* The dot on the track beside it that this number belongs to. */
+.value::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--offense); vertical-align: 0.12em; }
+.value[data-tone="defense"]::before { background: var(--defense); }
 .value small { color: var(--muted); font-size: 13px; font-weight: 400; }
 
 .track { display: block; width: 100%; overflow: visible; }
@@ -56,10 +59,10 @@
   .pickers { grid-template-columns: minmax(0, 1fr) auto; }
   .pickers > * { grid-column: 1; }
   .pickers > button { grid-area: 1 / 2 / 3; }
-  .reading { --side: 68px; --inset: 0px; }
-  .metric { column-gap: 14px; }
-  .scale { margin: 0 calc(var(--side) + 14px); }
-  .scale i { right: calc(100% + 14px); }
+  .reading { --side: 80px; --inset: 0px; }
+  .metric { column-gap: 12px; }
+  .scale { margin: 0 calc(var(--side) + 12px); }
+  .scale i { right: calc(100% + 12px); }
   .metric[data-active] { margin: 0 -16px; padding-inline: 16px; }
   .player { min-height: 44px; }
   .head { flex-direction: column; }

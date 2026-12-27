@@ -246,3 +246,26 @@ def test_an_ai_report_is_shown_as_it_was_written(client, two_seasons):
     text = "**1. Separation & Route Profile:** Archetype: use Cover 3."
     save(two_seasons, "wr1", text)
     assert read(client)["dossier"] == text
+
+
+def test_an_old_built_in_quarterback_report_is_shown_without_its_unmeasured_claims(client, ai, two_seasons):
+    ai.api_key = None
+    old = """### Tactical Scouting Dossier: X
+*(Synthesized via Passing Pressure Telemetry & NFL Front-Seven Heuristics)*
+
+**1. Pocket Timing & Release Mechanics:**
+- **Mechanics Analysis:** Extends plays outside the pocket but invites strip-sacks.
+"""
+    save(two_seasons, "qb1", old)
+    fresh = ai._synthesize_analytical_qb_dossier("QB qb1", main.qb_numbers(two_seasons, "qb1", 2025))
+
+    assert read(client, "qb1")["dossier"] == client.post("/api/scout/qb/qb1?season=2025").json()["dossier"] == fresh
+    assert "strip-sacks" not in fresh and stored(two_seasons, "qb1").dossier_text == old
+
+
+def test_a_quarterback_below_the_cutoff_gets_a_report_too(client, two_seasons):
+    listed = main.qb_numbers(two_seasons, "qb1", 2025)
+    two_seasons.query(main.NGSPassingMetric).update({"attempts": 3})
+    two_seasons.commit()
+    few = main.qb_numbers(two_seasons, "qb1", 2025)
+    assert {key: listed[key] for key in few} == {**few, "pressure_risk_index": listed["pressure_risk_index"]}

@@ -229,6 +229,12 @@ def get_players(db: Session = Depends(get_db), now: datetime = Depends(get_now))
     }
 
 
+@router.get("/lineup/example")
+def get_example_lineup(db: Session = Depends(get_db), now: datetime = Depends(get_now)):
+    """A roster for someone who wants to see a lineup before adding his own players."""
+    return picks.example_lineup(db, now) or {"week": None, "player_ids": []}
+
+
 @router.get("/sleeper-ids")
 def get_sleeper_ids(response: Response, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
     """For reading a team from Sleeper: our id for each player we cover, and the position of everyone else."""

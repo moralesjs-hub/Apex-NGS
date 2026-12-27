@@ -1,0 +1,46 @@
+<!doctype html>
+<!--
+  The picture that chat apps show beside a link to the site. To change it, edit this page, open it in a browser
+  1200 pixels wide and 630 high, and save a screenshot as public/share.png.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apex-NGS share image</title>
+    <style>
+      @font-face {
+        font-family: "Archivo"; font-weight: 100 900; font-stretch: 62% 125%;
+        src: url("node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2");
+      }
+      body {
+        position: relative; box-sizing: border-box; width: 1200px; height: 630px; margin: 0; padding: 72px 80px; overflow: hidden;
+        display: flex; flex-direction: column; background: #101d18; color: #eef4ef; font: 400 38px/1.35 "Archivo", sans-serif;
+      }
+      .brand { display: flex; align-items: center; gap: 20px; font-size: 40px; font-weight: 700; font-stretch: 122%; }
+      .brand svg { width: 64px; height: 64px; }
+      h1 { margin: auto 0 22px; font-size: 92px; font-weight: 660; font-stretch: 118%; line-height: 1.05; letter-spacing: -0.015em; }
+      p { max-width: 860px; margin: 0; color: #a3b9ae; }
+      .lines { display: flex; justify-content: space-between; margin-top: 54px; height: 22px; border-top: 3px solid #2f4b40; }
+      .lines i { width: 3px; height: 12px; background: #2f4b40; }
+      .lines i:nth-child(5n + 1) { height: 22px; }
+      .lines .one, .lines .two { width: 26px; height: 26px; margin: -14px -12px 0; border-radius: 50%; }
+      .lines .one { background: #e0ad35; }
+      .lines .two { background: #6fa3ee; }
+    </style>
+  </head>
+  <body>
+    <div class="brand">
+      <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#21382f"/><path d="M9 24V13q0-5 5-5h9" fill="none" stroke="#e0ad35" stroke-width="3"/><circle cx="23" cy="8" r="4" fill="#e0ad35"/><circle cx="22" cy="20" r="4" fill="#6fa3ee"/></svg>
+      Apex-NGS
+    </div>
+    <h1>Who should I start?</h1>
+    <p>Fantasy start or sit answers, your best lineup, and NFL player stats.</p>
+    <div class="lines"></div>
+    <script>
+      const line = document.querySelector(".lines");
+      for (let i = 0; i < 31; i++) line.append(document.createElement("i"));
+      line.children[23].className = "one";
+      line.children[17].className = "two";
+    </script>
+  </body>
+</html>

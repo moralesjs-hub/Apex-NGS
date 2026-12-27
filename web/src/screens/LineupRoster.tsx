@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { FantasyPlayer } from "../fantasy";
-import { countPlayers, describeSlots, exampleRoster, MAX_ROSTER, SLOTS, USUAL_SLOTS, writeSlots, type Slot, type Slots } from "../lineup";
+import { countPlayers, describeSlots, MAX_ROSTER, SLOTS, USUAL_SLOTS, writeSlots, type Slot, type Slots } from "../lineup";
 import { ReadingError } from "../readingError";
 import { readScreenshots, type ReadPictures } from "../rosterImage";
 import { readPasted, type PastedRoster, type Unclear } from "../rosterText";
@@ -35,7 +35,8 @@ interface Props {
   spots: ReactNode;
   /** `said` is for screen readers, and `undo` for a change that can be taken back. */
   onChange: (update: (roster: string[]) => string[], said: string, undo?: string) => void;
-  onExample: (roster: string[]) => void;
+  /** Shows an example, when there is one. */
+  onExample: (() => void) | null;
   /** The roster is complete, and the visitor wants to see the lineup. */
   onDone: () => void;
 }
@@ -58,7 +59,6 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
   const nameOf = (id: string) => known.get(id)?.player_name ?? "Unknown player";
   const rank = (id: string) => (ORDER.indexOf(known.get(id)?.position ?? "") + ORDER.length + 1) % (ORDER.length + 1);
   const shownRoster = [...roster].sort((a, b) => rank(a) - rank(b));
-  const example = roster.length === 0 ? exampleRoster(all) : [];
   const full = roster.length >= MAX_ROSTER;
 
   // A button that is pressed can go away with the change it makes. Focus moves on once `gone` has left the screen.
@@ -112,7 +112,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
         <button ref={pasteButton} type="button" className="button" aria-expanded={pasting} aria-controls={pasteId} onClick={() => setPasting(!pasting)}>
           Paste a roster
         </button>
-        {example.length >= 8 && <button type="button" className="button" onClick={() => { if (!quiet()) { onExample(example); onDone(); } }}>See an example</button>}
+        {onExample && <button type="button" className="button" onClick={() => { if (!quiet()) { onExample(); onDone(); } }}>See an example</button>}
         {roster.length > 0 && <button type="button" className="button" onClick={clear}>Clear</button>}
       </div>
       <div id={pasteId} hidden={!pasting}>
@@ -291,14 +291,15 @@ interface PasteProps {
 function Paste({ all, roster, onChange, onDone }: PasteProps) {
   const id = useId();
   const [text, setText] = useState("");
-  const [result, setResult] = useState<(PastedRoster & { added: number; already: number; over: FantasyPlayer[] }) | null>(null);
+  const [result, setResult] = useState<(PastedRoster & { nothing: boolean; added: number; already: number; over: FantasyPlayer[] }) | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
   function read() {
     const pasted = readPasted(text, all);
     const fresh = pasted.found.filter((p) => !roster.includes(p.player_id));
     const added = fresh.slice(0, MAX_ROSTER - roster.length);
-    setResult({ ...pasted, added: added.length, already: pasted.found.length - fresh.length, over: fresh.slice(added.length) });
+    const nothing = pasted.found.length + pasted.unclear.length + pasted.missing.length + pasted.uncovered.length === 0;
+    setResult({ ...pasted, nothing, added: added.length, already: pasted.found.length - fresh.length, over: fresh.slice(added.length) });
     // What couldn't be read stays, to be corrected.
     setText(pasted.missing.join("\n"));
     if (added.length > 0) onChange((now) => [...now, ...added.map((p) => p.player_id)], `${countPlayers(added.length)} added.`, `Added ${countPlayers(added.length)}.`);
@@ -313,7 +314,6 @@ function Paste({ all, roster, onChange, onDone }: PasteProps) {
     box.current?.focus({ preventScroll: true });
   }
 
-  const nothing = result && result.found.length + result.unclear.length + result.missing.length + result.uncovered.length === 0;
   return (
     <form className={css.paste} onSubmit={(e) => { e.preventDefault(); read(); }}>
       <label htmlFor={id}>Names, on separate lines or with commas between them</label>
@@ -331,8 +331,8 @@ function Paste({ all, roster, onChange, onDone }: PasteProps) {
       />
       <button type="submit" className="button primary">Add these players</button>
       <div role="status" className={css.pasted}>
-        {nothing && <p>There are no names in the box yet.</p>}
-        {result && !nothing && (
+        {result?.nothing && <p>There are no names in the box yet.</p>}
+        {result && !result.nothing && (
           <>
             {result.added === 0 && result.unclear.length === 0 && result.already === 0 && <p>Nobody was added.</p>}
             {result.already > 0 && <p>{countPlayers(result.already)} {result.already === 1 ? "was" : "were"} already on the roster.</p>}

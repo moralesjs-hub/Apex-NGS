@@ -36,6 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function open(url = "/search") {
@@ -47,13 +48,20 @@ function open(url = "/search") {
   );
 }
 
-it("explains a missing key and disables every action", async () => {
+it("says that search is off, without a form, and tells only a developer how to turn it on", async () => {
   gemini = false;
   open("/search?q=burner");
-  expect(await screen.findByText("Search needs a Gemini key")).toBeTruthy();
-  for (const name of ["Search", "Vertical burner", "Index top players"])
-    expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+  expect(await screen.findByText("Search is off right now.")).toBeTruthy();
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(screen.queryAllByRole("button")).toEqual([]);
+  expect(screen.getByText("GEMINI_API_KEY")).toBeTruthy();
   expect(searches()).toEqual([]);
+  cleanup();
+
+  vi.stubEnv("DEV", false);
+  open("/search");
+  await screen.findByText("Search is off right now.");
+  expect(document.body.textContent).not.toMatch(/gemini|key|api/i);
 });
 
 it("searches what was typed and links each player to the right screen", async () => {
@@ -66,7 +74,7 @@ it("searches what was typed and links each player to the right screen", async ()
   expect(searches()).toEqual([{ query: "slot receiver", limit: 6, season: 2026 }]);
   expect(screen.getByText(/^Searched 10 reports from 2026\./)).toBeTruthy();
   const hrefs = (await screen.findAllByRole("link")).map((a) => a.getAttribute("href"));
-  expect(hrefs).toEqual(["/?wr=w", "/quarterbacks?wr=old&qb=q"]);
+  expect(hrefs).toEqual(["/receivers?wr=w", "/quarterbacks?wr=old&qb=q"]);
 });
 
 it("runs an example and shows it in the box", async () => {
@@ -78,10 +86,11 @@ it("runs an example and shows it in the box", async () => {
   expect(screen.getByRole("button", { name: "Vertical burner" }).getAttribute("aria-pressed")).toBe("true");
 });
 
-it("shows an API error with a retry that works", async () => {
+it("shows an error for visitors, with a retry that works", async () => {
+  vi.stubEnv("DEV", false);
   search = async () => json({ detail: "Failed to compute embedding for query." }, 400);
   open("/search?q=burner");
-  expect(await screen.findByText("Failed to compute embedding for query.")).toBeTruthy();
+  expect((await screen.findByRole("alert")).textContent).toBe("The search didn't workTry again in a minute.Try again");
   search = async () => json({ results: [match("w", "Jakobi Meyers", 0.7)], total_indexed: 10 });
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("0.70 match")).toBeTruthy();
@@ -127,7 +136,7 @@ it("searches the newest season with reports when the one on screen has none, and
   expect(searches()).toEqual([{ query: "burner", limit: 6, season: 2024 }]);
   expect(screen.getByText(note)).toBeTruthy();
   expect(screen.getByText(/^Searched 172 reports from 2024\./)).toBeTruthy();
-  await waitFor(() => expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/?season=2024&qb=old&wr=w", "/quarterbacks?season=2024&qb=q"]));
+  await waitFor(() => expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/receivers?season=2024&qb=old&wr=w", "/quarterbacks?season=2024&qb=q"]));
 });
 
 it("offers indexing only to someone who may do it", async () => {

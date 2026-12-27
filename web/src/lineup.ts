@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { postJson } from "./api";
-import type { FantasyPlayer, Label, PickPlayer, Scoring } from "./fantasy";
+import { postJson, request } from "./api";
+import type { Label, PickPlayer, Scoring } from "./fantasy";
 
 export type Slot = "QB" | "RB" | "WR" | "TE" | "FLEX" | "SUPERFLEX";
 export type Slots = Record<Slot, number>;
@@ -97,6 +97,18 @@ export function useLineupHistory(roster: string[], slots: Slots, scoring: Scorin
   });
 }
 
+export interface Example { week: number; roster: string[] }
+/** A roster to try and the week to show it in. Null until it is known, and when there is none. */
+export function useExampleLineup(enabled: boolean): Example | null {
+  const { data } = useQuery({
+    queryKey: ["fantasy-lineup-example"],
+    queryFn: () => request<{ week: number | null; player_ids: string[] }>("/api/fantasy/lineup/example"),
+    enabled,
+  });
+  // What was fetched earlier stays in memory, also once there is a roster.
+  return enabled && data?.week ? { week: data.week, roster: data.player_ids } : null;
+}
+
 // In the URL
 
 /** Every id is "00-00" and five digits, so the five digits are enough. Any other id is written in full. */
@@ -157,7 +169,7 @@ export function save({ roster, slots }: Saved) {
 }
 
 const STARTED_KEY = "apex-ngs.started";
-/** Who the visitor said he started, by week, such as {"2026-16": "10001.10004"}. */
+/** Who the visitor said he started, by week, such as {"2026-16": "10001.10004"}. A Sleeper league has its own, such as "2026-16-L1". */
 function readMarks(): Record<string, unknown> {
   try {
     const marks: unknown = JSON.parse(window.localStorage.getItem(STARTED_KEY) ?? "null");
@@ -166,15 +178,16 @@ function readMarks(): Record<string, unknown> {
     return {};
   }
 }
-export function readStarted(season: number, week: number): string[] {
-  const ids = readMarks()[`${season}-${week}`];
+const markKey = (season: number, week: number, league: string | null) => [season, week, league].filter((part) => part !== null).join("-");
+export function readStarted(season: number, week: number, league: string | null): string[] {
+  const ids = readMarks()[markKey(season, week, league)];
   return readRoster(typeof ids === "string" ? ids : null);
 }
-export function saveStarted(season: number, week: number, ids: string[]) {
+export function saveStarted(season: number, week: number, league: string | null, ids: string[]) {
   // Last season's can go.
   const marks = Object.entries(readMarks()).filter(([key]) => key.startsWith(`${season}-`));
   try {
-    window.localStorage.setItem(STARTED_KEY, JSON.stringify({ ...Object.fromEntries(marks), [`${season}-${week}`]: writeRoster(ids) ?? "" }));
+    window.localStorage.setItem(STARTED_KEY, JSON.stringify({ ...Object.fromEntries(marks), [markKey(season, week, league)]: writeRoster(ids) ?? "" }));
   } catch {
     // The URL still holds them.
   }
@@ -196,14 +209,3 @@ export function spotsFilled(positions: string[], slots: Slots): number {
   }
   return filled;
 }
-
-const EXAMPLE = [
-  "Josh Allen", "Bijan Robinson", "Chase Brown", "Kyren Williams", "Rhamondre Stevenson", "Amon-Ra St. Brown", "Nico Collins",
-  "DK Metcalf", "Jakobi Meyers", "Trey McBride", "Dalton Kincaid", "Jared Goff",
-];
-/** An example roster of names that are in the list exactly once. */
-export const exampleRoster = (players: FantasyPlayer[]) =>
-  EXAMPLE.flatMap((name) => {
-    const found = players.filter((p) => p.player_name === name);
-    return found.length === 1 ? [found[0]!.player_id] : [];
-  });

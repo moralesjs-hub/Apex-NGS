@@ -2,10 +2,12 @@ from collections import defaultdict
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Type, Union
 from sqlalchemy import Float
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
-from src.db.models import NGSPassingMetric, NGSRecipientMetric
+from src.db.models import FantasyPlayer, NGSPassingMetric, NGSRecipientMetric
 
 LAST_REGULAR_WEEK = 18  # later weeks are the playoffs, which season totals leave out
+SAME_TEAM = {"LAR": "LA", "WSH": "WAS", "JAC": "JAX"}  # codes that some sources use for the same team
 
 
 def available_seasons(db: Session) -> List[int]:
@@ -18,6 +20,28 @@ def available_seasons(db: Session) -> List[int]:
 
 def latest_season(db: Session) -> Optional[int]:
     return next(iter(available_seasons(db)), None)
+
+
+def teams_now(db: Session, rows: List[Dict[str, Any]], season: Optional[int]) -> None:
+    """Adds `now_team` to each row: the player's team today if it isn't the one his figures belong to, or else None.
+
+    None also for an earlier season, for a player without a team, and when no rosters are loaded.
+    """
+    teams = {}
+    if rows and season == latest_season(db):
+        try:
+            players = (
+                db.query(FantasyPlayer.player_id, FantasyPlayer.team, FantasyPlayer.roster_status)
+                .filter(FantasyPlayer.player_id.in_([row["player_id"] for row in rows]), FantasyPlayer.last_season >= season)
+                .all()
+            )
+            # A player who was let go still has his last team in the roster files.
+            teams = {player_id: team for player_id, team, status in players if status not in ("CUT", "RET")}
+        except (OperationalError, ProgrammingError):  # the table doesn't exist
+            db.rollback()  # PostgreSQL refuses further queries until then
+    for row in rows:
+        now, then = teams.get(row["player_id"]), row["team"]
+        row["now_team"] = now if now and then and SAME_TEAM.get(now, now) != SAME_TEAM.get(then, then) else None
 
 
 def main_team(weeks: Iterable[Tuple[int, str, int]]) -> Optional[str]:
@@ -111,11 +135,10 @@ def calculate_receiver_efficiency(
     if has_week_zero:
         query = query.filter(NGSRecipientMetric.week == 0)
 
-    records = query.filter(NGSRecipientMetric.targets >= min_targets).all()
+    return receiver_rows(query.filter(NGSRecipientMetric.targets >= min_targets).all())
 
-    if not records:
-        return []
 
+def receiver_rows(records: Iterable[NGSRecipientMetric]) -> List[Dict[str, Any]]:
     data = [
         {
             "player_id": m.player_id,
@@ -151,11 +174,10 @@ def calculate_qb_pressure_profile(
     if has_week_zero:
         query = query.filter(NGSPassingMetric.week == 0)
 
-    records = query.filter(NGSPassingMetric.attempts >= min_attempts).all()
+    return passer_rows(query.filter(NGSPassingMetric.attempts >= min_attempts).all())
 
-    if not records:
-        return []
 
+def passer_rows(records: Iterable[NGSPassingMetric]) -> List[Dict[str, Any]]:
     data = [
         {
             "player_id": m.player_id,
@@ -175,3 +197,17 @@ def calculate_qb_pressure_profile(
     for row in data:
         row["pressure_risk_index"] = round(row["time_to_throw"] * (row["aggressiveness"] / 10.0), 3)
     return data
+
+
+def find_season_history(db: Session, player_id: str) -> List[Dict[str, Any]]:
+    """A player's season totals, newest first, as the receiver and quarterback lists have them."""
+    for model, to_rows in ((NGSRecipientMetric, receiver_rows), (NGSPassingMetric, passer_rows)):
+        totals = (
+            db.query(model)
+            .filter(model.player_id == player_id, model.week == 0)
+            .order_by(model.season.desc())
+            .all()
+        )
+        if totals:
+            return to_rows(totals)
+    return []
