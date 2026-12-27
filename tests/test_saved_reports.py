@@ -211,3 +211,38 @@ def test_a_player_below_the_cutoff_gets_the_leaderboards_separation_index(client
     two_seasons.query(main.NGSRecipientMetric).update({"targets": 3})
     two_seasons.commit()
     assert main.receiver_numbers(two_seasons, "wr1", 2025)["route_separation_index"] == listed
+
+
+OLD_TEMPLATE = """### Tactical Scouting Dossier: X
+*(Synthesized via Spatial Tracking Telemetry & NFL Coaching Heuristics)*
+
+**1. Separation & Route Profile:**
+- Old numbers
+
+**2. Coverage Vulnerabilities:**
+- Can be contained with disciplined Cover 3 match principles.
+"""
+
+
+def test_an_old_built_in_report_is_shown_with_todays_advice_and_stays_as_saved(client, ai, two_seasons, printed):
+    ai.api_key = None
+    save(two_seasons, "wr1", OLD_TEMPLATE)
+    fresh = ai._synthesize_analytical_receiver_dossier("X", main.receiver_numbers(two_seasons, "wr1", 2025)).split("\n", 1)[1]
+
+    client.get("/api/scout/export-pdf/wr1?season=2025")
+    shown = [read(client)["dossier"], client.post("/api/scout/receiver/wr1?season=2025").json()["dossier"], *printed]
+    assert [text.split("\n", 1)[1] for text in shown] == [fresh] * 3
+    assert stored(two_seasons).dossier_text == OLD_TEMPLATE
+
+
+def test_an_index_text_is_shown_without_its_unmeasured_praise(client, two_seasons):
+    text = "Tactical Scouting Profile: X. Targets 80. Archetype: winning against press coverage."
+    save(two_seasons, "wr1", text, VECTOR)
+    assert read(client)["dossier"] == "Tactical Scouting Profile: X. Targets 80."
+    assert stored(two_seasons).dossier_text == text
+
+
+def test_an_ai_report_is_shown_as_it_was_written(client, two_seasons):
+    text = "**1. Separation & Route Profile:** Archetype: use Cover 3."
+    save(two_seasons, "wr1", text)
+    assert read(client)["dossier"] == text

@@ -1,11 +1,14 @@
 """Scouting reports against a scripted Gemini."""
 import json
+import re
 
 import httpx
 import pytest
 
 from src.agents import gemini, scouting_writer
 from src.agents.scouting_writer import ScoutingAgent
+from src.analytics.matchups import ADVANTAGE, LOCKDOWN, estimate_coverages
+from src.analytics.metrics import route_separation_index
 
 METRICS = {"catch_pct": 75.3, "targets": 100}
 
@@ -101,3 +104,39 @@ def test_the_writer_says_whether_gemini_may_have_charged(reply_with, sent):
     for use in (lambda agent: agent.embed_text("a"), lambda agent: agent._call_resilient_llm("a")):
         agent = ScoutingAgent(api_key="k", transport=httpx.MockTransport(server))
         assert not use(agent) and agent.sent is sent
+
+
+def numbers(cushion, separation, air_yards):
+    return {
+        "cushion": cushion, "separation": separation, "air_yards": air_yards, "targets": 80, "catch_pct": 60.0,
+        "route_separation_index": route_separation_index(separation, cushion, air_yards),
+    }
+
+
+def built_in(metrics):
+    return ScoutingAgent()._synthesize_analytical_receiver_dossier("A Player", metrics)
+
+
+@pytest.mark.parametrize("cushion", [4.0, 5.5, 6.0, 6.5, 8.0])
+@pytest.mark.parametrize("separation", [1.8, 2.4, 2.6, 3.0, 3.6, 5.0])
+def test_the_built_in_report_agrees_with_the_coverage_table(cushion, separation):
+    for air_yards in (2.0, 6.9, 7.0, 9.9, 11.5, 13.1, 20.0):
+        metrics = numbers(cushion, separation, air_yards)
+        table = estimate_coverages(cushion, separation, air_yards, metrics["route_separation_index"])
+        rating = {s["scheme"][:7]: s["leverage_rating"] for s in table}
+        lowest = {s["scheme"][:7] for s in table if s["win_rate"] == min(s["win_rate"] for s in table)}
+        finding, plan = built_in(metrics).split("**2. Coverage")[1].split("**3. Defensive")
+        advised = set(re.findall(r"Cover \d", plan.split("- Avoid")[0]))
+
+        assert set(re.findall(r"Cover \d", finding)) == lowest
+        assert not any(rating[name] == ADVANTAGE for name in advised)
+        assert advised == (set() if rating[min(lowest)] == ADVANTAGE else lowest)
+        assert ("No coverage favors the defense" in finding) == (LOCKDOWN not in rating.values())
+        if "- Avoid" in plan:
+            assert set(re.findall(r"Cover \d", plan.split("- Avoid")[1])) == {n for n, r in rating.items() if r == ADVANTAGE}
+
+
+def test_coverages_with_the_same_lowest_estimate_are_all_named():
+    report = built_in(numbers(7.0, 0.5, -1.5))
+    assert "Use Cover 1, Cover 2, Cover 3, Cover 4 or Cover 6. The estimates don't tell these apart." in report
+    assert "short, 1.5 yards behind the line of scrimmage" in report

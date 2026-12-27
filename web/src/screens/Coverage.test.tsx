@@ -12,7 +12,8 @@ const receiver = (id: string, name: string, rsi: number) => ({
 });
 const PLAYERS = [receiver("a", "Low Index", 0.5), receiver("b", "Top Index", 1.2)];
 const scheme = (name: string, win: number, rating: string) => ({
-  scheme: name, projected_separation: 3.4, baseline_diff: 0.4, win_rate: win, leverage_rating: rating, coaching_mandate: `Note on ${name}`,
+  scheme: name, projected_separation: 3.4, baseline_diff: 0.4, win_rate: win, leverage_rating: rating,
+  coaching_note_for: rating === "OFFENSIVE ADVANTAGE" ? "offense" : "defense", coaching_mandate: `Note on ${name}`,
 });
 const SCHEMES = [
   scheme("Cover 1 (Press-Man)", 70, "OFFENSIVE ADVANTAGE"),
@@ -66,6 +67,14 @@ describe("Coverage", () => {
     expect(screen.queryByText(/LOCKDOWN|ADVANTAGE/)).toBeNull();
     expect(screen.getByRole("button", { name: "Export PDF report" })).toBeTruthy();
     expect(screen.queryByText(/you had selected/)).toBeNull();
+  });
+
+  it("says which side the coaching note is for", async () => {
+    show("/coverage?cov=1");
+    expect(await screen.findByText("For the offense")).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: /^Cover 4/ }));
+    expect(screen.getByText("For the defense")).toBeTruthy();
+    expect(screen.queryByText("For the offense")).toBeNull();
   });
 
   it("falls back when the URL names an unknown receiver or coverage, and says so for the receiver", async () => {

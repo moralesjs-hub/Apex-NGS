@@ -123,6 +123,7 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
         />
         <div className={css.mandate} aria-live="polite">
           <h3>Coaching note for {selected.name}</h3>
+          <p className={css.leverage}><i data-tone={selected.coaching_note_for} />For the {selected.coaching_note_for}</p>
           <p>{selected.coaching_mandate}</p>
         </div>
       </section>

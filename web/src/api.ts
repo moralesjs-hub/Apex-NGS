@@ -46,6 +46,8 @@ export interface Scheme {
   baseline_diff: number;
   win_rate: number;
   leverage_rating: "OFFENSIVE ADVANTAGE" | "NEUTRAL" | "DEFENSIVE LOCKDOWN";
+  /** Which side the note is for. */
+  coaching_note_for: "offense" | "defense";
   coaching_mandate: string;
 }
 

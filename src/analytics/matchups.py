@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 from src.analytics.metrics import calculate_receiver_efficiency, find_player_record, route_separation_index
 from src.db.models import NGSRecipientMetric
@@ -7,6 +7,136 @@ ESTIMATE_NOTE = (
     "Win rates and projected separation are estimates from hand-written rules and season averages. "
     "They are not measured results and have not been shown to predict them."
 )
+
+
+ADVANTAGE, NEUTRAL, LOCKDOWN = "OFFENSIVE ADVANTAGE", "NEUTRAL", "DEFENSIVE LOCKDOWN"
+
+# How far downfield a receiver is targeted on average, and how close defenders line up, in yards.
+SHORT, DEEP = 7.0, 11.5
+CLOSE, LOOSE = 5.5, 6.5
+
+OFFENSE_NOTES = {
+    1: {
+        "short": "Throw to him quickly, while only one defender covers him.",
+        "medium": "Throw as he breaks away from the one defender who covers him.",
+        "deep": "Throw deep to him, away from the only safety who stays back.",
+    },
+    2: {
+        "short": "Throw short to him, in front of the two deep safeties.",
+        "medium": "Throw to him in the gap between the short defenders and the two deep safeties.",
+        "deep": "Send him deep between the two safeties.",
+    },
+    3: {
+        "short": "Throw short to him, in front of the three deep defenders.",
+        "medium": "Throw to him in the gap behind the short defenders and in front of the three deep ones.",
+        "deep": "Send him deep, into the gaps between the three deep defenders.",
+    },
+    4: {
+        "short": "Throw short to him. Four defenders stay deep, so fewer are left close by.",
+        "medium": "Throw to him in front of the four deep defenders.",
+        "deep": "Four defenders wait deep, so throw to him only in the gaps between them.",
+    },
+    6: {
+        "short": "Throw short to him on the side where two defenders stay deep.",
+        "medium": "Throw to him in front of the deep defenders, on the side where two of them stay back.",
+        "deep": "Send him deep on the side with only one deep safety.",
+    },
+}
+DEFENSE_NOTES = {
+    2: {
+        "short": "Keep the cornerback on his side close to the line, ready for short throws.",
+        "medium": "Close the gap between the cornerback and the deep safety on his side.",
+        "deep": "Keep the deep safety on his side behind him.",
+    },
+    3: {
+        "short": "Move the short defenders toward him, and leave the deep throws to the three behind them.",
+        "medium": "Have the short defenders drop back, to close the gap in front of the three deep ones.",
+        "deep": "Keep one of the three deep defenders behind him at all times.",
+    },
+    4: {
+        "short": "Have the safety on his side step up when he stays short.",
+        "medium": "Have the safety on his side close in on throws in front of the four deep defenders.",
+        "deep": "Keep both deep defenders on his side behind him.",
+    },
+    6: {
+        "short": "Put him on the side with one deep safety, where the cornerback can stay close to the line.",
+        "medium": "Close the gap between the short and the deep defenders on his side.",
+        "deep": "Put him on the side where two defenders stay deep.",
+    },
+}
+
+
+def target_depth(air_yards: float) -> str:
+    return "short" if air_yards < SHORT else ("deep" if air_yards >= DEEP else "medium")
+
+
+def target_distance(air_yards: float) -> str:
+    return f"{air_yards:.1f} yards downfield" if air_yards >= 0 else f"{-air_yards:.1f} yards behind the line of scrimmage"
+
+
+def coaching_note(cover: int, side: str, cushion: float, separation: float, air_yards: float) -> str:
+    """Advice for one side against one coverage, worded from the player's own averages."""
+    if cover == 1 and side == "defense":
+        if cushion >= LOOSE:
+            return f"Line up closer to him. Defenders start {cushion:.1f} yards away from him on average, which gives him room."
+        where = "Keep lining up close to him" if cushion < CLOSE else "Line up close to him"
+        return (
+            f"{where} and stay with him. Defenders start {cushion:.1f} yards away on average, "
+            f"and are {separation:.1f} yards away when the ball arrives."
+        )
+    action = (OFFENSE_NOTES if side == "offense" else DEFENSE_NOTES)[cover][target_depth(air_yards)]
+    if cover == 1:
+        return f"{action} He is {separation:.1f} yards from the nearest defender on average when the ball arrives."
+    return f"{action} His average target is {target_distance(air_yards)}."
+
+
+def estimate_coverages(cushion: float, separation: float, air_yards: float, rsi: float) -> List[Dict[str, Any]]:
+    """The estimates that the coverage table, the PDF and the built-in report all use."""
+    # 1. Cover 1 (Press-Man)
+    c1_mult = 1.20 if (cushion < 5.5 and separation >= 2.8) else (0.80 if cushion >= 6.5 else 0.94)
+    c1_sep = round(separation * c1_mult, 2)
+    c1_win = round(min(97.0, max(25.0, (c1_sep / 3.0) * 65.0 + (rsi * 7.5))), 1)
+
+    # 2. Cover 2 (Two-High Zone / Cloud)
+    c2_mult = 1.16 if (air_yards < 10.0 and separation >= 3.0) else (0.76 if air_yards > 13.0 else 0.90)
+    c2_sep = round(separation * c2_mult, 2)
+    c2_win = round(min(97.0, max(25.0, (c2_sep / 3.0) * 60.0 + (5.0 if air_yards < 10 else -10.0))), 1)
+
+    # 3. Cover 3 (Single-High Deep Thirds)
+    c3_mult = 1.18 if (air_yards >= 11.5 and rsi >= 1.2) else (0.86 if air_yards < 7.0 else 0.98)
+    c3_sep = round(separation * c3_mult, 2)
+    c3_win = round(min(97.0, max(25.0, (c3_sep / 3.0) * 62.0 + (rsi * 6.5))), 1)
+
+    # 4. Cover 4 (Quarters / Match)
+    c4_mult = 1.14 if rsi >= 1.4 else (0.78 if separation < 2.5 else 0.88)
+    c4_sep = round(separation * c4_mult, 2)
+    c4_win = round(min(97.0, max(25.0, (c4_sep / 3.0) * 60.0 + (rsi * 8.5))), 1)
+
+    # 5. Cover 6 (Split Field Quarter-Quarter-Half)
+    c6_mult = 1.10 if (separation >= 3.0 and rsi >= 1.1) else 0.86
+    c6_sep = round(separation * c6_mult, 2)
+    c6_win = round(min(97.0, max(25.0, (c6_sep / 3.0) * 61.0)), 1)
+
+    def scheme(cover: int, detail: str, projected: float, win_rate: float) -> Dict[str, Any]:
+        rating = ADVANTAGE if win_rate >= 65 else (NEUTRAL if win_rate >= 50 else LOCKDOWN)
+        side = "offense" if rating == ADVANTAGE else "defense"
+        return {
+            "scheme": f"Cover {cover} ({detail})",
+            "projected_separation": projected,
+            "baseline_diff": round(projected - separation, 2),
+            "win_rate": win_rate,
+            "leverage_rating": rating,
+            "coaching_note_for": side,
+            "coaching_mandate": coaching_note(cover, side, cushion, separation, air_yards),
+        }
+
+    return [
+        scheme(1, "Press-Man", c1_sep, c1_win),
+        scheme(2, "Two-High Zone", c2_sep, c2_win),
+        scheme(3, "Single-High Zone", c3_sep, c3_win),
+        scheme(4, "Quarters / Match", c4_sep, c4_win),
+        scheme(6, "Split Field", c6_sep, c6_win),
+    ]
 
 
 def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int] = None) -> Dict[str, Any]:
@@ -40,74 +170,6 @@ def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int
     air_yards = float(matched["air_yards"])
     rsi = float(matched["route_separation_index"])
 
-    # 1. Cover 1 (Press-Man)
-    c1_mult = 1.20 if (cushion < 5.5 and separation >= 2.8) else (0.80 if cushion >= 6.5 else 0.94)
-    c1_sep = round(separation * c1_mult, 2)
-    c1_win = round(min(97.0, max(25.0, (c1_sep / 3.0) * 65.0 + (rsi * 7.5))), 1)
-
-    # 2. Cover 2 (Two-High Zone / Cloud)
-    c2_mult = 1.16 if (air_yards < 10.0 and separation >= 3.0) else (0.76 if air_yards > 13.0 else 0.90)
-    c2_sep = round(separation * c2_mult, 2)
-    c2_win = round(min(97.0, max(25.0, (c2_sep / 3.0) * 60.0 + (5.0 if air_yards < 10 else -10.0))), 1)
-
-    # 3. Cover 3 (Single-High Deep Thirds)
-    c3_mult = 1.18 if (air_yards >= 11.5 and rsi >= 1.2) else (0.86 if air_yards < 7.0 else 0.98)
-    c3_sep = round(separation * c3_mult, 2)
-    c3_win = round(min(97.0, max(25.0, (c3_sep / 3.0) * 62.0 + (rsi * 6.5))), 1)
-
-    # 4. Cover 4 (Quarters / Match)
-    c4_mult = 1.14 if rsi >= 1.4 else (0.78 if separation < 2.5 else 0.88)
-    c4_sep = round(separation * c4_mult, 2)
-    c4_win = round(min(97.0, max(25.0, (c4_sep / 3.0) * 60.0 + (rsi * 8.5))), 1)
-
-    # 5. Cover 6 (Split Field Quarter-Quarter-Half)
-    c6_mult = 1.10 if (separation >= 3.0 and rsi >= 1.1) else 0.86
-    c6_sep = round(separation * c6_mult, 2)
-    c6_win = round(min(97.0, max(25.0, (c6_sep / 3.0) * 61.0)), 1)
-
-    schemes = [
-        {
-            "scheme": "Cover 1 (Press-Man)",
-            "projected_separation": c1_sep,
-            "baseline_diff": round(c1_sep - separation, 2),
-            "win_rate": c1_win,
-            "leverage_rating": "OFFENSIVE ADVANTAGE" if c1_win >= 65 else ("NEUTRAL" if c1_win >= 50 else "DEFENSIVE LOCKDOWN"),
-            "coaching_mandate": "Punishes single coverage on isolated boundary stems." if c1_win >= 65 else "Jam at LOS to disrupt release timing; vulnerable to physical press.",
-        },
-        {
-            "scheme": "Cover 2 (Two-High Zone)",
-            "projected_separation": c2_sep,
-            "baseline_diff": round(c2_sep - separation, 2),
-            "win_rate": c2_win,
-            "leverage_rating": "OFFENSIVE ADVANTAGE" if c2_win >= 65 else ("NEUTRAL" if c2_win >= 50 else "DEFENSIVE LOCKDOWN"),
-            "coaching_mandate": "Exploits soft underneath hook/curl voids against cloud corners." if c2_win >= 65 else "Bracket over top with half-field safety; caps deep route stems.",
-        },
-        {
-            "scheme": "Cover 3 (Single-High Zone)",
-            "projected_separation": c3_sep,
-            "baseline_diff": round(c3_sep - separation, 2),
-            "win_rate": c3_win,
-            "leverage_rating": "OFFENSIVE ADVANTAGE" if c3_win >= 65 else ("NEUTRAL" if c3_win >= 50 else "DEFENSIVE LOCKDOWN"),
-            "coaching_mandate": "Stresses deep third divider seam routes with vertical acceleration." if c3_win >= 65 else "Keep safety deep in post; squeeze curl/flat windows.",
-        },
-        {
-            "scheme": "Cover 4 (Quarters / Match)",
-            "projected_separation": c4_sep,
-            "baseline_diff": round(c4_sep - separation, 2),
-            "win_rate": c4_win,
-            "leverage_rating": "OFFENSIVE ADVANTAGE" if c4_win >= 65 else ("NEUTRAL" if c4_win >= 50 else "DEFENSIVE LOCKDOWN"),
-            "coaching_mandate": "Bypasses quarters match leverage via decisive stem breaks." if c4_win >= 65 else "Reroute with safety match triggers; boundary cushion limits separation.",
-        },
-        {
-            "scheme": "Cover 6 (Split Field)",
-            "projected_separation": c6_sep,
-            "baseline_diff": round(c6_sep - separation, 2),
-            "win_rate": c6_win,
-            "leverage_rating": "OFFENSIVE ADVANTAGE" if c6_win >= 65 else ("NEUTRAL" if c6_win >= 50 else "DEFENSIVE LOCKDOWN"),
-            "coaching_mandate": "Identifies weak-side boundary void against single corner leverage." if c6_win >= 65 else "Roll half-field safety to strong side to eliminate target window.",
-        },
-    ]
-
     return {
         "player_id": matched["player_id"],
         "player_name": matched["player_name"],
@@ -118,5 +180,5 @@ def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int
         "air_yards": air_yards,
         "route_separation_index": rsi,
         "note": ESTIMATE_NOTE,
-        "schemes": schemes,
+        "schemes": estimate_coverages(cushion, separation, air_yards, rsi),
     }
