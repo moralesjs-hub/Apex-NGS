@@ -2,6 +2,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Player } from "../api";
 import { useSeason, useUrlState } from "../state";
+import { Fit, fitOf } from "../teams";
 import css from "./Explorer.module.css";
 import { Leaderboard, sortRows, type Sort } from "./Leaderboard";
 import { Message } from "./Message";
@@ -31,14 +32,14 @@ export interface ExplorerConfig<T> {
 }
 interface Leader<T> { label: string; measure: Measure<T> }
 
-const plain = (text: string) =>
-  text.normalize("NFD").replace(/[\u0300-\u036f.'’]/g, "").replace(/-/g, " ").toLowerCase().trim();
-
-/** Every word typed has to appear in the name or start the team code. */
-export function matches(player: Player, query: string): boolean {
-  const name = plain(player.player_name);
-  const team = plain(player.team);
-  return plain(query).split(/\s+/).every((word) => name.includes(word) || team.startsWith(word));
+/** Players who fit the search. "brown" is A.J. Brown and not every Brown, so a part of a team's name counts only when it is in nobody's name. */
+export function search<T extends Player>(players: T[], query: string): T[] {
+  const found = players.flatMap((player) => {
+    const fit = fitOf(player, query);
+    return fit === null ? [] : [{ player, fit }];
+  });
+  const named = found.some(({ fit }) => fit <= Fit.InName);
+  return found.filter(({ fit }) => !named || fit < Fit.TeamPart).map(({ player }) => player);
 }
 
 const leaderOf = <T,>(rows: T[], m: Measure<T>): T | undefined =>
@@ -69,7 +70,9 @@ function useLiveFilters() {
     // `set` changes with the address, so a filter dropped on the way to another screen is saved when the visitor turns back.
   }, [q, min, unsaved, set]);
   const change = (next: Drafts) => setDrafts((d) => ({ ...d, ...next }));
-  return { q, min, change };
+  /** Saves at once, before a pick adds a history step, so Back finds the list as it was. */
+  const save = useCallback(() => { if (unsaved) set({ q, min }); }, [q, min, unsaved, set]);
+  return { q, min, change, save };
 }
 
 interface Props<T> {
@@ -113,7 +116,7 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
   const { x, y, size, color, columns, noun, urlKey } = config;
   const season = useSeason();
   const { get, set } = useUrlState();
-  const { q, min: minText, change } = useLiveFilters();
+  const { q, min: minText, change, save } = useLiveFilters();
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement>(null);
 
@@ -125,7 +128,7 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
   const team = teams.includes(askedTeam) ? askedTeam : "";
 
   const rows = useMemo(
-    () => all.filter((r) => size.value(r) >= min && (!team || r.team === team) && matches(r, q)),
+    () => search(all, q).filter((r) => size.value(r) >= min && (!team || r.team === team)),
     [all, size, min, team, q],
   );
 
@@ -138,24 +141,37 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
 
   const askedId = get(urlKey);
   const found = all.find((r) => r.player_id === askedId);
-  const selected = found ?? leaderOf(all, main)!;
+  const current = found ?? leaderOf(all, main)!;
+  // The only match is shown without picking him, so the visitor's own player is back when the filters go.
+  const filtered = q !== "" || team !== "" || min > lowest;
+  const only = filtered && rows.length === 1 ? rows[0]! : undefined;
+  const selected = only ?? current;
   const selectedId = selected.player_id;
   const visible = rows.some((r) => r.player_id === selectedId);
   const rank = 1 + rows.filter((r) => main.value(r) > main.value(selected)).length;
-  const filtered = q !== "" || team !== "" || min > lowest;
+  const among = (team && ` for ${team}`) + (min > lowest ? ` with at least ${min} ${size.label.toLowerCase()}` : "");
 
-  const select = useCallback((id: string) => set({ [urlKey]: id }), [set, urlKey]);
+  const currentId = current.player_id;
+  const pick = useCallback(
+    (id: string, push: boolean) => {
+      save();
+      set({ [urlKey]: id }, { push });
+    },
+    [save, set, urlKey],
+  );
+  const select = useCallback((id: string) => pick(id, id !== currentId), [pick, currentId]);
   const selectFromTable = useCallback(
     (id: string) => {
-      select(id);
-      // From far down the table, the panel that just changed is off screen.
+      // From far down the table, the panel that just changed is off screen. Back returns to the row.
       const top = panelRef.current?.getBoundingClientRect().top ?? 0;
-      if (top < 0 || top > window.innerHeight * 0.7) {
+      const far = top < 0 || top > window.innerHeight * 0.7;
+      pick(id, far || id !== currentId);
+      if (far) {
         const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         panelRef.current?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
       }
     },
-    [select],
+    [pick, currentId],
   );
 
   function clear() {
@@ -165,23 +181,8 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
 
   return (
     <div className={css.root} data-stale={stale || undefined}>
-      {rows.length > 0 && (
-        <ul className={css.leaders} aria-label={`Leaders among the ${noun} shown`}>
-          {config.leaders.map(({ label, measure }) => {
-            const leader = leaderOf(rows, measure)!;
-            return (
-              <li key={label}>
-                <button type="button" onClick={() => select(leader.player_id)}>
-                  <span className="muted">{label}</span> <strong>{leader.player_name}</strong> {measured(measure, leader)}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
       <div className={css.filters}>
-        <input className="input" type="search" aria-label="Search by name or team" placeholder="Name or team, such as CIN" value={q} onChange={(e) => change({ q: e.target.value })} />
+        <input className="input" type="search" aria-label="Search by name or team" placeholder="Name or team, such as Bengals" value={q} onChange={(e) => change({ q: e.target.value })} />
         <label className={css.slider}>
           <span>At least <b>{min}</b> {size.label.toLowerCase()}</span>
           <input
@@ -202,6 +203,22 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
         </p>
         {filtered && <button type="button" className="button" onClick={clear}>Clear filters</button>}
       </div>
+
+      {/* Below the search box, which would jump if these went away above it. The best of a search is not the best of the season. */}
+      {rows.length > 0 && !q.trim() && (
+        <ul className={css.leaders} aria-label={`Leaders among the ${noun} shown`}>
+          {config.leaders.map(({ label, measure }) => {
+            const leader = leaderOf(rows, measure)!;
+            return (
+              <li key={label}>
+                <button type="button" onClick={() => select(leader.player_id)}>
+                  <span className="muted">{label}{among}</span> <strong>{leader.player_name}</strong> {measured(measure, leader)}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       <div className={css.stage}>
         {rows.length > 0 ? (
@@ -226,8 +243,10 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
           <div>
             <h2>{selected.player_name} <span className={css.team}>{selected.team}</span></h2>
             <p className={css.standing}>
-              {askedId && !found && `The player you had selected has no ${selected.season} figures, so this is the ${main.label} leader. `}
-              {visible
+              {askedId && !found && !only && `The player you had selected has no ${selected.season} figures, so this is the ${main.label} leader. `}
+              {only
+                ? `The only one of ${all.length} ${noun} that matches the filters.`
+                : visible
                 ? `${ordinal(rank)} of ${rows.length} shown by ${main.title ?? main.label}.`
                 : `${selected.player_name} doesn't match the filters, so the chart and table leave this player out.`}
             </p>
