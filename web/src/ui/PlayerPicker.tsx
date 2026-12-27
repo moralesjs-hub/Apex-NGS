@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import type { Player } from "../api";
-import { fitOf } from "../teams";
+import { fitOf, teamText } from "../teams";
 import css from "./PlayerPicker.module.css";
 
 export interface PlayerPickerProps {
@@ -40,7 +40,7 @@ export function PlayerPicker({ label, players, value, onChange, tone, adding }: 
 
   const matches = useMemo(() => findPlayers(players, query), [players, query]);
   const current = players.find((p) => p.player_id === value);
-  const shown = current ? `${current.player_name}, ${current.team}` : "";
+  const shown = current ? `${current.player_name}, ${teamText(current)}` : "";
   const activeIndex = Math.min(active, matches.length - 1);
   const optionId = (index: number) => `${id}-${index}`;
 
@@ -188,7 +188,7 @@ export function PlayerPicker({ label, players, value, onChange, tone, adding }: 
                   onClick={() => choose(player)}
                 >
                   <span>{player.player_name}</span>
-                  <span className={css.team}>{player.team}</span>
+                  <span className={css.team}>{teamText(player)}</span>
                 </li>
               ))}
             </ul>

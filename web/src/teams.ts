@@ -54,12 +54,15 @@ export enum Fit {
   TeamPart,
 }
 
-/** Null when a word fits neither the name nor the team. The team text can hold more than the code, such as "WR, CIN". */
+/** His team in the season shown, and the one he plays for today if that is another. */
+export const teamText = ({ team, now_team: now }: Player) => (now ? `${team}, now ${now}` : team);
+
+/** Null when a word fits neither the name nor a team of his. The team text can hold more than the code, such as "WR, CIN". */
 export function fitOf(player: Player, query: string): Fit | null {
   const name = wordsOf(player.player_name);
   const joined = name.join(" ");
   const typed = wordsOf(query);
-  const team = wordsOf(player.team).flatMap((word) => [[word], ...(NAMES.get(word) ?? [])]);
+  const team = wordsOf(`${player.team} ${player.now_team ?? ""}`).flatMap((word) => [[word], ...(NAMES.get(word) ?? [])]);
   const whole = team.filter((words) => words.every((word) => typed.includes(word))).flat();
   return typed.reduce<Fit | null>((worst, word) => {
     if (worst === null) return null;

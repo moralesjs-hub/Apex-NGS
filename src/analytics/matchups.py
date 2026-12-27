@@ -7,7 +7,7 @@ ESTIMATE_NOTE = (
     "These are estimates from hand-written rules and season averages, not measured results. "
     "They have not been shown to predict how a receiver will do."
 )
-CHANCES_NOTE = "Chances depend mostly on the estimated separation and partly on the coverage, not on the change from his average."
+CHANCES_NOTE = "Chances depend on the estimated separation and the coverage, not on the change from his average."
 
 ADVANTAGE, NEUTRAL, LOCKDOWN = "OFFENSIVE ADVANTAGE", "NEUTRAL", "DEFENSIVE LOCKDOWN"
 # The receiver's chances, in the one wording that the page, the PDF and the built-in report show.

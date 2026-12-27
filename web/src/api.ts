@@ -4,6 +4,8 @@ export interface Receiver {
   player_id: string;
   player_name: string;
   team: string;
+  /** His team today, when it isn't `team`. */
+  now_team?: string | null;
   season: number;
   targets: number;
   receptions: number;
@@ -19,6 +21,7 @@ export interface Quarterback {
   player_id: string;
   player_name: string;
   team: string;
+  now_team?: string | null;
   season: number;
   attempts: number;
   time_to_throw: number;
@@ -28,7 +31,7 @@ export interface Quarterback {
   pressure_risk_index: number;
 }
 
-export type Player = Pick<Receiver, "player_id" | "player_name" | "team">;
+export type Player = Pick<Receiver, "player_id" | "player_name" | "team" | "now_team">;
 
 export interface Percentiles extends Player {
   position: "WR/TE" | "QB";

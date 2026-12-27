@@ -133,7 +133,7 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
             <button type="button" aria-pressed={byChances} onClick={() => set({ order: "win" })}>Lowest chances</button>
           </div>
         </div>
-        <p className={`muted ${css.about}`}>Chances depend mostly on the estimated separation and partly on the coverage, not on the change from his average.</p>
+        <p className={`muted ${css.about}`}>Chances depend on the estimated separation and the coverage, not on the change from his average.</p>
         <div className={css.columns} aria-hidden="true">
           <span>Estimated separation</span>
           <span>His chances</span>
