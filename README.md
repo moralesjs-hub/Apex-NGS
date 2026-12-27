@@ -106,6 +106,10 @@ Records, scores and the next game come from the schedule that the fantasy load s
 
 Data: [nflverse](https://github.com/nflverse/nflverse-data) play-by-play and team stats, CC BY 4.0.
 
+## This week
+
+The week's games, those still to come first: each team's record and where its offense and defense rank (from the Teams figures), the betting line and total from the schedule, the forecast, and the quarterbacks, running backs, receivers and tight ends who are out or in doubt. It shows what the fantasy load and the team load store, so it needs no load of its own. Scores arrive with each data refresh, not live, and only the regular season is covered.
+
 ## Go Long, the Daily Game
 
 Every page asks for the day's Go Long first: ten questions such as "a tight end who caught 8 touchdowns in a season". Any right answer counts, and the less obvious the player, the farther the throw, from a 10-yard checkdown to a 100-yard Hail Mary. Everyone gets the same ten, and a new game starts at midnight New York time. The game runs in the browser, which also keeps the score and streak. The lock is there for fun, not for security: the API answers without it.

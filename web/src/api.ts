@@ -242,6 +242,27 @@ export const useTeams = (season: number) =>
     placeholderData: keepPreviousData,
   });
 
+/** A player on the week's injury report who may not play. */
+export interface Injured { name: string; position: string; status: string; injury: string | null }
+export interface WeekTeam {
+  team: string; wins: number; losses: number; ties: number; offense_rank: number | null; defense_rank: number | null; injured: Injured[];
+}
+export interface WeekGame {
+  game_id: string; kickoff: string; home: WeekTeam; away: WeekTeam; home_score: number | null; away_score: number | null;
+  /** The points the home team is favored by. */
+  spread: number | null;
+  total: number | null;
+}
+export interface Week { season: number | null; week: number | null; current_week: number | null; weeks: number[]; games: WeekGame[] }
+
+/** With no week, the one now on. */
+export const useWeek = (week: string | null) =>
+  useQuery({
+    queryKey: ["week", week],
+    queryFn: () => request<Week>(`/api/analytics/week${week ? `?week=${encodeURIComponent(week)}` : ""}`),
+    placeholderData: keepPreviousData,
+  });
+
 export const usePositionTrend = <K extends string, W extends string>(position: StatPosition, playerId: string, season: number) =>
   useQuery({
     queryKey: ["position-trend", position, playerId, season],

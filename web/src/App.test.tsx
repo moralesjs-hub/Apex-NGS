@@ -86,7 +86,7 @@ it("groups the screens under three sections and reopens each where it was left",
 
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/receivers");
-  expect(tabs()).toEqual(["Players", "Teams", "Compare", "Coverage", "Search"]);
+  expect(tabs()).toEqual(["Players", "Teams", "This week", "Compare", "Coverage", "Search"]);
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Fantasy helper"));

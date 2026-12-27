@@ -146,8 +146,8 @@ export interface GameWeather {
   text: string;
 }
 
-/** What to expect at a player's game, if it is still to come. Only an extra, so the page works without any answer. */
-export function useWeather(week: number, upcoming: boolean): (player: PickPlayer) => GameWeather | undefined {
+/** What to expect at each game of a week that is still to come. Only an extra, so the pages work without any answer. */
+export function useGameWeather(week: number, upcoming: boolean): GameWeather[] {
   const { data } = useQuery({
     queryKey: ["fantasy-weather", week],
     queryFn: () => request<{ games?: GameWeather[] }>(`/api/fantasy/weather?week=${week}`),
@@ -155,8 +155,14 @@ export function useWeather(week: number, upcoming: boolean): (player: PickPlayer
     staleTime: 30 * 60_000,
     retry: false,
   });
+  return (upcoming && data?.games) || [];
+}
+
+/** What to expect at a player's game, if it is still to come. */
+export function useWeather(week: number, upcoming: boolean): (player: PickPlayer) => GameWeather | undefined {
+  const games = useGameWeather(week, upcoming);
   return ({ team, status, actual }) =>
-    upcoming && team && status !== "started" && actual === null ? data?.games?.find((game) => game.teams.includes(team)) : undefined;
+    upcoming && team && status !== "started" && actual === null ? games.find((game) => game.teams.includes(team)) : undefined;
 }
 
 export const useTrackRecord = (scoring: Scoring) =>

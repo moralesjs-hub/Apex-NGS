@@ -29,6 +29,7 @@ const Search = screen(async () => (await import("./screens/Search")).Search);
 const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
 const Teams = screen(async () => (await import("./screens/Teams")).Teams);
+const ThisWeek = screen(async () => (await import("./screens/ThisWeek")).ThisWeek);
 
 /** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
 interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean }
@@ -45,6 +46,7 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
     screens: [
       ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
       { path: "/teams", label: "Teams", element: <Teams /> },
+      { path: "/this-week", label: "This week", element: <ThisWeek />, ownData: true },
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage /> },
       { path: "/search", label: "Search", element: <Search /> },

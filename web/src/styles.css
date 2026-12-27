@@ -131,9 +131,9 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   .topbar { padding: 0 16px; gap: 10px; }
   .topbar nav { gap: 0; }
   .topbar nav a { padding: 0 8px; white-space: nowrap; }
-  .subbar { padding: 8px 8px 0; }
+  .subbar { align-items: flex-start; padding: 8px 8px 0; }
   .subbar .season { padding: 0 4px; }
-  .subnav { gap: 0; }
+  .subnav { flex-wrap: wrap; gap: 0; }
   .subnav a { min-height: 44px; padding: 0 5px; font-size: 13.5px; }
   main { padding: 16px 16px 40px; }
   .foot { padding: 0 16px 16px; }
@@ -150,11 +150,6 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   .subbar .season { padding: 0 2px; }
   .subnav a { padding: 0 4px; font-size: 13px; }
   .brand { font-size: 14px; }
-}
-/* Too narrow for all the screens in one row. */
-@media (max-width: 339px) {
-  .subbar { align-items: flex-start; }
-  .subnav { flex-wrap: wrap; }
 }
 @media (max-width: 300px) {
   .topbar { flex-wrap: wrap; height: auto; padding-top: 8px; }

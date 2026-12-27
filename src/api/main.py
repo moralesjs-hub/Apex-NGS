@@ -28,6 +28,7 @@ from src.analytics.metrics import (
     teams_now,
 )
 from src.analytics.teams import find_team_stats
+from src.analytics.week import find_week
 from src.api import fantasy, limits, refresh
 from src.api.web import mount_web
 from src.db.models import FantasyGame, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
@@ -321,6 +322,16 @@ def get_teams(response: Response, season: Optional[int] = None, db: Session = De
         response.headers["Cache-Control"] = "public, max-age=600, s-maxage=1800"
     through = max((game["week"] for team in results for game in team["weeks"]), default=None)
     return {"season": season, "through_week": through, "count": len(results), "data": results}
+
+
+@app.get("/api/analytics/week")
+def get_week(response: Response, week: Optional[int] = None, db: Session = Depends(get_db),
+             now: datetime = Depends(fantasy.get_now)):
+    """A week's games with scores, betting lines, each side's strength and the injury report. The week now on, unless asked."""
+    found = find_week(db, week, now)
+    if found["games"]:
+        response.headers["Cache-Control"] = "public, max-age=600, s-maxage=1800"
+    return found
 
 
 @app.get("/api/analytics/positions/{position}")

@@ -1,0 +1,32 @@
+.head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.head select { width: auto; flex: none; font-weight: 560; }
+.days { display: grid; gap: var(--gap); transition: opacity 0.2s; }
+.days[data-stale] { opacity: 0.6; }
+.day { display: grid; gap: 12px; }
+.games { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; align-items: start; }
+.game { display: grid; gap: 12px; }
+.when { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--muted); font-size: 13px; }
+.weather { display: inline-flex; align-items: center; gap: 6px; }
+.weather svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.side { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; }
+.name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.name a { display: inline-flex; align-items: center; min-height: 32px; font-size: 17px; font-weight: 620; text-decoration: none; }
+.name a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.name span { color: var(--muted); font-size: 13px; }
+.score { font-size: 26px; font-weight: 600; color: var(--muted); }
+.score[data-won] { color: var(--chalk); }
+.ranks { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 0 14px; font-size: 13px; }
+.offense { color: var(--offense-bright); }
+.defense { color: var(--defense-bright); }
+.line { border-top: 1px solid var(--line); padding-top: 10px; font-size: 14px; }
+.hurt { font-size: 14px; }
+.hurt summary { cursor: pointer; color: var(--muted); min-height: 32px; display: flex; align-items: center; gap: 6px; }
+.hurt summary::before { content: "+"; width: 10px; }
+.hurt[open] summary::before { content: "−"; }
+.hurt ul { list-style: none; padding: 0; display: grid; gap: 4px; margin-top: 4px; }
+.hurt li span { color: var(--muted); }
+.notes { display: grid; gap: 4px; color: var(--muted); font-size: 13px; max-width: 90ch; }
+.notes a { text-underline-offset: 3px; }
+@media (max-width: 760px) {
+  .name a, .hurt summary { min-height: 44px; }
+}

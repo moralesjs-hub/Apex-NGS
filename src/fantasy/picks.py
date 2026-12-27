@@ -235,7 +235,7 @@ def defense_ranks(db: Session, season: int, week: int, scoring: str, position: s
 
 # Who can play
 
-def _injury_name(injury: Optional[str]) -> Optional[str]:
+def injury_name(injury: Optional[str]) -> Optional[str]:
     text = (injury or "").replace("Not injury related - ", "").replace("resting player", "rest").strip()
     if not text or text == "other":
         return None
@@ -243,7 +243,7 @@ def _injury_name(injury: Optional[str]) -> Optional[str]:
 
 
 def _with_injury(text: str, report: FantasyInjury) -> str:
-    injury = _injury_name(report.injury)
+    injury = injury_name(report.injury)
     return f"{text} ({injury})" if injury else text
 
 

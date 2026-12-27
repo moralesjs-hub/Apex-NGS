@@ -4,7 +4,7 @@ import css from "./Weather.module.css";
 
 const cloud = "M5 9h6.2a2.6 2.6 0 0 0 .3-5.2A3.7 3.7 0 0 0 4.4 4.5 2.3 2.3 0 0 0 5 9Z";
 const roof = "M2 8 8 3l6 5M4 7v6h8V7";
-const SYMBOL: Record<GameWeather["kind"], ReactNode> = {
+export const SYMBOL: Record<GameWeather["kind"], ReactNode> = {
   fair: <><circle cx="8" cy="8" r="2.8" /><path d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" /></>,
   wind: <path d="M1.5 6h8a2 2 0 1 0-1.9-2.6M1.5 8.7h11a1.9 1.9 0 1 1-1.8 2.5M1.5 11.4h5.3a1.6 1.6 0 1 1-1.5 2.1" />,
   rain: <path d={`${cloud}M5.6 11.3l-.7 2M8.6 11.3l-.7 2M11.6 11.3l-.7 2`} />,
