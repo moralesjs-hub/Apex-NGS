@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { SeasonContext, useUrlState } from "../state";
-import { choosePair, Compare, pointsApart } from "./Compare";
+import type { Percentiles } from "../api";
+import { choosePair, Compare, pointsApart, summarize, whatCounts } from "./Compare";
 
 const KEYS = ["separation", "cushion", "route_separation_index", "catch_pct", "air_yards"];
 const QB_KEYS = ["time_to_throw", "aggressiveness", "cpoe", "passer_rating", "pressure_risk_index"];
@@ -17,7 +18,7 @@ const RECEIVERS: Record<string, Row[]> = {
 const BARELY_USED = { player_id: "w9", player_name: "Barely Used", team: "SEA", targets: 14, route_separation_index: 9 };
 const QBS: Row[] = [["q1", "Quiet Quinn", 80], ["q2", "Rated Ray", 110]];
 const RANKS: Record<string, number[]> = {
-  w1: [10, 10, 10, 90, 50], w2: [30, 60, 100, 20, 50], w3: [50, 50, 50, 50, 50], w4: [90, 90, 90, 90, 90],
+  w1: [10, 10, 10, 90, 50], w2: [30, 60, 100, 20, 50], w3: [50, 50, 50, 10, 50], w4: [90, 90, 90, 90, 90],
   q1: [10, 10, 10, 10, 10], q2: [20, 20, 20, 20, 20],
 };
 let failing: Record<string, number>;
@@ -87,9 +88,41 @@ test("counts gaps from the ranks on screen, and never calls a small gap level", 
   expect(pointsApart(50, 50)).toBe(0);
 });
 
+test("the headline is about measures of quality only", () => {
+  const profile = (player_name: string, keys: string[], ranks: number[]): Percentiles => ({
+    player_id: player_name, player_name, team: "", position: "QB", categories: keys, keys, raw: {},
+    percentiles: Object.fromEntries(keys.map((k, i) => [k, ranks[i]!])),
+  });
+  const quarterbacks = (goff: number[], mccord: number[]) => summarize(profile("Jared Goff", QB_KEYS, goff), profile("Kyle McCord", QB_KEYS, mccord));
+  expect(quarterbacks([10, 10, 60, 90, 10], [90, 90, 5, 10, 90])).toBe("Jared Goff leads on completion over expected and passer rating");
+  expect(quarterbacks([90, 90, 5, 10, 90], [10, 10, 60, 90, 10])).toBe("Kyle McCord leads on completion over expected and passer rating");
+  expect(quarterbacks([10, 10, 60, 10, 10], [90, 90, 5, 90, 90])).toBe("Jared Goff leads on completion over expected, Kyle McCord on passer rating");
+  expect(quarterbacks([10, 10, 60, 50, 10], [90, 90, 60, 10, 90])).toBe("Jared Goff leads on passer rating, level on completion over expected");
+  expect(quarterbacks([10, 10, 60, 50, 10], [90, 90, 60, 50, 90])).toBe("Level on completion over expected and passer rating");
+  // Cushion, air yards and the index made from them say nothing here.
+  expect(summarize(profile("A", KEYS, [50, 99, 99, 50, 99]), profile("B", KEYS, [50, 1, 1, 50, 1]))).toBe("Level on separation and catch rate");
+
+  expect(whatCounts(KEYS)).toBe(
+    "The headline is only about separation and catch rate. Cushion and air yards describe a playing style, not quality, and route separation index is worked out from the other measures.",
+  );
+  expect(whatCounts(QB_KEYS)).toBe(
+    "The headline is only about completion over expected and passer rating. Time to throw, tight-window throws and pressure risk describe a playing style, not quality.",
+  );
+});
+
+test("a link with the same player twice says so, and its address becomes the pair on screen", async () => {
+  const user = open("/compare?a=w3&b=w3");
+  expect(await screen.findByText("Mid Max was chosen twice, so Mid Max and Top Tom are compared instead.")).toBeTruthy();
+  expect(picked()).toEqual(["Mid Max", "Top Tom"]);
+  await waitFor(() => expect(screen.getByTestId("url").textContent).toBe("?a=w3&b=w2"));
+  await user.click(screen.getByRole("button", { name: "Swap" }));
+  expect(screen.queryByText(/chosen twice/)).toBeNull();
+  expect(screen.getByTestId("url").textContent).toBe("?a=w2&b=w3");
+});
+
 test("compares the top two receivers and says who is higher, by how much", async () => {
   open();
-  await summary("Each ranks higher on 2 of 5 measures");
+  await summary("Top Tom leads on catch rate, Mid Max on separation");
   expect(picked()).toEqual(["Top Tom", "Mid Max"]);
   const row = screen.getByRole("listitem", { name: /^Separation\./ });
   expect(row.getAttribute("aria-label")).toBe("Separation. Top Tom: 3.00 yd, 30th percentile. Mid Max: 3.00 yd, 50th percentile. Mid Max 20 points higher");
@@ -98,7 +131,7 @@ test("compares the top two receivers and says who is higher, by how much", async
 
 test("swaps, and picking the other side's player trades places", async () => {
   const user = open("/compare?a=w1&b=w2");
-  await summary("Top Tom ranks higher on 3 of 5 measures");
+  await summary("Low Lou leads on catch rate, Top Tom on separation");
   await user.click(screen.getByRole("button", { name: "Swap" }));
   expect(picked()).toEqual(["Top Tom", "Low Lou"]);
   await user.click(screen.getByRole("combobox", { name: "Player one" }));
@@ -109,10 +142,10 @@ test("swaps, and picking the other side's player trades places", async () => {
 
 test("changing position resets both players and links to the right screen", async () => {
   const user = open("/compare?a=w1&b=w2&wr=w3");
-  await summary("Top Tom ranks higher on 3 of 5 measures");
+  await summary("Low Lou leads on catch rate, Top Tom on separation");
   expect(screen.getByRole("link", { name: /Low Lou/ }).getAttribute("href")).toBe("/?wr=w1");
   await user.click(screen.getByRole("button", { name: "Quarterbacks" }));
-  await summary("Rated Ray ranks higher on all 5 measures");
+  await summary("Rated Ray leads on completion over expected and passer rating");
   expect(screen.getByTestId("url").textContent).toBe("?wr=w3&pos=qb");
   expect(screen.getByRole("link", { name: /Rated Ray/ }).getAttribute("href")).toBe("/quarterbacks?wr=w3&qb=q2");
   expect(screen.getAllByText("\u22122.5")).toHaveLength(2);
@@ -137,7 +170,7 @@ test("one player failing leaves the other up, with a retry only where it can hel
   await summary("Ranks for Top Tom");
   failing = {};
   await user.click(screen.getByRole("button", { name: "Try again" }));
-  await summary("Each ranks higher on 2 of 5 measures");
+  await summary("Top Tom leads on catch rate, Mid Max on separation");
   cleanup();
 
   failing = { w2: 404 };
@@ -151,7 +184,7 @@ test("after a season switch, players missing from the season give way to default
   const user = open("/compare?a=w1&b=w3");
   await screen.findByRole("listitem", { name: /^Separation\. Low Lou/ });
   await user.click(screen.getByRole("button", { name: "Go to 2025" }));
-  await summary("Old Oz ranks higher on all 5 measures");
+  await summary("Old Oz leads on separation and catch rate");
   expect(picked()).toEqual(["Old Oz", "Mid Max"]);
   expect(screen.getByText("A player you had selected has no 2025 figures, so Old Oz and Mid Max are compared instead.")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -180,19 +213,19 @@ test("says which chosen players it had to replace, until others are picked", asy
   expect(screen.queryByText(/you had selected/)).toBeNull();
   cleanup();
   open();
-  await summary("Each ranks higher on 2 of 5 measures");
+  await summary("Top Tom leads on catch rate, Mid Max on separation");
   expect(screen.queryByText(/you had selected/)).toBeNull();
 });
 
 test("keeps the ranks when loading them again in the background fails", async () => {
   open();
-  await summary("Each ranks higher on 2 of 5 measures");
+  await summary("Top Tom leads on catch rate, Mid Max on separation");
   vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
   await act(async () => {
     await client.refetchQueries();
     await new Promise((resolve) => { setTimeout(resolve, 20); });
   });
   expect(client.getQueryCache().getAll().every((q) => q.isDisabled() || q.state.status === "error")).toBe(true);
-  await summary("Each ranks higher on 2 of 5 measures");
+  await summary("Top Tom leads on catch rate, Mid Max on separation");
   expect(screen.queryByRole("alert")).toBeNull();
 });

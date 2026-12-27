@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, usePercentiles, useQuarterbacks, useReceivers } from "../api";
 import type { Percentiles, Player, Quarterback, Receiver } from "../api";
 import { useSeason, useUrlState } from "../state";
@@ -12,25 +12,42 @@ import css from "./Compare.module.css";
 type Position = "wr" | "qb";
 type Tone = "offense" | "defense";
 
-interface Metric { label: string; note: string; unit: string; digits: number; signed?: boolean }
+/**
+ * What a higher number says. "quality": he did better. "style": how he plays, or how he is defended.
+ * "mix": worked out from both kinds, so counting it would count the quality twice and reward the style.
+ */
+type Kind = "quality" | "style" | "mix";
+interface Metric { label: string; kind: Kind; note: string; unit: string; digits: number; signed?: boolean }
 
 const METRICS: Record<string, Metric> = {
-  separation: { label: "Separation", note: "Yards from the nearest defender when the ball arrives", unit: "yd", digits: 2 },
-  cushion: { label: "Cushion", note: "Yards the defender gives up at the snap", unit: "yd", digits: 2 },
-  route_separation_index: { label: "Route separation index", note: "Separation won for the cushion given, more for deep targets", unit: "", digits: 2 },
-  catch_pct: { label: "Catch rate", note: "Share of targets caught", unit: "%", digits: 1 },
-  air_yards: { label: "Air yards", note: "Average distance downfield of a target", unit: "yd", digits: 1 },
-  time_to_throw: { label: "Time to throw", note: "Average seconds from snap to throw", unit: "s", digits: 2 },
-  aggressiveness: { label: "Tight-window throws", note: "Share of throws with a defender within a yard of the target", unit: "%", digits: 1 },
-  cpoe: { label: "Completion over expected", note: "Completion rate above or below what such throws usually get", unit: "pts", digits: 1, signed: true },
-  passer_rating: { label: "Passer rating", note: "Standard rating, from 0 to 158.3", unit: "", digits: 1 },
-  pressure_risk_index: { label: "Pressure risk", note: "Time to throw combined with tight-window throws", unit: "", digits: 2 },
+  separation: { label: "Separation", kind: "quality", note: "Yards from the nearest defender when the ball arrives", unit: "yd", digits: 2 },
+  cushion: { label: "Cushion", kind: "style", note: "Yards the defender gives up at the snap", unit: "yd", digits: 2 },
+  route_separation_index: { label: "Route separation index", kind: "mix", note: "Separation won for the cushion given, more for deep targets", unit: "", digits: 2 },
+  catch_pct: { label: "Catch rate", kind: "quality", note: "Share of targets caught", unit: "%", digits: 1 },
+  air_yards: { label: "Air yards", kind: "style", note: "Average distance downfield of a target", unit: "yd", digits: 1 },
+  time_to_throw: { label: "Time to throw", kind: "style", note: "Average seconds from snap to throw", unit: "s", digits: 2 },
+  aggressiveness: { label: "Tight-window throws", kind: "style", note: "Share of throws with a defender within a yard of the target", unit: "%", digits: 1 },
+  cpoe: { label: "Completion over expected", kind: "quality", note: "Completion rate above or below what such throws usually get", unit: "pts", digits: 1, signed: true },
+  passer_rating: { label: "Passer rating", kind: "quality", note: "Standard rating, from 0 to 158.3", unit: "", digits: 1 },
+  pressure_risk_index: { label: "Pressure risk", kind: "style", note: "Time to throw combined with tight-window throws", unit: "", digits: 2 },
 };
 
 const POSITIONS = {
-  wr: { label: "Receivers", plural: "receivers", screen: "/", style: "Cushion and air yards describe a playing style, not quality" },
-  qb: { label: "Quarterbacks", plural: "quarterbacks", screen: "/quarterbacks", style: "Time to throw, tight-window throws and pressure risk describe a playing style, not quality" },
+  wr: { label: "Receivers", plural: "receivers", screen: "/" },
+  qb: { label: "Quarterbacks", plural: "quarterbacks", screen: "/quarterbacks" },
 } as const;
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const listed = (words: string[]) => (words.length < 2 ? words.join() : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+/** The names of measures, as they read inside a sentence. */
+const named = (keys: string[]) => listed(keys.map((k) => METRICS[k]?.label.toLowerCase() ?? k));
+const ofKind = (keys: string[], kind: Kind) => keys.filter((k) => METRICS[k]?.kind === kind);
+
+/** Which measures the headline is about, and why not the others. */
+export function whatCounts(keys: string[]): string {
+  const [quality, style, mix] = (["quality", "style", "mix"] as const).map((kind) => named(ofKind(keys, kind)));
+  return `The headline is only about ${quality}. ${capital(style!)} describe a playing style, not quality${mix && `, and ${mix} is worked out from the other measures`}.`;
+}
 
 /** Uses the asked ids where the season has them. Otherwise the first player is the top of `ranked` and the second the next one down. */
 export function choosePair(ranked: Player[], asked: { a: string | null; b: string | null; selected: string | null }) {
@@ -59,15 +76,15 @@ export function pointsApart(a: number, b: number): number {
   return Math.sign(a - b) * Math.max(1, Math.abs(Math.round(a) - Math.round(b)));
 }
 
+/** Who leads on the measures of quality. */
 export function summarize(a: Percentiles, b: Percentiles): string {
-  const total = a.keys.length;
-  const gaps = a.keys.map((k) => pointsApart(a.percentiles[k] ?? 0, b.percentiles[k] ?? 0));
-  const forA = gaps.filter((g) => g > 0).length;
-  const forB = gaps.filter((g) => g < 0).length;
-  if (forA === 0 && forB === 0) return `Level on all ${total} measures`;
-  if (forA === forB) return `Each ranks higher on ${forA} of ${total} measures`;
-  const most = Math.max(forA, forB);
-  return `${(forA > forB ? a : b).player_name} ranks higher on ${most === total ? "all" : `${most} of`} ${total} measures`;
+  const quality = ofKind(a.keys, "quality");
+  const gap = (key: string) => pointsApart(a.percentiles[key] ?? 0, b.percentiles[key] ?? 0);
+  const [forA, forB, level] = [quality.filter((k) => gap(k) > 0), quality.filter((k) => gap(k) < 0), quality.filter((k) => gap(k) === 0)];
+  const leads = [{ who: a, on: forA }, { who: b, on: forB }]
+    .filter(({ on }) => on.length > 0)
+    .map(({ who, on }, i) => `${who.player_name} ${i === 0 ? "leads on" : "on"} ${named(on)}`);
+  return capital([...leads, ...(level.length > 0 ? [`level on ${named(level)}`] : [])].join(", "));
 }
 
 export function Compare() {
@@ -127,6 +144,16 @@ function Pair<P extends Player & { season: number }>({ position, query, rank, ra
   const ranked = [...players].sort((x, y) => rank(y) - rank(x));
   const { a, b } = choosePair(ranked, { a: get("a"), b: get("b"), selected: get(position) });
   const replaced = explainReplaced(query.data ?? [], ranked, [get("a") ?? get(position), get("b")], season);
+
+  // A link can name one player twice. The address then gets the pair on screen, and the reason stays until the pair changes.
+  const twice = get("a") !== null && get("a") === get("b") && get("a") === a;
+  const pair = `${a} ${b} ${season}`;
+  const [doubled, setDoubled] = useState<string | null>(null);
+  if (twice ? doubled !== pair : doubled !== null && doubled !== pair) setDoubled(twice ? pair : null);
+  useEffect(() => {
+    if (twice) set({ b: b ?? null });
+  }, [twice, b, set]);
+
   const first = useProfile(a, season);
   const second = useProfile(b, season);
 
@@ -160,8 +187,8 @@ function Pair<P extends Player & { season: number }>({ position, query, rank, ra
         </button>
         <PlayerPicker label="Player two" tone="defense" players={players} value={b} onChange={(id) => pick("b", id)} />
       </div>
-      {replaced && (
-        <p className="muted">{replaced}, so {b ? `${nameOf(a)} and ${nameOf(b)} are compared` : `${nameOf(a)} is shown`} instead.</p>
+      {(replaced ?? doubled) && (
+        <p className="muted">{replaced ?? `${nameOf(a)} was chosen twice`}, so {b ? `${nameOf(a)} and ${nameOf(b)} are compared` : `${nameOf(a)} is shown`} instead.</p>
       )}
       {problems.map(({ id, profile }) =>
         profile.error instanceof ApiError && profile.error.status === 404 ? (
@@ -222,7 +249,7 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
   const shown = useTween(values.flat());
 
   const rows = keys.map((key, i) => {
-    const metric = METRICS[key] ?? { label: source?.categories[i] ?? key, note: "", unit: "", digits: 2 };
+    const metric = METRICS[key] ?? { label: source?.categories[i] ?? key, kind: "mix", note: "", unit: "", digits: 2 };
     const gap = a && b ? pointsApart(a.percentiles[key] ?? 0, b.percentiles[key] ?? 0) : null;
     const leader = gap ? (gap > 0 ? a : b) : undefined;
     const points = Math.abs(gap ?? 0);
@@ -251,7 +278,7 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
         <h2 id="compare-summary" aria-live="polite">{a && b ? summarize(a, b) : `Ranks for ${source?.player_name}`}</h2>
         <p className={`muted ${css.note}`}>
           Percentiles among {cohort} {POSITIONS[position].plural} in {season}, where 100 is the highest number.{" "}
-          {POSITIONS[position].style}, so higher isn't always better.
+          {whatCounts(keys)}
         </p>
         <div className={css.names}>
           {a ? <PlayerLink profile={a} tone="offense" position={position} /> : <span />}

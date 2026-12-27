@@ -18,8 +18,11 @@ vi.mock("./screens/Compare", async () => {
 
 const PLAYERS = [["1", "Ja'Marr Chase"], ["2", "Justin Jefferson"]].map(([player_id, player_name]) => ({ player_id, player_name, team: "CIN" }));
 
+let broken: boolean;
 beforeEach(() => {
+  broken = false;
   vi.stubGlobal("fetch", async (url: string) => {
+    if (broken) return new Response("Internal Server Error", { status: 500 });
     if (url.endsWith("/seasons")) return Response.json({ seasons: [2026, 2025], default: 2026 });
     if (url.includes("/analytics/receivers"))
       return Response.json({ data: PLAYERS.map((p) => ({ ...p, season: 2026, targets: 50, receptions: 30, cushion: 6, separation: 3, catch_pct: 60, air_yards: 9, route_separation_index: 1, cushion_delta: 0 })) });
@@ -30,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function open(url: string) {
@@ -90,4 +94,40 @@ it("groups the screens under two sections and reopens each where it was left", a
   expect(address()).toBe("/status");
   await waitFor(() => expect(section("Stats").getAttribute("aria-current")).toBeNull());
   expect(screen.queryByRole("navigation", { name: "Screens" })).toBeNull();
+});
+
+it("says when a season in the link isn't there, and puts the one it shows in the address", async () => {
+  open("/?season=2019&wr=2");
+  const note = "The 2019 season isn't available, so this shows 2026.";
+  expect(await screen.findByText(note)).toBeTruthy();
+  await waitFor(() => expect(address()).toBe("/?season=2026&wr=2"));
+  expect(screen.getByText(note)).toBeTruthy();
+  const season = screen.getByRole("combobox", { name: "Season" });
+  await userEvent.selectOptions(season, "2025");
+  expect(screen.queryByText(note)).toBeNull();
+  await userEvent.selectOptions(season, "2026");
+  expect(screen.queryByText(note)).toBeNull();
+  cleanup();
+
+  open("/?season=last");
+  expect(await screen.findByText("That season isn't available, so this shows 2026.")).toBeTruthy();
+  cleanup();
+  open("/?season=2025");
+  await screen.findByRole("searchbox");
+  expect(screen.queryByText(/isn't available/)).toBeNull();
+});
+
+it("tells visitors that the stats didn't load, and only a developer how to start the API", async () => {
+  broken = true;
+  open("/");
+  expect(await screen.findByText(/uvicorn/)).toBeTruthy();
+  cleanup();
+
+  vi.stubEnv("DEV", false);
+  open("/");
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("The stats didn't loadTry again in a minute.Try again");
+  broken = false;
+  await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("searchbox")).toBeTruthy();
 });

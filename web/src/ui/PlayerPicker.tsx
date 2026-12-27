@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import type { Player } from "../api";
+import { fitOf } from "../teams";
 import css from "./PlayerPicker.module.css";
 
 export interface PlayerPickerProps {
@@ -14,19 +15,15 @@ export interface PlayerPickerProps {
   adding?: boolean;
 }
 
-/** Ignores accents and punctuation, so "aj" finds "A.J." and "st brown" finds "St. Brown". */
-const plain = (text: string) =>
-  text.normalize("NFD").replace(/[\u0300-\u036f.'’]/g, "").replace(/-/g, " ").toLowerCase();
-
-/** Players whose name or team contains every typed word, by name. */
+/** Players whose name or team fits every typed word: the best fits first, then by name. */
 export function findPlayers(players: Player[], query: string): Player[] {
-  const words = plain(query).split(/\s+/).filter(Boolean);
   return players
-    .filter((p) => {
-      const text = plain(`${p.player_name} ${p.team}`);
-      return words.every((w) => text.includes(w));
+    .flatMap((player) => {
+      const fit = fitOf(player, query);
+      return fit === null ? [] : [{ player, fit }];
     })
-    .sort((a, b) => a.player_name.localeCompare(b.player_name));
+    .sort((a, b) => a.fit - b.fit || a.player.player_name.localeCompare(b.player.player_name))
+    .map(({ player }) => player);
 }
 
 const MAX_HEIGHT = 340;

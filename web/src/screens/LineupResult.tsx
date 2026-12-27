@@ -147,6 +147,12 @@ function PlayerRow({ player: p, slot, locked, absent, weather }: RowProps) {
   );
 }
 
+/** The spot a call is about. Left out when moving others around is what makes room for the benched player, who can't fill it himself. */
+const at = (slot: Slot, over: PickPlayer) => {
+  const { takes, label } = slotInfo(slot);
+  return takes.includes(over.position) ? ` at ${label}` : "";
+};
+
 /** The decisions that could go either way. */
 export function LineupCalls({ lineup, scoring }: { lineup: Lineup; scoring: Scoring }) {
   const all = [...lineup.starters.flatMap((s) => (s.player ? [s.player] : [])), ...lineup.bench];
@@ -161,7 +167,7 @@ export function LineupCalls({ lineup, scoring }: { lineup: Lineup; scoring: Scor
       <ul>
         {calls.map(({ call, start, over }) => (
           <li key={`${call.start}-${call.over}`}>
-            <h3>Start {start.player_name} over {over.player_name} at {slotInfo(call.slot).label}</h3>
+            <h3>Start {start.player_name} over {over.player_name}{at(call.slot, over)}</h3>
             <p className={css.sure}>{sureness(call)}</p>
             {start.actual !== null && over.actual !== null && (
               <p className={css.sure}>{turnedOut(start as Played, over as Played)}</p>

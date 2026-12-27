@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import type { Receiver } from "../api";
 import { Receivers } from "../screens/Receivers";
 import { SeasonContext } from "../state";
-import { matches, ordinal } from "./Explorer";
+import { ordinal, search as find } from "./Explorer";
 
 const player = (id: string, name: string, team: string, targets: number, separation: number, rsi: number): Receiver => ({
   player_id: id, player_name: name, team, season: 2025, targets, receptions: 30, cushion: 5 + separation / 10,
@@ -35,7 +35,9 @@ afterEach(() => {
 });
 
 let search = "";
+let navigate: ReturnType<typeof useNavigate>;
 function Spy() {
+  navigate = useNavigate();
   search = useLocation().search;
   return null;
 }
@@ -58,11 +60,22 @@ const chart = () => within(screen.getByRole("listbox"));
 const dots = () => chart().getAllByRole("option");
 
 test("search ignores punctuation, needs every word, and knows team codes", () => {
-  expect(matches(DATA[0]!, "jamarr")).toBe(true);
-  expect(matches(DATA[0]!, "chase cin")).toBe(true);
-  expect(matches(DATA[1]!, "chase cin")).toBe(false);
-  expect(matches(DATA[3]!, "amon ra")).toBe(true);
-  expect(matches(DATA[3]!, "")).toBe(true);
+  const found = (query: string) => find(DATA, query).map((r) => r.player_id);
+  expect(found("jamarr")).toEqual(["1"]);
+  expect(found("chase cin")).toEqual(["1"]);
+  expect(found("amon ra")).toEqual(["4"]);
+  expect(found("")).toEqual(["1", "2", "3", "4"]);
+  expect(found("Bengals")).toEqual(["1", "2"]);
+  expect(found("cinc")).toEqual(["1", "2"]);
+  expect(found("LAR")).toEqual(["3"]);
+});
+
+test("a part of a team's name doesn't bury a player with that name, but the whole name finds both", () => {
+  const some = [...DATA, player("5", "Jerry Jeudy", "CLE", 80, 2, 0.5), player("6", "Parker Washington", "JAX", 80, 2, 0.5), player("7", "Terry McLaurin", "WAS", 80, 2, 0.5)];
+  const found = (query: string) => find(some, query).map((r) => r.player_id);
+  expect(found("brown")).toEqual(["4"]);
+  expect(found("browns")).toEqual(["5"]);
+  expect(found("washington")).toEqual(["6", "7"]);
 });
 
 test("ordinals", () => {
@@ -115,6 +128,37 @@ test("clicking a dot, a row or a leader selects that player", async () => {
   expect(search).toBe("?wr=1");
   await userEvent.click(screen.getByRole("button", { name: /Most separation/ }));
   expect(search).toBe("?wr=4");
+});
+
+test("shows the only match, and the visitor's own player again when the search goes", async () => {
+  await open("/?wr=2&q=nacua");
+  expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Puka Nacua");
+  expect(panel().getByText("The only one of 4 receivers that matches the filters.")).toBeTruthy();
+  await userEvent.clear(screen.getByRole("searchbox"));
+  expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Tee Higgins");
+  await waitFor(() => expect(search).toBe("?wr=2"));
+});
+
+test("the highlights go away during a search and name the filters otherwise", async () => {
+  await open("/?team=CIN");
+  expect(screen.getByRole("button", { name: "Highest RSI for CIN Tee Higgins 1.00" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("slider"), { target: { value: "100" } });
+  expect(screen.getByRole("button", { name: "Highest RSI for CIN with at least 100 targets Ja'Marr Chase 0.90" })).toBeTruthy();
+  await userEvent.type(screen.getByRole("searchbox"), "c");
+  expect(screen.queryByRole("button", { name: /Highest RSI/ })).toBeNull();
+});
+
+test("Back undoes a pick and keeps a search typed just before it, and nothing else adds a step", async () => {
+  await open("/?wr=1");
+  await userEvent.click(within(screen.getByRole("columnheader", { name: "Targets" })).getByRole("button"));
+  await userEvent.type(screen.getByRole("searchbox"), "cin");
+  await userEvent.click(screen.getByRole("button", { name: "Tee Higgins" }));
+  expect(search).toBe("?wr=2&sort=targets&dir=desc&q=cin");
+  await act(async () => navigate(-1));
+  expect(search).toBe("?wr=1&sort=targets&dir=desc&q=cin");
+  // This was the first step, so there is nothing further back.
+  await act(async () => navigate(-1));
+  expect(search).toBe("?wr=1&sort=targets&dir=desc&q=cin");
 });
 
 test("the chart is one tab stop, with arrow keys between dots", async () => {

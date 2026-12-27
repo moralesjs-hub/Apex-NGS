@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from src.agents import gemini  # noqa: E402  (it reads the model names from .env)
+from src.analytics.matchups import ADVANTAGE, LOCKDOWN, estimate_coverages, target_depth, target_distance  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +24,51 @@ given, so don't claim any, and don't compare him with the league. Give each numb
 # How the texts that no AI wrote begin: the ones made for the search index, and the templates below.
 INDEX_TEXT = "Tactical Scouting Profile:"
 TEMPLATE_NOTE = "*(Synthesized via"
+RECEIVER_HEADING = "**1. Separation & Route Profile:**"
 
 
 def is_built_in(report: str) -> bool:
     """True for a text made by this site's own rules, false for one that Gemini wrote."""
     return report.startswith(INDEX_TEXT) or TEMPLATE_NOTE in report
+
+
+def is_receiver_template(report: str) -> bool:
+    return TEMPLATE_NOTE in report and RECEIVER_HEADING in report
+
+
+def without_archetype(report: str) -> str:
+    """A text made for the search index, without its last sentence, which praises players for things nobody measured."""
+    return report.split(" Archetype:")[0] if report.startswith(INDEX_TEXT) else report
+
+
+def join_names(names: List[str], word: str = "and") -> str:
+    return f" {word} ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
+def coverage_advice(schemes: List[Dict[str, Any]]) -> Dict[str, str]:
+    """What the coverage estimates say, in words. It never recommends a coverage that is rated as an advantage for the receiver."""
+    lowest = min(s["win_rate"] for s in schemes)
+    best = [s for s in schemes if s["win_rate"] == lowest]
+    names = [s["scheme"].split(" (")[0] for s in best]
+    name = join_names(names)
+    have = "have" if len(best) > 1 else "has"
+    note = best[0]["coaching_mandate"] if len(best) == 1 else "The estimates don't tell these apart."
+    rating = best[0]["leverage_rating"]
+    if rating == ADVANTAGE:
+        return {
+            "finding": f"No coverage favors the defense. All five are rated as an advantage for him, even {name}, where his estimate is lowest.",
+            "plan": "These estimates give the defense no coverage to rely on.",
+        }
+    if rating == LOCKDOWN:
+        finding = f"{name} {have} his lowest estimated win rate, and the rating favors the defense."
+        plan = f"Use {join_names(names, 'or')}. {note}"
+    else:
+        finding = f"No coverage favors the defense. {name} {have} his lowest estimated win rate, but the rating is only neutral."
+        plan = f"If the defense has to choose, {name} {'come' if len(best) > 1 else 'comes'} closest. {note}"
+    avoid = [s["scheme"].split(" (")[0] for s in schemes if s["leverage_rating"] == ADVANTAGE]
+    if avoid:
+        plan += f"\n- Avoid {join_names(avoid)}, rated as an advantage for him."
+    return {"finding": finding, "plan": plan}
 
 
 class ScoutingAgent:
@@ -97,7 +138,7 @@ class ScoutingAgent:
         return []
 
     def _synthesize_analytical_receiver_dossier(self, player_name: str, metrics: Dict[str, Any]) -> str:
-        """Rules-based NFL scouting synthesizer activated during 429 quota limits."""
+        """The report for when Gemini can't write one. Its coverage advice comes from the same estimates as the coverage table."""
         cushion = metrics.get("cushion", 0.0)
         separation = metrics.get("separation", 0.0)
         rsi = metrics.get("route_separation_index", 0.0)
@@ -105,34 +146,22 @@ class ScoutingAgent:
         catch_pct = metrics.get("catch_pct", 0.0)
         targets = metrics.get("targets", 0)
 
-        vertical_archetype = air_yards > 11.5
-        slot_archetype = cushion > 6.0 and separation > 3.0
-
-        if vertical_archetype:
-            archetype_desc = "Explosive vertical burner pushing boundary safeties deep. Wins with pure straight-line acceleration and late-phase separation."
-            vuln_desc = "Vulnerable to two-high shell (Cover 2 / Cover 4) with safety bracket help over the top."
-            mandate_desc = "Bail technique at snap; do not allow clean outside release. Safety must favor his third on play-action."
-        elif slot_archetype:
-            archetype_desc = "High-efficiency slot technician who exploits soft cushions and off-coverage leverage with sharp interior cuts."
-            vuln_desc = "Vulnerable to physical press-man at the line of scrimmage and congested nickel zone underneath."
-            mandate_desc = "Play tight press-man inside; eliminate clean free release into horizontal crossing routes."
-        else:
-            archetype_desc = "Balanced possession pass-catcher operating effectively on intermediate dig, out, and curl routes."
-            vuln_desc = "Can be contained with disciplined Cover 3 match principles."
-            mandate_desc = "Disrupt timing on 5-to-7 yard stems and contest physical catch radius at target point."
+        depth = {"short": "short", "medium": "at medium depth", "deep": "deep"}[target_depth(air_yards)]
+        advice = coverage_advice(estimate_coverages(cushion, separation, air_yards, rsi))
 
         return f"""### Tactical Scouting Dossier: {player_name}
-*(Synthesized via Spatial Tracking Telemetry & NFL Coaching Heuristics)*
+{TEMPLATE_NOTE} this site's own rules, not by AI)*
 
-**1. Separation & Route Profile:**
+{RECEIVER_HEADING}
 - **Tracking Profile:** Cushion: {cushion:.2f} yds | Separation: {separation:.2f} yds | RSI: {rsi:.2f} | Air Yards: {air_yards:.1f} yds | Catch%: {catch_pct:.1f}% ({targets} targets)
-- **Profile Analysis:** {archetype_desc}
+- **Profile Analysis:** On average he is targeted {depth}, {target_distance(air_yards)}. The nearest defender starts {cushion:.1f} yards away from him and is {separation:.1f} yards away when the ball arrives.
 
 **2. Coverage Vulnerabilities:**
-- {vuln_desc}
+- {advice["finding"]}
+- This comes from the site's coverage estimates, not from measured results.
 
 **3. Defensive Game Plan Mandate:**
-- {mandate_desc}
+- {advice["plan"]}
 """
 
     def _synthesize_analytical_qb_dossier(self, player_name: str, metrics: Dict[str, Any]) -> str:
