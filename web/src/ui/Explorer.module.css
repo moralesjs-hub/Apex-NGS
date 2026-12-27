@@ -14,7 +14,10 @@
 .slider span { min-width: 136px; color: var(--muted); }
 .slider b { color: var(--chalk); font-weight: 600; }
 .slider input { width: 180px; height: 40px; margin: 0; cursor: pointer; }
-.count { color: var(--muted); margin-left: auto; }
+.count { display: flex; align-items: center; gap: 20px; color: var(--muted); margin-left: auto; }
+.toTable { display: none; }
+.table:focus { outline: none; }
+.table:focus-visible { outline: 2px solid var(--offense-bright); }
 
 .stage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--gap); align-items: start; }
 .chart { display: grid; gap: 12px; }
@@ -30,6 +33,8 @@
   .stage { grid-template-columns: minmax(0, 1fr) 340px; }
 }
 @media (max-width: 900px) {
+  /* The chart and the player are between the filters and the table here. */
+  .toTable { display: inline-flex; align-items: center; min-height: 44px; color: var(--chalk); text-underline-offset: 3px; }
   .stage { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Player } from "../api";
 import { mean, niceTicks, paddedExtent, placeLabels, scale, textWidth, type LabelTarget, type PlacedLabel } from "./charting";
+import { teamText } from "../teams";
 import css from "./Scatter.module.css";
 import { useWidth } from "./useWidth";
 
@@ -8,8 +9,10 @@ export interface Measure<T> {
   key: string;
   /** Short name, for table headings and tooltips. */
   label: string;
-  /** Spelled out for people who don't know the short name. */
-  title?: string;
+  /** Spelled out, for people who don't know the short name. */
+  name: string;
+  /** One line that explains it. */
+  note: string;
   value: (row: T) => number;
   format: (value: number) => string;
   unit?: string;
@@ -239,7 +242,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
                 role="option"
                 data-id={d.id}
                 aria-selected={d.id === selectedId}
-                aria-label={`${d.text}, ${d.row.team}. ${[x, y, size, color].map((m) => `${m.label} ${measured(m, d.row)}`).join(", ")}`}
+                aria-label={`${d.text}, ${teamText(d.row)}. ${[x, y, size, color].map((m) => `${m.label} ${measured(m, d.row)}`).join(", ")}`}
                 tabIndex={d.id === tabStop ? 0 : -1}
                 className={settledWidth === width ? `${css.dot} ${css.glide}` : css.dot}
                 style={{ transform: `translate(${d.cx}px, ${d.cy}px)` }}
@@ -272,7 +275,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
               ...(tip.cy > height / 2 ? { bottom: height - tip.cy - 10 } : { top: tip.cy - 10 }),
             }}
           >
-            <strong>{tip.text}</strong> <span className="muted">{tip.row.team}</span>
+            <strong>{tip.text}</strong> <span className="muted">{teamText(tip.row)}</span>
             <dl className={css.facts}>
               {[x, y, size, color].map((m) => (
                 <div key={m.key}><dt>{m.label}</dt><dd>{measured(m, tip.row)}</dd></div>

@@ -111,11 +111,10 @@ def calculate_receiver_efficiency(
     if has_week_zero:
         query = query.filter(NGSRecipientMetric.week == 0)
 
-    records = query.filter(NGSRecipientMetric.targets >= min_targets).all()
+    return receiver_rows(query.filter(NGSRecipientMetric.targets >= min_targets).all())
 
-    if not records:
-        return []
 
+def receiver_rows(records: Iterable[NGSRecipientMetric]) -> List[Dict[str, Any]]:
     data = [
         {
             "player_id": m.player_id,
@@ -151,11 +150,10 @@ def calculate_qb_pressure_profile(
     if has_week_zero:
         query = query.filter(NGSPassingMetric.week == 0)
 
-    records = query.filter(NGSPassingMetric.attempts >= min_attempts).all()
+    return passer_rows(query.filter(NGSPassingMetric.attempts >= min_attempts).all())
 
-    if not records:
-        return []
 
+def passer_rows(records: Iterable[NGSPassingMetric]) -> List[Dict[str, Any]]:
     data = [
         {
             "player_id": m.player_id,
@@ -175,3 +173,17 @@ def calculate_qb_pressure_profile(
     for row in data:
         row["pressure_risk_index"] = round(row["time_to_throw"] * (row["aggressiveness"] / 10.0), 3)
     return data
+
+
+def find_season_history(db: Session, player_id: str) -> List[Dict[str, Any]]:
+    """A player's season totals, newest first, as the receiver and quarterback lists have them."""
+    for model, to_rows in ((NGSRecipientMetric, receiver_rows), (NGSPassingMetric, passer_rows)):
+        totals = (
+            db.query(model)
+            .filter(model.player_id == player_id, model.week == 0)
+            .order_by(model.season.desc())
+            .all()
+        )
+        if totals:
+            return to_rows(totals)
+    return []

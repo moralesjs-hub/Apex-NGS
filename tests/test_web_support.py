@@ -29,6 +29,18 @@ def test_trend_is_empty_for_a_player_without_weekly_rows(client):
     assert client.get("/api/analytics/player-trend/wr2?season=2024").json()["weeks"] == []
 
 
+def test_trend_has_every_season_newest_first_with_the_figures_of_the_lists(client):
+    seasons = client.get("/api/analytics/player-trend/wr1?season=2024").json()["seasons"]
+    assert [(row["season"], row["separation"]) for row in seasons] == [(2025, 4.0), (2024, 2.0)]
+    listed = client.get("/api/analytics/receivers?season=2025").json()["data"][0]
+    assert seasons[0].items() <= listed.items()
+
+    passer = client.get("/api/analytics/player-trend/qb1").json()["seasons"]
+    assert [(row["season"], row["passer_rating"]) for row in passer] == [(2025, 110.0), (2024, 80.0)]
+    assert [row["season"] for row in client.get("/api/analytics/player-trend/wr2").json()["seasons"]] == [2024]
+    assert client.get("/api/analytics/player-trend/nobody").json()["seasons"] == []
+
+
 def test_saved_dossier_is_read_per_season_and_never_generated(client, two_seasons):
     two_seasons.add(ScoutingDossier(player_id="wr1", player_name="WR", season=2024, dossier_text="Saved"))
     two_seasons.commit()

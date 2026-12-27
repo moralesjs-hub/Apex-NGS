@@ -33,3 +33,15 @@ export const MEASURES: Record<string, MeasureInfo> = {
   pressure_risk_index: { label: "Pressure risk", kind: "style", note: "Time to throw combined with tight-window throws", unit: "", digits: 2 },
   attempts: { label: "Attempts", kind: "volume", note: "Passes he threw", unit: "", digits: 0 },
 };
+
+/** The words of a measure, for a table column or a figure. */
+export function wordsFor(key: string) {
+  const { label, short, note } = MEASURES[key]!;
+  return { key, label: short ?? label, name: label, note };
+}
+
+/** "+0.41" or "−0.41", with a real minus sign. */
+export function signed(value: number, digits: number): string {
+  const text = Math.abs(value).toFixed(digits);
+  return Number(text) === 0 ? text : `${value > 0 ? "+" : "\u2212"}${text}`;
+}

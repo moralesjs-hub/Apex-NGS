@@ -15,6 +15,7 @@ from src.analytics.metrics import (
     calculate_qb_pressure_profile,
     calculate_receiver_efficiency,
     find_player_record,
+    find_season_history,
     find_weekly_trend,
     latest_season,
     route_separation_index,
@@ -290,9 +291,15 @@ def get_player_percentiles(player_id: str, season: Optional[int] = None, db: Ses
 
 @app.get("/api/analytics/player-trend/{player_id}")
 def get_player_trend(player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
-    """Week-by-week metrics. Weeks below the Next Gen Stats volume cutoff are absent, not zero."""
+    """Week-by-week metrics of one season, and the totals of every season he has, newest first.
+    Weeks below the Next Gen Stats volume cutoff are absent, not zero."""
     season = season if season is not None else latest_season(db)
-    return {"player_id": player_id, "season": season, "weeks": find_weekly_trend(db, player_id, season)}
+    return {
+        "player_id": player_id,
+        "season": season,
+        "weeks": find_weekly_trend(db, player_id, season),
+        "seasons": find_season_history(db, player_id),
+    }
 
 
 @app.get("/api/analytics/matchup-simulation/{player_id}")
