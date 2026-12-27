@@ -64,6 +64,29 @@ class PlayerStat(Base):
     stats = Column(JSON, nullable=False)
 
 
+class TeamGame(Base):
+    """One team's offense in one regular season game. Its defense is the other team's row of the same game.
+
+    Made by src/ingestion/team_stats.py. The plays are the passes and runs that nflverse rates, with sacks, scrambles and penalties.
+    """
+
+    __tablename__ = "team_games"
+
+    season = Column(Integer, primary_key=True)
+    game_id = Column(String(20), primary_key=True)
+    team = Column(String(5), primary_key=True)
+    week = Column(Integer, nullable=False)
+    opponent = Column(String(5), nullable=False)
+    plays = Column(Integer, nullable=False)
+    epa = Column(Float, nullable=False)  # points added, the sum over the plays
+    pass_plays = Column(Integer, nullable=False)
+    pass_epa = Column(Float, nullable=False)
+    rush_plays = Column(Integer, nullable=False)
+    rush_epa = Column(Float, nullable=False)
+    yards = Column(Integer, nullable=False)  # passing less sacks, and rushing
+    turnovers = Column(Integer, nullable=False)  # lost by the offense
+
+
 class ScoutingDossier(Base):
     __tablename__ = "scouting_dossiers"
 

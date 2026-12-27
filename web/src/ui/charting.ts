@@ -24,7 +24,11 @@ export const scale = ([d0, d1]: [number, number], r0: number, r1: number) => (va
 export const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
 
 export interface Box { x: number; y: number; w: number; h: number }
-export interface LabelTarget { id: string; text: string; cx: number; cy: number; r: number }
+export interface LabelTarget {
+  id: string; text: string; cx: number; cy: number; r: number;
+  /** The label's width, for text that is wider than usual, such as capitals. */
+  w?: number;
+}
 interface Spot extends Box { anchor: "start" | "middle" | "end" }
 export interface PlacedLabel extends Spot { id: string; text: string }
 
@@ -42,7 +46,7 @@ export const LABEL_HEIGHT = 16;
 export function placeLabels(targets: LabelTarget[], dots: LabelTarget[], taken: Box[], bounds: Box, required?: string): PlacedLabel[] {
   const placed: PlacedLabel[] = [];
   for (const t of targets) {
-    const w = textWidth(t.text);
+    const w = t.w ?? textWidth(t.text);
     const h = LABEL_HEIGHT;
     const gap = t.r + 5;
     const options: Spot[] = [

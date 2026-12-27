@@ -223,6 +223,25 @@ export const usePosition = <K extends string>(position: StatPosition, season: nu
     placeholderData: keepPreviousData,
   });
 
+/** Figures for one side of the ball. On both sides a higher `epa`, `pass` and `rush` is better; `yards` and `turnovers` are what happened. */
+export interface TeamSide { epa: number; pass: number; rush: number; yards: number; turnovers: number }
+export interface TeamWeek {
+  week: number; opponent: string; home: boolean; points: number | null; points_allowed: number | null; offense: number; defense: number | null;
+}
+export interface TeamStats {
+  team: string; wins: number; losses: number; ties: number; points: number; points_allowed: number;
+  offense: TeamSide; defense: TeamSide; weeks: TeamWeek[];
+  next: { week: number; home: boolean; opponent: string; kickoff: string } | null;
+}
+export interface Teams { season: number; through_week: number | null; data: TeamStats[] }
+
+export const useTeams = (season: number) =>
+  useQuery({
+    queryKey: ["teams", season],
+    queryFn: () => request<Teams>(`/api/analytics/teams?season=${season}`),
+    placeholderData: keepPreviousData,
+  });
+
 export const usePositionTrend = <K extends string, W extends string>(position: StatPosition, playerId: string, season: number) =>
   useQuery({
     queryKey: ["position-trend", position, playerId, season],

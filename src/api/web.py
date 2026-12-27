@@ -31,6 +31,7 @@ PAGES = {
     "/": (None, ABOUT),
     "/start-sit": ("Start/Sit", ABOUT),
     "/lineup": ("Lineup", "Enter your fantasy roster once and get your best lineup every week."),
+    "/teams": ("Teams", "How good every NFL team's offense and defense are, play by play."),
     "/quarterbacks": ("Quarterbacks", "How fast every NFL quarterback throws, how risky his throws are, and how well they turn out."),
     "/running-backs": ("Running backs", "The yards NFL running backs gain, and how many more than expected."),
     "/receivers": ("Wide receivers", "How open every NFL wide receiver gets, and how deep his targets are."),

@@ -28,6 +28,7 @@ const Simulator = screen(async () => (await import("./screens/Simulator")).Simul
 const Search = screen(async () => (await import("./screens/Search")).Search);
 const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
+const Teams = screen(async () => (await import("./screens/Teams")).Teams);
 
 /** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
 interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean }
@@ -43,6 +44,7 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
     label: "Stats",
     screens: [
       ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
+      { path: "/teams", label: "Teams", element: <Teams /> },
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage /> },
       { path: "/search", label: "Search", element: <Search /> },
@@ -195,7 +197,10 @@ function Site() {
           )}
         </Suspense>
       </main>
-      <footer className="foot"><ScreenLink path={STATUS.path}>Data status</ScreenLink></footer>
+      <footer className="foot">
+        <ScreenLink path={STATUS.path}>Data status</ScreenLink>
+        <a href="https://github.com/nflverse/nflverse-data">Data from nflverse, CC BY 4.0</a>
+      </footer>
     </>
   );
 }

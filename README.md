@@ -48,6 +48,11 @@ Load the figures of running backs, defenders, kickers and punters (about 15 seco
 docker compose exec apex-ngs python -m src.ingestion.player_stats
 ```
 
+Load each team's figures for every game, for the Teams page (a few seconds a season):
+```bash
+docker compose exec apex-ngs python -m src.ingestion.team_stats
+```
+
 Load the data for fantasy start/sit, which also tells tight ends from wide receivers (about 10 seconds):
 ```bash
 docker compose exec apex-ngs python -m src.fantasy.ingest
@@ -72,6 +77,7 @@ pip install -r requirements.txt
 
 python -m src.ingestion.ngs_loader
 python -m src.ingestion.player_stats
+python -m src.ingestion.team_stats
 python -m src.fantasy.ingest
 python seed_index.py             # needs GEMINI_API_KEY
 ```
@@ -91,6 +97,14 @@ npm run dev
 To have the API serve it on port 8000 instead, as Docker does, run `npm run build` and restart the API. `npm test` runs its tests. The picture shown with shared links is `web/public/share.png`, made from `web/share-image.html`.
 
 In VS Code, the "Launch Apex-NGS (Port 8000)" configuration starts the database and the API.
+
+## Teams
+
+How good each team's offense and defense are, by expected points added (EPA) on each pass and run, sacks, scrambles and penalties included. Kicks, kneels and spikes are left out. A defense's figure is what the offenses it faced added, turned round, so that higher is better on both sides. Only the regular season counts.
+
+Records, scores and the next game come from the schedule that the fantasy load stores. Only a row for each team and game is kept (table `team_games`), not the plays.
+
+Data: [nflverse](https://github.com/nflverse/nflverse-data) play-by-play and team stats, CC BY 4.0.
 
 ## Go Long, the Daily Game
 
@@ -224,6 +238,6 @@ Vercel builds the web app, runs the API as one function (`index.py`) and refresh
 | `CRON_SECRET` | Long random text. The data refresh refuses to run without it. |
 | `VISITOR_SALT`, `ADMIN_TOKEN` | See [Before Going Public](#before-going-public). |
 
-**Data refresh.** Vercel calls `/api/cron/refresh` at about 6 AM, noon and 6 PM New York time. Each run replaces the fantasy data and the current season of the player stats. It also creates missing tables and loads missing seasons, so an empty database fills itself. To fill it right after the first deployment, open the project's Observability tab, then Schedules, and run `refresh-data`. Failed runs show there and leave the old data in place; the next run tries again.
+**Data refresh.** Vercel calls `/api/cron/refresh` at about 6 AM, noon and 6 PM New York time. Each run replaces the fantasy data and the current season of the player and team stats. It also creates missing tables and loads missing seasons, so an empty database fills itself. To fill it right after the first deployment, open the project's Observability tab, then Schedules, and run `refresh-data`. Failed runs show there and leave the old data in place; the next run tries again.
 
 The refresh doesn't build the search index. Run `python seed_index.py` with the same `DATABASE_URL` and a Gemini key.

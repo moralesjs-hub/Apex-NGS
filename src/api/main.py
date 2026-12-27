@@ -27,6 +27,7 @@ from src.analytics.metrics import (
     route_separation_index,
     teams_now,
 )
+from src.analytics.teams import find_team_stats
 from src.api import fantasy, limits, refresh
 from src.api.web import mount_web
 from src.db.models import FantasyGame, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
@@ -309,6 +310,17 @@ def get_qbs(min_attempts: int = 20, season: Optional[int] = None, db: Session = 
     results = calculate_qb_pressure_profile(db=db, min_attempts=min_attempts, season=season)
     teams_now(db, results, season)
     return {"season": season, "count": len(results), "data": results}
+
+
+@app.get("/api/analytics/teams")
+def get_teams(response: Response, season: Optional[int] = None, db: Session = Depends(get_db)):
+    """Every team's record, how many points its offense adds and its defense takes away on each play, and its next game."""
+    season = season if season is not None else latest_season(db)
+    results = find_team_stats(db, season) if season is not None else []
+    if results:  # they change three times a day, so a CDN may keep them for a while
+        response.headers["Cache-Control"] = "public, max-age=600, s-maxage=1800"
+    through = max((game["week"] for team in results for game in team["weeks"]), default=None)
+    return {"season": season, "through_week": through, "count": len(results), "data": results}
 
 
 @app.get("/api/analytics/positions/{position}")

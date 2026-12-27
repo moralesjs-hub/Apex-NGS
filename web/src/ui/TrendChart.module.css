@@ -11,3 +11,6 @@
 .playoffs { fill: var(--raised); }
 .point { outline: none; }
 .point:focus-visible .mark { fill: var(--offense-bright); stroke: var(--chalk); }
+.root[data-side="defense"] .line { stroke: var(--defense); }
+.root[data-side="defense"] .mark { fill: var(--defense); }
+.root[data-side="defense"] .point:focus-visible .mark { fill: var(--defense-bright); }
