@@ -70,6 +70,8 @@ export class Paths {
   private readonly edge = flat(NIGHT, 0.7, ORDER.paths + 0.1);
   private pieces = 1;
   shown = true;
+  /** Whether the space between the two says anything about the throw. */
+  measured = true;
 
   constructor() {
     this.group.add(...this.routes.flatMap(({ ahead, done }) => [ahead, done]), this.arc, this.trail, this.gap, this.edge);
@@ -108,14 +110,18 @@ export class Paths {
     }
   }
 
-  move({ release, arrival }: Simulation, time: number) {
+  /** Whether the line that measures the gap is there at this time. */
+  measures({ arrival }: Simulation, time: number) { return this.shown && this.measured && time >= arrival - 1e-3; }
+
+  move(simulation: Simulation, time: number) {
+    const { release, arrival } = simulation;
     const steps = Math.floor(clamp(time, 0, arrival) / STEP + 1e-6);
     for (const { ahead, done } of this.routes) {
       ahead.visible = done.visible = this.shown;
       done.geometry.setDrawRange(0, steps * 6);
     }
     this.arc.visible = this.shown;
-    this.gap.visible = this.edge.visible = this.shown && time >= arrival - 1e-3;
+    this.gap.visible = this.edge.visible = this.measures(simulation, time);
 
     const each = ARC_SIDES * 6;
     const at = (when: number) => Math.round(clamp((when - release) / (arrival - release), 0, 1) * this.pieces);
@@ -132,7 +138,15 @@ export class Paths {
   }
 }
 
-const COLUMNS = 8;
+/** The patches next to each other at this depth. On the goal line that is the end zone, where the data puts all throws into it. */
+export function stripAt(zones: Zone[], depth: number): Zone[] {
+  const starts = zones.map(({ fromX }) => fromX).sort((a, b) => a - b);
+  const start = starts.findLast((from) => from <= depth) ?? starts[0];
+  return zones.filter(({ fromX }) => fromX === start);
+}
+
+/** How many patches lie side by side, and the pixels for the number in each of them. */
+const SIDE_BY_SIDE = 3;
 const [CELL_WIDTH, CELL_HEIGHT] = [128, 72];
 
 /** The chance of a throw to each patch of the field, painted on the grass. */
@@ -143,8 +157,12 @@ export class Zones {
   private readonly canvas = document.createElement("canvas");
   private readonly texture = new CanvasTexture(this.canvas);
   private zones: Zone[] = [];
+  /** The patches with their number on them. */
+  private strip: Zone[] = [];
 
   constructor(anisotropy: number) {
+    this.canvas.width = SIDE_BY_SIDE * CELL_WIDTH;
+    this.canvas.height = CELL_HEIGHT;
     this.tiles.material.vertexColors = true;
     this.texture.colorSpace = SRGBColorSpace;
     this.texture.anisotropy = anisotropy;
@@ -160,33 +178,29 @@ export class Zones {
     const color = new Color();
     tiles.setAttribute("color", new Float32BufferAttribute(zones.flatMap(({ chance }) => { const { r, g, b } = chanceColor(chance, color); return [r, g, b, r, g, b, r, g, b, r, g, b]; }), 3));
     swap(this.tiles, tiles);
-    this.redraw();
   }
 
   /** Again once the app's font is there. */
   redraw() {
-    const rows = Math.max(1, Math.ceil(this.zones.length / COLUMNS));
-    if (this.canvas.width !== COLUMNS * CELL_WIDTH || this.canvas.height !== rows * CELL_HEIGHT) {
-      this.canvas.width = COLUMNS * CELL_WIDTH;
-      this.canvas.height = rows * CELL_HEIGHT;
-      this.texture.dispose();
-    }
     const c = this.canvas.getContext("2d")!;
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.font = `680 58px ${FONT}`;
-    this.zones.forEach(({ chance }, i) => {
-      c.fillStyle = chance > 0.52 ? "#0b1c16" : CHALK;
-      c.fillText(`${Math.round(chance * 100)}%`, ((i % COLUMNS) + 0.5) * CELL_WIDTH, (Math.floor(i / COLUMNS) + 0.54) * CELL_HEIGHT, CELL_WIDTH - 8);
-    });
+    // The same for all of them. From here on dark stands out more from the patch than chalk does.
+    c.fillStyle = this.strip.reduce((sum, { chance }) => sum + chance, 0) / this.strip.length > 0.66 ? "#0b1c16" : CHALK;
+    this.strip.forEach(({ chance }, i) => c.fillText(`${Math.round(chance * 100)}%`, (i + 0.5) * CELL_WIDTH, 0.54 * CELL_HEIGHT, CELL_WIDTH - 8));
     this.texture.needsUpdate = true;
   }
 
-  /** Writes the chances to be read from where the camera is. `stretch` makes up for looking along the ground, like writing on a road. */
-  write(sideways: boolean, stretch: number, size: number, legible: (zone: Zone, at: Spot) => boolean) {
-    const rows = Math.max(1, Math.ceil(this.zones.length / COLUMNS));
-    swap(this.labels, decalGeometry(this.zones.flatMap((zone, i): Decal[] => {
+  /**
+   * Writes the chances of a throw as deep as this one to either side, to be read from where the camera is. The colours tell the rest, and more
+   * numbers would only be in the way of the players. `stretch` makes up for looking along the ground, like writing on a road.
+   */
+  write(depth: number, sideways: boolean, stretch: number, size: number, legible: (zone: Zone, at: Spot) => boolean) {
+    this.strip = stripAt(this.zones, depth);
+    this.redraw();
+    swap(this.labels, decalGeometry(this.strip.flatMap((zone, i): Decal[] => {
       const { fromX, toX, fromY, toY } = zone;
       // On the outside there are yard numbers in the middle, so nearer to the hash marks.
       const middle = (fromY + toY) / 2;
@@ -195,8 +209,7 @@ export class Zones {
       const [wide, deep] = sideways ? [toX - fromX, 7] : [6, toX - fromX];
       const height = Math.min(size * stretch, deep * 0.72);
       const width = Math.min((size * CELL_WIDTH) / CELL_HEIGHT, wide * 0.92);
-      const [column, row] = [i % COLUMNS, Math.floor(i / COLUMNS)];
-      return [{ at, right: sideways ? { x: 1, y: 0 } : { x: 0, y: 1 }, width, height, cell: [column / COLUMNS, row / rows, (column + 1) / COLUMNS, (row + 1) / rows] }];
+      return [{ at, right: sideways ? { x: 1, y: 0 } : { x: 0, y: 1 }, width, height, cell: [i / SIDE_BY_SIDE, 0, (i + 1) / SIDE_BY_SIDE, 1] }];
     })));
   }
 

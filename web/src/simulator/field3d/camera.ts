@@ -56,13 +56,41 @@ export function fit(points: Point[], azimuth: number, pitch: number, aspect: num
   return { azimuth, pitch, x: at(0), y: at(1), z: at(2), distance, slack: forHeight - forWidth };
 }
 
+/** How far away from the camera a point is, along the way it looks. */
+export const depthOf = ([x, y, z]: Point, { azimuth, pitch, distance, ...from }: Pose) => dot([x - from.x, y - from.y, z - from.z], axes(azimuth, pitch).forward) + distance;
+
+/**
+ * How far the camera has to go over the ground, along x and z, until every point is inside of the margins and no deeper than `deepest`.
+ * Only as far as it takes, so not at all if they are already. Points too far apart for one picture stick out on both sides alike.
+ */
+export function reach(points: Point[], pose: Pose, aspect: number, margins: Margins, deepest = Infinity): [x: number, z: number] {
+  const { right, up } = axes(pose.azimuth, pose.pitch);
+  const tall = Math.tan(FIELD_OF_VIEW / 2);
+  const [side, above, below] = [tall * aspect * (1 - 2 * margins.side), tall * (1 - 2 * margins.top), tall * (1 - 2 * margins.bottom)];
+  const [sinA, cosA, sinP, cosP] = [Math.sin(pose.azimuth), Math.cos(pose.azimuth), Math.sin(pose.pitch), Math.cos(pose.pitch)];
+  const least = (low: number, high: number) => (low > high ? (low + high) / 2 : clamp(0, low, high));
+  const seen = points.map((point) => {
+    const from: Point = [point[0] - pose.x, point[1] - pose.y, point[2] - pose.z];
+    return { r: dot(from, right), u: dot(from, up), depth: depthOf(point, pose) };
+  });
+  // Every yard ahead brings a point closer and further down in the picture. Hardly so at the horizon, but nobody leaves the picture up there.
+  const down = sinP - above * cosP;
+  const ahead = least(
+    Math.max(...seen.map(({ u, depth }) => Math.max(down > 0.05 ? (u - above * depth) / down : -Infinity, (depth - deepest) / cosP))),
+    Math.min(...seen.map(({ u, depth }) => (u + below * depth) / (sinP + below * cosP))),
+  );
+  const wide = seen.map(({ r, depth }) => ({ r, half: side * (depth - ahead * cosP) }));
+  const across = least(Math.max(...wide.map(({ r, half }) => r - half)), Math.min(...wide.map(({ r, half }) => r + half)));
+  return [cosA * across - sinA * ahead, -sinA * across - cosA * ahead];
+}
+
 const DEGREE = Math.PI / 180;
 /** Lowest and highest pitch of each view. A tall frame looks down more steeply, which shows more field and costs no size. */
 const PITCH: Record<View, [number, number]> = { broadcast: [21, 52], sideline: [17, 48], above: [89, 89] };
 const MARGINS: Record<View, Margins> = {
   broadcast: { top: 0.13, bottom: 0.07, side: 0.07 },
   sideline: { top: 0.14, bottom: 0.1, side: 0.07 },
-  above: { top: 0.1, bottom: 0.1, side: 0.08 },
+  above: { top: 0.1, bottom: 0.06, side: 0.06 },
 };
 /** The picture of a view that has all of the play in it, whatever the shape of the frame. `orbit` is how far the visitor turned it. */
 export function frameView(view: View, points: Point[], aspect: number, orbit = 0): Pose {
@@ -90,30 +118,44 @@ export function project(point: Point, pose: Pose, aspect: number): [number, numb
 }
 
 const KEYS = ["azimuth", "pitch", "x", "y", "z", "distance"] as const;
+const nowhere = (): Pose => ({ azimuth: 0, pitch: 0, x: 0, y: 0, z: 0, distance: 0 });
 
-/** Follows a goal that may move on the way, without a jolt: a spring that doesn't overshoot. */
+/**
+ * Takes the camera to another place without a jolt. It keeps how far away from there it still is, and that dies out like a spring that doesn't
+ * overshoot. Where the camera belongs may move with the play meanwhile. It goes along with that at once, so at rest the picture is only a matter of the time.
+ */
 export class Glide {
-  pose: Pose | null = null;
-  private speed: Pose = { azimuth: 0, pitch: 0, x: 0, y: 0, z: 0, distance: 0 };
+  private away = nowhere();
+  private speed = nowhere();
 
-  jump(goal: Pose) {
-    this.pose = { ...goal };
-    for (const key of KEYS) this.speed[key] = 0;
+  /** The camera is at `from`, and belongs at `to` from now on. If that is half a field away it is there at once, because the play is another one. */
+  start(from: Pose, to: Pose) {
+    if (Math.hypot(from.x - to.x, from.z - to.z) > 45) return this.stop();
+    for (const key of KEYS) this.away[key] = from[key] - to[key];
+  }
+  stop() {
+    this.away = nowhere();
+    this.speed = nowhere();
   }
   /** True while it is still on the way. */
-  step(goal: Pose, seconds: number): boolean {
-    if (!this.pose) { this.jump(goal); return false; }
+  step(seconds: number): boolean {
     const pull = 9;
-    const kept = Math.exp(-pull * clamp(seconds, 0, 0.1));
+    const time = clamp(seconds, 0, 0.1);
+    const kept = Math.exp(-pull * time);
     let moving = false;
     for (const key of KEYS) {
-      const off = this.pose[key] - goal[key];
-      const change = (this.speed[key] + pull * off) * clamp(seconds, 0, 0.1);
+      const change = (this.speed[key] + pull * this.away[key]) * time;
       this.speed[key] = (this.speed[key] - pull * change) * kept;
-      this.pose[key] = goal[key] + (off + change) * kept;
-      if (Math.abs(this.pose[key] - goal[key]) > 1e-3 || Math.abs(this.speed[key]) > 1e-2) moving = true;
+      this.away[key] = (this.away[key] + change) * kept;
+      if (Math.abs(this.away[key]) > 1e-3 || Math.abs(this.speed[key]) > 1e-2) moving = true;
     }
-    if (!moving) this.jump(goal);
+    if (!moving) this.stop();
     return moving;
+  }
+  /** Where the camera is now, if it belongs at `goal`. */
+  from(goal: Pose): Pose {
+    const pose = nowhere();
+    for (const key of KEYS) pose[key] = goal[key] + this.away[key];
+    return pose;
   }
 }

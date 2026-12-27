@@ -2,8 +2,9 @@
 .pick select { cursor: pointer; font-weight: 560; }
 .play { text-overflow: ellipsis; }
 
-.board { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--gap); align-items: start; transition: opacity 0.15s 0.2s; }
+.board { display: grid; gap: var(--gap); transition: opacity 0.15s 0.2s; }
 .board[aria-busy="true"] { opacity: 0.55; }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--gap); align-items: start; }
 
 .watch { display: grid; gap: 12px; }
 @media (min-width: 961px) {
@@ -11,7 +12,7 @@
   /* Low enough for the timeline and the camera to be in view with it when the page opens. */
   .field > div { max-height: max(380px, calc(100svh - 390px)); }
 }
-/* Stays in view while the controls beside it are used, if all of it fits. */
+/* Stays in view while the controls beside it are used, if all of it fits. Not longer, because `.stage` ends with them. */
 @media (min-width: 961px) and (min-height: 700px) { .watch { position: sticky; top: 76px; } }
 .watch:focus { outline: none; }
 .watch:focus-visible { outline: 2px solid var(--offense-bright); outline-offset: 6px; border-radius: var(--radius-small); }
@@ -38,14 +39,15 @@
 .track input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--chalk) var(--played), var(--line) 0); }
 .track input::-webkit-slider-thumb { appearance: none; width: var(--knob); height: var(--knob); margin-top: -7px; border: 0; border-radius: 50%; background: var(--chalk); }
 .track input::-moz-range-thumb { width: var(--knob); height: var(--knob); border: 0; border-radius: 50%; background: var(--chalk); }
-/* A name is beside its mark: "Throw" ends there and the others start there, so that two moments close together don't overlap. */
+/* A name is beside its mark. "Throw" ends there, so that two moments close together don't overlap, and so does what is at the very end. */
 .mark {
-  position: absolute; top: 20px; left: calc(var(--knob) / 2 + var(--at) * (100% - var(--knob)) - 1px);
+  --here: calc(var(--knob) / 2 + var(--at) * (100% - var(--knob)) - 1px);
+  position: absolute; top: 20px; left: var(--here);
   padding: 5px 7px; border: 0; background: none; color: var(--muted); font: 400 13px/1 var(--font); white-space: nowrap; cursor: pointer;
 }
 .mark::before { content: ""; position: absolute; top: 2px; left: 0; width: 2px; height: 18px; background: currentColor; }
-.mark[data-mark="Throw"] { left: auto; right: calc(100% - var(--knob) / 2 - var(--at) * (100% - var(--knob)) - 1px); }
-.mark[data-mark="Throw"]::before { left: auto; right: 0; }
+.mark[data-before] { left: auto; right: calc(100% - var(--here) - 2px); }
+.mark[data-before]::before { left: auto; right: 0; }
 .mark:hover { color: var(--chalk); }
 
 .look { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
@@ -64,15 +66,15 @@
 /* Keeps its place on the page, so that nothing moves under a finger on a slider. */
 .unknown[data-hidden] { visibility: hidden; }
 
-.side { display: flex; flex-direction: column; gap: 22px; }
-.answer { display: grid; gap: 22px; }
+.side { display: flex; flex-direction: column; gap: 20px; }
 .chance h2 { font-size: 15px; font-weight: 520; font-stretch: 100%; color: var(--muted); }
-.big { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 78px; }
+.big p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 78px; }
 /* The answer. Nothing else on the page is set this large. */
 .big strong { font-size: 76px; font-weight: 700; font-stretch: 118%; line-height: 78px; letter-spacing: -0.03em; }
-.big span { flex: 1 1 0; min-width: 96px; font-weight: 560; line-height: 1.3; text-wrap: balance; }
-.proof { font-size: 13px; }
-.fine { font-size: 13px; }
+.big span { flex: 1 1 0; min-width: 84px; font-weight: 560; line-height: 1.3; text-wrap: balance; }
+.big button { display: none; }
+.big svg { fill: currentColor; }
+.proof, .fine { font-size: 13px; line-height: 1.45; text-wrap: balance; }
 
 .drivers { display: grid; gap: 8px; margin-top: 10px; padding: 0; list-style: none; }
 .drivers li { display: grid; grid-template-columns: 106px minmax(0, 1fr) 30px; align-items: center; gap: 12px; line-height: 1.25; }
@@ -83,22 +85,25 @@
 .bar i[data-tone="offense"] { left: 50%; background: var(--offense); border-radius: 0 3px 3px 0; }
 .bar i[data-tone="defense"] { right: 50%; background: var(--defense); border-radius: 3px 0 0 3px; }
 
-.controls { display: grid; gap: 14px; padding-top: 20px; border-top: 1px solid var(--line); }
+.controls { display: grid; gap: 14px; padding-block: 20px; border-block: 1px solid var(--line); }
 .head { display: flex; align-items: center; justify-content: space-between; min-height: 40px; margin-block: -6px; }
 .head h2:focus { outline: none; }
 .name { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
 .name, .slider label { font-weight: 520; }
 .controls small { color: var(--muted); font-size: 13px; font-weight: 400; }
-.slider { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 2px 12px; }
-.slider output { margin-left: 6px; font-weight: 600; }
+.slider { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; }
+/* Always one line, or the slider would move under the finger. What it was gives way. */
+.slider span { display: flex; align-items: baseline; justify-content: flex-end; gap: 10px; white-space: nowrap; }
+.slider small { overflow: hidden; text-overflow: ellipsis; }
+.slider strong { flex: none; font-weight: 600; }
 .slider input { grid-column: 1 / -1; width: 100%; height: 28px; margin: 0; cursor: pointer; }
 .slider input:disabled { cursor: default; }
 .pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px; }
-.pair > div { display: grid; gap: 6px; align-content: end; }
+.pair > div { display: grid; gap: 6px; align-content: start; }
 .pair :global(.segmented) { background: var(--turf); }
 .pair :global(.segmented) button { flex: 1 1 auto; padding: 0 4px; }
 
-.similar { grid-column: 1 / -1; display: grid; gap: 12px; }
+.similar { display: grid; gap: 12px; }
 .similar > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .similar button {
   display: grid; gap: 2px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-small);
@@ -107,16 +112,16 @@
 .similar button:hover { background: var(--panel); border-color: var(--muted); }
 .similar button strong { color: var(--chalk); font-size: 15px; font-weight: 620; }
 
-.about { grid-column: 1 / -1; }
 .about summary { width: fit-content; padding: 6px 0; color: var(--muted); cursor: pointer; }
 .about summary:hover { color: var(--chalk); }
 .about ul { display: grid; gap: 8px; max-width: 72ch; margin: 6px 0 0; padding-left: 18px; }
 .about li::marker { color: var(--muted); }
+.about strong { font-weight: 620; }
 
 @media (max-width: 960px) {
-  .board { grid-template-columns: minmax(0, 1fr); }
-  .side { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px; align-items: start; }
-  .controls { padding-top: 0; border-top: 0; }
+  .stage { grid-template-columns: minmax(0, 1fr); }
+  .side { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: auto 1fr; gap: 24px 32px; align-items: start; }
+  .controls { grid-area: 1 / 2 / span 2; padding-block: 0; border-block: 0; }
 }
 @media (max-width: 760px) {
   .pick { grid-template-columns: 96px 88px minmax(0, 1fr); }
@@ -126,24 +131,31 @@
   .track input { height: 44px; }
   .time { line-height: 44px; }
   .mark { top: 32px; height: 44px; padding-bottom: 26px; }
-  .track[data-tight] [data-mark="Snap"] { display: none; }
+  .track[data-tight="start"] [data-mark="Snap"] { display: none; }
+  .track[data-tight="end"] [data-mark="Arrives"] { left: var(--here); right: auto; }
+  .track[data-tight="end"] [data-mark="Arrives"]::before { left: 0; right: auto; }
   .look :global(.segmented) { flex: 1 1 100%; }
   .look :global(.segmented) button { flex: 1 1 0; }
   .switch { min-height: 44px; }
-  .side { display: flex; align-items: stretch; gap: 22px; }
-  /* The field is out of view while the controls are used, but the answer isn't. */
-  .answer, .chance { display: contents; }
-  .big { position: sticky; top: 60px; z-index: 2; margin: -22px -16px -10px; padding: 4px 16px; background: var(--panel); }
-  .controls { padding-top: 20px; border-top: 1px solid var(--line); }
+  .side { display: flex; align-items: stretch; gap: 20px; }
+  /* The field is out of view while the controls are used, but the answer and the way back up to it aren't. */
+  .chance { display: contents; }
+  .big { position: sticky; top: 60px; z-index: 2; display: flex; align-items: center; justify-content: space-between; margin: -20px -16px -10px; padding: 4px 16px; background: var(--panel); }
+  .big p { display: block; min-height: 0; }
+  .big strong { display: block; font-size: 52px; line-height: 52px; }
+  .big span { display: block; min-height: 19px; font-size: 14px; }
+  .big button { display: inline-flex; }
+  .controls { padding-block: 20px; border-block: 1px solid var(--line); }
   .controls :is(button, select, input) { scroll-margin-top: 84px; }
+  .head { min-height: 44px; }
   .slider input { height: 44px; }
   .pair { grid-template-columns: minmax(0, 1fr); }
   .similar > div { grid-template-columns: minmax(0, 1fr); }
   .about summary { padding: 12px 0; }
 }
-
-/* So that what is said about the difference still fits beside it, and nothing below moves when it appears. */
-@media (max-width: 345px) { .big strong { font-size: 58px; } }
+/* What is said about the throw takes a line more or less on a narrow phone, and nothing may move under a finger on a slider. */
+@media (max-width: 408px) { .proof { min-height: 57px; } }
+@media (max-width: 382px) { .proof { min-height: 76px; } }
 
 /* This mode takes away the backgrounds that these are drawn with. */
 @media (forced-colors: active) {

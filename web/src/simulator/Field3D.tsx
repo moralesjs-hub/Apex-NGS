@@ -3,7 +3,8 @@ import type { PlayClock } from "./clock";
 import css from "./Field3D.module.css";
 import { lastName } from "./field3d/place";
 import { FieldScene } from "./field3d/scene";
-import type { Layers, Play, Simulation, View, Zone } from "./types";
+import { stolen } from "./field3d/shot";
+import { type Layers, type Play, type Simulation, spaceText, type View, type Zone } from "./types";
 
 export interface Field3DProps {
   play: Play;
@@ -22,7 +23,7 @@ const LONGEST_STEP = 0.1;
 const TURN = 1.4;
 const calm = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** How far apart the target and the closest defender are when the ball arrives. */
+/** How far apart the target and the closest defender are when the ball arrives. The simulation puts them as far apart as the estimate says. */
 const gapAt = (simulation: Simulation, target: number) => {
   const { attackers, defenders } = simulation.at(simulation.arrival);
   const [catcher, defender] = [attackers[target]!, defenders[simulation.nearest]!];
@@ -121,7 +122,7 @@ export function Field3D({ play, simulation, clock, zones, layers, view, summary 
         <span ref={tags.passer} className={css.offense}>{lastName(names.passer.name)}</span>
         <span ref={tags.target} className={css.offense}>{lastName(names.target.name)}</span>
         <span ref={tags.nearest} className={css.defense}>{lastName(names.nearest.name)}</span>
-        <span ref={tags.gap} className={css.gap}>about {gapAt(simulation, play.target).toFixed(1)} yd</span>
+        <span ref={tags.gap} className={css.gap}>{!stolen(play, simulation) && spaceText(gapAt(simulation, play.target))}</span>
       </div>
       {state !== "working" && (
         <p className={css.message}>

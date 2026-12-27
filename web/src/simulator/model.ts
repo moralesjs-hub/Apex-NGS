@@ -91,15 +91,20 @@ export function fitSetup(setup: ThrowSetup, situation: Situation): ThrowSetup {
 const THIRD = HALF_WIDTH / 3;
 const EDGES: Record<Side, [number, number]> = { left: [-HALF_WIDTH, -THIRD], middle: [-THIRD, THIRD], right: [THIRD, HALF_WIDTH] };
 
-/** The chance of the same throw all over where its route goes. The end zone is one patch, as the data doesn't say how deep in it a throw was. */
+/**
+ * The chance of the same throw all over where its route goes. The end zone is one patch, as the data doesn't say how deep in it a throw was. The other
+ * patches stand for their middle, but the row the ball goes to stands for the depth of this throw, so that the field and the page say the same.
+ */
 export function zones(setup: ThrowSetup, situation: Situation): Zone[] {
   const [from, to] = depthRange(setup.route);
   const goal = situation.yardsToEndZone;
   const strips: [number, number][] = [];
   for (let x = Math.floor(from / 5) * 5; x < Math.min(to, goal); x += 5) strips.push([x, Math.min(x + 5, goal)]);
   if (to >= goal) strips.push([goal, goal + 10]);
-  return strips.flatMap(([fromX, toX]) => SIDES.map((side) => {
-    const airYards = fromX >= goal ? goal : clamp((fromX + toX) / 2, from, to);
+  const own = strips.findLast(([fromX]) => fromX <= setup.airYards) ?? strips[0];
+  return strips.flatMap((strip) => SIDES.map((side) => {
+    const [fromX, toX] = strip;
+    const airYards = strip === own ? setup.airYards : fromX >= goal ? goal : clamp((fromX + toX) / 2, from, to);
     return { fromX, toX, fromY: EDGES[side][0], toY: EDGES[side][1], chance: completionChance({ ...setup, side, airYards }, situation) };
   }));
 }

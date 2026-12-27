@@ -3,17 +3,22 @@ import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCURACY, completionChance, COVERAGE_NAMES, depthRange, estimatedSeparation, loadPlays, SEASONS, similarPlays } from "../simulator/model";
+import { ACCURACY, completionChance, COVERAGE_NAMES, depthRange, estimatedSeparation, loadPlays, realThrows, SEASONS, similarPlays } from "../simulator/model";
 import { simulate } from "../simulator/motion";
 import { PLAY } from "../simulator/testing";
-import type { Coverage, Play, ThrowSetup } from "../simulator/types";
+import { type Coverage, COVERAGES, type Play, ROUTES, spaceText, type ThrowSetup } from "../simulator/types";
+import { COVERAGE_HINTS, ROUTE_HINTS } from "../simulator/words";
 import { changedSetup, depthsOf, fromParams, opening, resultText, sameMoment, Simulator } from "./Simulator";
 
-/** While true, the plays don't load. */
-const download = vi.hoisted(() => ({ fails: false }));
+/** While `fails`, the plays don't load. While `breaks` names a play, it can't be simulated. */
+const trouble = vi.hoisted(() => ({ fails: false, breaks: "" }));
 vi.mock("../simulator/model", async (original) => {
   const real = await original<typeof import("../simulator/model")>();
-  return { ...real, loadPlays: async (season: number) => { if (download.fails) throw new TypeError("Failed to fetch"); return real.loadPlays(season); } };
+  return { ...real, loadPlays: async (season: number) => { if (trouble.fails) throw new TypeError("Failed to fetch"); return real.loadPlays(season); } };
+});
+vi.mock("../simulator/motion", async (original) => {
+  const real = await original<typeof import("../simulator/motion")>();
+  return { ...real, simulate: (...given: Parameters<typeof real.simulate>) => { if (given[0].id === trouble.breaks) throw new RangeError("No such place"); return real.simulate(...given); } };
 });
 
 const [NEWEST, BEFORE] = SEASONS as [number, number];
@@ -25,7 +30,7 @@ let trail: string[];
 beforeEach(() => {
   still = true;
   trail = [];
-  download.fails = false;
+  Object.assign(trouble, { fails: false, breaks: "" });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: still && query.includes("reduced-motion"), addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => {
@@ -52,11 +57,16 @@ const pressed = (group: string) => within(screen.getByRole("group", { name: grou
 const pick = (group: string, name: string) => userEvent.click(within(screen.getByRole("group", { name: group })).getByRole("button", { name }));
 const percent = (play: Play, setup: ThrowSetup = play.setup) => Math.round(completionChance(setup, play.situation) * 100);
 const chance = () => screen.getByTestId("chance").textContent;
-/** The figure, and what it says about the difference. */
+/** The figure, and that of the real play. */
 function expected(play: Play, changes: Partial<ThrowSetup>): string {
-  const now = percent(play, { ...play.setup, ...changes });
-  const gain = now - percent(play);
-  return `${now}% ${gain === 0 ? "Same as the real play" : `${gain > 0 ? "+" : "−"}${Math.abs(gain)} point${Math.abs(gain) === 1 ? "" : "s"} against the real play`}`;
+  const [now, real] = [percent(play, { ...play.setup, ...changes }), percent(play)];
+  return `${now}% ${now === real ? "Same as the real play" : `The real play: ${real}%`}`;
+}
+/** Stands in for the browser's, which jsdom can't reload. */
+function watchReload() {
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...window.location, reload });
+  return reload;
 }
 
 describe("picking a play", () => {
@@ -66,7 +76,7 @@ describe("picking a play", () => {
     expect([select("Season").value, select("Team").value, select("Play").value]).toEqual([String(NEWEST), FIRST.offense, FIRST.id]);
     expect(chance()).toBe(`${percent(FIRST)}% `);
     expect(screen.getByText(`What really happened: ${resultText(FIRST)}.`)).toBeTruthy();
-    expect(screen.getByText(/^Who played, the call and the result are real.*Where everyone runs is simulated\.$/)).toBeTruthy();
+    expect(screen.getByText(/^Pick a real pass, then change .*Who played, the call and the result are real\. Where everyone lines up and runs is simulated\.$/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
     expect(address()).toBe("");
   });
@@ -112,7 +122,7 @@ describe("picking a play", () => {
     const similar = similarPlays(FIRST, { ...FIRST.setup, timeToThrow: 4.5 }, PLAYS, 3);
     const buttons = within(screen.getByRole("region", { name: "Similar real plays" })).getAllByRole("button");
     expect(buttons).toHaveLength(3);
-    expect(buttons.map((b) => b.lastElementChild!.textContent!.toLowerCase())).toEqual(similar.map(resultText));
+    expect(buttons.map((b) => b.lastElementChild!.textContent!.toLowerCase())).toEqual(similar.map((p) => resultText(p).toLowerCase()));
     await userEvent.click(buttons[0]!);
     await waitFor(() => expect(address()).toBe(`?play=${similar[0]!.id}`));
     expect(chance()).toBe(`${percent(similar[0]!)}% `);
@@ -123,21 +133,42 @@ describe("picking a play", () => {
     expect(slider("Time to throw").value).toBe("4.5");
   });
 
-  it("says when the plays don't load, and tries again", async () => {
-    download.fails = true;
+  it("says when the plays don't load, and loads the page again", async () => {
+    trouble.fails = true;
+    const reload = watchReload();
     render(<MemoryRouter><Simulator /></MemoryRouter>);
     expect(await screen.findByText(`The ${NEWEST} plays didn't load`)).toBeTruthy();
-    download.fails = false;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByTestId("chance")).toBeTruthy();
+    expect(reload).toHaveBeenCalledOnce();
+    cleanup();
 
     // The season on screen stays usable when another one fails.
-    download.fails = true;
+    trouble.fails = false;
+    await show();
+    trouble.fails = true;
     await userEvent.selectOptions(select("Season"), String(BEFORE));
     expect(await screen.findByText(`The ${BEFORE} plays didn't load`)).toBeTruthy();
-    download.fails = false;
+    trouble.fails = false;
     await userEvent.selectOptions(select("Season"), String(NEWEST));
     await waitFor(() => expect(select("Play").value).toBe(opening(PLAYS, FIRST.offense)!.id));
+    expect(chance()).toBe(`${percent(FIRST)}% `);
+  });
+
+  it("keeps the page when a play can't be shown, and goes on with another one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const reload = watchReload();
+    trouble.breaks = FIRST.id;
+    render(<MemoryRouter><Simulator /><Where /></MemoryRouter>);
+    expect(await screen.findByText("This play can't be shown")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(reload).toHaveBeenCalledOnce();
+
+    const other = PLAYS.find((p) => p.offense === FIRST.offense && p !== FIRST)!;
+    await userEvent.selectOptions(select("Play"), other.id);
+    await waitFor(() => expect(chance()).toBe(`${percent(other)}% `));
+    await back();
+    expect(await screen.findByText("This play can't be shown")).toBeTruthy();
+    vi.restoreAllMocks();
   });
 });
 
@@ -205,6 +236,22 @@ describe("changing the play", () => {
     expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
   });
 
+  it("says what a route and a coverage are, and what throws like this one came to", async () => {
+    await show(`?play=${FIRST.id}`);
+    for (const [name, all, hints] of [["Route", ROUTES, ROUTE_HINTS], ["Coverage", COVERAGES, COVERAGE_HINTS]] as const) {
+      for (const value of all) {
+        fireEvent.change(select(name), { target: { value } });
+        const hint = screen.getByText((hints as Record<string, string>)[value]!);
+        expect(select(name).getAttribute("aria-describedby")!.split(" ")).toContain(hint.id);
+      }
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    const { throws, completed, gain } = realThrows(FIRST.setup, FIRST.situation)!;
+    expect(screen.getByText(`Real throws like this: ${throws}, ${Math.round((completed / throws) * 100)}% complete, ${Math.round(gain)} yards a catch`)).toBeTruthy();
+    expect(screen.getByText(`Estimated separation when the ball arrives: ${spaceText(estimatedSeparation(FIRST, FIRST.setup))}`)).toBeTruthy();
+    expect(screen.getByRole("img").getAttribute("aria-label")).toContain(`The nearest defender is ${spaceText(estimatedSeparation(FIRST, FIRST.setup))} away when the ball arrives.`);
+  });
+
   it("goes as far as the real play did when that is out of the usual range", async () => {
     const slow = PLAYS.find((p) => p.setup.timeToThrow > 5)!;
     await show(`?play=${slow.id}`);
@@ -257,43 +304,90 @@ describe("the address", () => {
 
 describe("the timeline", () => {
   const time = () => Number(slider("Time in the play").value);
-  const at = (mark: string) => Number(screen.getByRole("button", { name: new RegExp(`^${mark}, `) }).getAttribute("aria-label")!.match(/[\d.]+/)![0]);
+  const mark = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}, `) });
+  const at = (name: string) => Number(mark(name).getAttribute("aria-label")!.match(/[\d.]+/)![0]);
+  const runs = () => screen.queryByRole("button", { name: "Pause" }) !== null;
+  /** The browser draws only when it is told to, and then as if so many seconds had gone by. */
+  function holdFrames() {
+    let [now, waiting] = [0, [] as FrameRequestCallback[]];
+    vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => waiting.push(draw));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    return (seconds: number) => act(() => {
+      for (const until = now + seconds * 1000; now < until;) {
+        now += 50;
+        const due = waiting;
+        waiting = [];
+        for (const draw of due) draw(now);
+      }
+    });
+  }
 
   it("goes to a moment, and stays there when the play changes", async () => {
     await show(`?play=${FIRST.id}`);
     expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
     expect(time()).toBe(0);
-    await userEvent.click(screen.getByRole("button", { name: /^Arrives, / }));
+    await userEvent.click(mark("Arrives"));
     const real = time();
     expect(real).toBeCloseTo(at("Arrives"), 1);
     expect(slider("Time in the play").getAttribute("aria-valuetext")).toBe(`${real.toFixed(1)} seconds, the ball has arrived`);
+    expect(mark("Arrives").hasAttribute("data-before")).toBe(false);
 
-    fireEvent.change(slider("Time to throw"), { target: { value: "4.4" } });
-    await waitFor(() => expect(at("Throw")).toBeCloseTo(4.4, 1));
-    expect(time()).toBeGreaterThan(real);
-    expect(time()).toBeCloseTo(at("Arrives"), 1);
+    // Of a changed play nobody knows more, so that is its end. From there and back is the same moment, too.
+    for (const value of ["4.4", "4.2"]) {
+      fireEvent.change(slider("Time to throw"), { target: { value } });
+      await waitFor(() => expect(at("Throw")).toBeCloseTo(Number(value), 1));
+      expect(time()).toBeGreaterThan(real);
+      expect(time()).toBeCloseTo(at("Arrives"), 1);
+      expect(time()).toBeCloseTo(Number(slider("Time in the play").max), 6);
+      expect(mark("Arrives").hasAttribute("data-before")).toBe(true);
+      expect(screen.getByRole("button", { name: "Play again" })).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(time()).toBeCloseTo(real, 1));
     expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
 
     fireEvent.change(slider("Time in the play"), { target: { value: "0.5" } });
     expect(slider("Time in the play").getAttribute("aria-valuetext")).toBe("0.5 seconds, before the throw");
   });
 
-  it("starts by itself, and again when something is picked after the end", async () => {
+  it("starts by itself and again with a pick, but not once it was stopped", async () => {
     still = false;
+    const pass = holdFrames();
     await show(`?play=${FIRST.id}`);
-    await userEvent.click(screen.getByRole("button", { name: "Pause" }));
-    // Stopped by the visitor, so a pick doesn't run it.
-    await pick("Pass rushers", FIRST.setup.rushers === 6 ? "5" : "6");
-    expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
-    const line = slider("Time in the play");
-    fireEvent.change(line, { target: { value: line.max } });
+    expect(runs()).toBe(true);
+    pass(2);
+    expect(time()).toBeGreaterThan(1.5);
+    await pick("Side", "Left");
+    expect([runs(), time()]).toEqual([true, 0]);
+    pass(20);
     expect(screen.getByRole("button", { name: "Play again" })).toBeTruthy();
     fireEvent.change(slider("Throw depth"), { target: { value: String(FIRST.setup.airYards - 3) } });
     expect(screen.getByRole("button", { name: "Play again" })).toBeTruthy();
-    await pick("Side", FIRST.setup.side === "right" ? "Left" : "Right");
-    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
-    expect(time()).toBeLessThan(1);
+    await pick("Side", "Right");
+    expect([runs(), time()]).toEqual([true, 0]);
+
+    // To compare the moment of the arrival.
+    await userEvent.click(mark("Arrives"));
+    await userEvent.selectOptions(select("Coverage"), FIRST.setup.coverage === "COVER_0" ? "COVER_3" : "COVER_0");
+    expect(screen.getByRole("button", { name: "Play again" })).toBeTruthy();
+    expect(time()).toBeCloseTo(at("Arrives"), 1);
+    await userEvent.click(screen.getByRole("button", { name: "Play again" }));
+    pass(1);
+    await pick("Side", "Left");
+    expect([runs(), time()]).toEqual([true, 0]);
+  });
+
+  it("shows the play from its start to someone who changes it further down", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await show(`?play=${FIRST.id}`);
+    await userEvent.click(mark("Throw"));
+    await userEvent.click(screen.getByRole("button", { name: "Watch the play" }));
+    expect([runs(), Math.floor(time())]).toEqual([true, 0]);
+    expect(document.activeElement!.getAttribute("aria-label")).toMatch(/, simulated$/);
+    expect(scroll.mock.contexts).toEqual([document.activeElement]);
     act(() => screen.getByRole("button", { name: "Pause" }).click());
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
 
   it("knows the same moment in another simulation", () => {
@@ -306,6 +400,10 @@ describe("the timeline", () => {
     expect(sameMoment(from.arrival, from, to)).toBeCloseTo(to.arrival, 6);
     expect(sameMoment(from.end, from, to)).toBeCloseTo(to.end, 6);
     expect(sameMoment(99, from, to)).toBeCloseTo(to.end, 6);
+    // The other way round: a changed play has nothing after the arrival.
+    expect(to.end).toBe(to.arrival);
+    expect(sameMoment(to.end, to, from)).toBeCloseTo(from.arrival, 6);
+    expect(sameMoment(to.end, to, to)).toBe(to.end);
   });
 });
 
@@ -322,18 +420,33 @@ it("offers the depths of the route, the real one, and nothing past the goal line
 
 it("says how a play ended", () => {
   const ended = (result: Partial<Play["result"]>) => resultText({ ...PLAY, result: { ...PLAY.result, ...result } });
+  const stolen = { complete: false, yards: 0, intercepted: true };
   expect(ended({})).toBe("caught, 33 yards");
   expect(ended({ yards: 88, touchdown: true })).toBe("caught, 88 yards, touchdown");
   expect([ended({ yards: 1 }), ended({ yards: 0 }), ended({ yards: -2 })]).toEqual(["caught, 1 yard", "caught, no gain", "caught, lost 2 yards"]);
-  expect([ended({ complete: false, yards: 0 }), ended({ complete: false, intercepted: true })]).toEqual(["incomplete", "intercepted"]);
+  expect([ended({ complete: false, yards: 0 }), ended(stolen)]).toEqual(["incomplete", "intercepted"]);
+  expect(ended({ ...stolen, interceptor: 4 })).toBe("intercepted by Jevon Holland");
+  expect(ended({ ...stolen, interceptor: 4, returned: true })).toBe("intercepted by Jevon Holland, returned for a touchdown");
+});
+
+it("tells the moment and who intercepted the ball, but only what became of the throw in the list", async () => {
+  const play = PLAYS.find((p) => p.result.returned)!;
+  await show(`?play=${play.id}`);
+  const { defenders, offense, defense, score, result } = play;
+  expect(screen.getByText(`What really happened: intercepted by ${defenders[result.interceptor!]!.name}, returned for a touchdown.`)).toBeTruthy();
+  expect(screen.getByText(new RegExp(`, score ${offense} ${score[0]}, ${defense} ${score[1]}\\.$`))).toBeTruthy();
+  expect(select("Play").selectedOptions[0]!.textContent).toMatch(/, intercepted$/);
 });
 
 it("explains the test, the limits and where the data is from", async () => {
   await show();
   const text = screen.getByText("How this works").closest("details")!;
-  for (const part of [ACCURACY.throws.toLocaleString("en-US"), `${ACCURACY.widest} points`, "no proof", "How good the players are is not part of it", "no player tracking data", `The ${NEWEST + 1} season isn't here yet`]) {
+  for (const part of [
+    ACCURACY.throws.toLocaleString("en-US"), `${ACCURACY.widest} points`, "no proof", "How good the players are is not part of it", "no player tracking data", `The ${NEWEST + 1} season isn't here yet`,
+    "the receiver's season average, or the league's", "More rushers barely move the chance", "The percentages on the field", "Real throws like this", "the NFL's Next Gen Stats",
+  ]) {
     expect(text.textContent).toContain(part);
   }
-  expect(within(text).getByRole("link", { name: "FTN Data via nflverse", hidden: true }).getAttribute("href")).toBe("https://github.com/nflverse/nflverse-data");
-  expect(screen.getByText(/^Estimated separation when the ball arrives: \d\.\d yd$/)).toBeTruthy();
+  const links = within(text).getAllByRole("link", { hidden: true }).map((a) => a.textContent);
+  expect(links).toEqual(["FTN Data via nflverse", "CC BY-SA 4.0", "nflverse play-by-play", "CC BY 4.0"]);
 });

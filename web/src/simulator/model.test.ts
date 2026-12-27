@@ -165,6 +165,20 @@ describe("a changed setup", () => {
     }
   });
 
+  it("has the chance of the throw itself on the patch the ball goes to", () => {
+    const own = (setup: ThrowSetup, situation: Situation) => {
+      const map = zones(setup, situation).filter((_, i) => i % SIDES.length === SIDES.indexOf(setup.side));
+      return (map.findLast((zone) => zone.fromX <= setup.airYards) ?? map[0]!).chance;
+    };
+    for (const { setup, situation, id } of PLAYS) {
+      expect(own(setup, situation), id).toBe(completionChance(setup, situation));
+      for (const airYards of [-3, 4, 11, 27]) {
+        const moved = fitSetup({ ...setup, airYards }, situation);
+        expect(own(moved, situation), `${id} at ${airYards}`).toBe(completionChance(moved, situation));
+      }
+    }
+  });
+
   it("finds real plays like it, and never the play itself", () => {
     for (const play of PLAYS.slice(0, 40)) {
       const same = similarPlays(play, play.setup, PLAYS, 3);

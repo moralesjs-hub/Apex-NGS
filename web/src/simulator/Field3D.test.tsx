@@ -1,20 +1,41 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
-import { Color, Vector3 } from "three";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type BufferAttribute, type Camera, Color, type InstancedMesh, type Mesh, type Object3D, Vector3 } from "three";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlayClock } from "./clock";
 import { Field3D, type Field3DProps } from "./Field3D";
-import { fit, frameView, Glide, type Point, project } from "./field3d/camera";
+import { depthOf, fit, frameView, Glide, type Point, project, reach } from "./field3d/camera";
 import { bend, newPosture, pose, type Role } from "./field3d/footballer";
 import { type Label, placeLabels } from "./field3d/labels";
-import { chanceColor, ribbon } from "./field3d/overlay";
-import { decalGeometry, lastName, yardNumbers } from "./field3d/place";
+import { chanceColor, ribbon, stripAt } from "./field3d/overlay";
+import { decalGeometry, lastName, mix, yardNumbers } from "./field3d/place";
+import { FieldScene, type Tags } from "./field3d/scene";
+import { film, pointsOf, runOf } from "./field3d/shot";
 import { follow } from "./field3d/squad";
+import { estimatedSeparation, loadPlays, SEASONS, zones } from "./model";
 import { simulate } from "./motion";
 import { PLAY } from "./testing";
-import type { View } from "./types";
+import type { Man, Play, Simulation, Spot, ThrowSetup, View } from "./types";
 
+// jsdom has no WebGL. This does the only sums of the renderer that the scene relies on.
+vi.mock("three", async (original) => ({
+  ...(await original<typeof import("three")>()),
+  WebGLRenderer: class {
+    capabilities = { getMaxAnisotropy: () => 1 };
+    getPixelRatio = () => 1;
+    setPixelRatio() {}
+    setSize() {}
+    render(scene: Object3D, camera: Camera) { scene.updateMatrixWorld(); camera.updateMatrixWorld(); }
+    dispose() {}
+    forceContextLoss() {}
+  },
+}));
+
+const VIEWS: View[] = ["broadcast", "sideline", "above"];
+const LAPTOP = { width: 890, height: 380 };
+const PHONE = { width: 358, height: 380 };
 const simulation = simulate(PLAY, PLAY.setup, 2.4);
+const run = (play: Play, setup: ThrowSetup = play.setup) => simulate(play, setup, estimatedSeparation(play, setup));
 const props = (clock: PlayClock): Field3DProps => ({
   play: PLAY, simulation, clock, view: "broadcast", layers: { zones: true, paths: true }, summary: "Love throws to Williams.",
   zones: [{ fromX: 0, toX: 5, fromY: -8, toY: 8, chance: 0.7 }],
@@ -64,6 +85,22 @@ describe("Field3D without WebGL", () => {
   });
 });
 
+describe("the space around the target", () => {
+  it("is written as the rough estimate it is", () => {
+    render(<Field3D {...props(new PlayClock())} />);
+    expect(screen.getByText("about 2 yd")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/\d\.\d/);
+  });
+
+  it("is left out when somebody else really has the ball, but not once the throw is another one", () => {
+    const play = { ...PLAY, result: { ...PLAY.result, complete: false, yards: 0, intercepted: true, interceptor: 4 } };
+    const { rerender } = render(<Field3D {...props(new PlayClock())} play={play} simulation={simulate(play, play.setup, 2.4)} />);
+    expect(document.body.textContent).not.toMatch(/ yd/);
+    rerender(<Field3D {...props(new PlayClock())} play={play} simulation={simulate(play, { ...play.setup, airYards: 30 }, 2.4)} />);
+    expect(screen.getByText("about 2 yd")).toBeTruthy();
+  });
+});
+
 describe("the field", () => {
   it("has the right numbers in the right places", () => {
     // From the other team's 53 yards out, midfield is 3 yards ahead.
@@ -95,6 +132,15 @@ describe("the field", () => {
     const light = (chance: number) => { const { r, g, b } = chanceColor(chance, new Color()); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     for (let chance = 0.15; chance < 0.9; chance += 0.05) expect(light(chance + 0.05)).toBeGreaterThan(light(chance));
     expect(light(1)).toBeLessThanOrEqual(1);
+  });
+
+  it("writes the chances where the ball comes down, which for the goal line is the end zone", () => {
+    const patches = [0, 5, 10].flatMap((fromX) => [-1, 0, 1].map((side) => ({ fromX, toX: fromX === 10 ? 20 : fromX + 5, fromY: side * 10 - 5, toY: side * 10 + 5, chance: 0.5 })));
+    const strip = (depth: number) => stripAt(patches, depth).map(({ fromX, fromY }) => [fromX, fromY]);
+    expect(strip(7)).toEqual([[5, -15], [5, -5], [5, 5]]);
+    expect(strip(10)[0]).toEqual([10, -15]);
+    expect([strip(-3)[0]![0], strip(40)[0]![0], strip(4.9)[0]![0]]).toEqual([0, 10, 0]);
+    expect(stripAt([], 7)).toEqual([]);
   });
 
   it("shortens names to what is on a shirt", () => {
@@ -140,18 +186,241 @@ describe("the camera", () => {
     const margins = { top: 0.1, bottom: 0.1, side: 0.1 };
     const [from, to] = [fit(play(5, -20), 0, 0.4, 1.8, margins), fit(play(50, 10), 1.5, 0.9, 1.8, margins)];
     const glide = new Glide();
-    expect(glide.step(from, 0.016)).toBe(false);
+    expect(glide.step(0.016)).toBe(false);
+    glide.start(from, to);
+    expect(glide.from(to).distance).toBeCloseTo(from.distance);
     let moves = 0;
     let last = from.distance;
-    while (glide.step(to, 0.016)) {
-      expect(glide.pose!.distance).toBeGreaterThanOrEqual(last - 1e-9);
-      last = glide.pose!.distance;
+    while (glide.step(0.016)) {
+      expect(glide.from(to).distance).toBeGreaterThanOrEqual(last - 1e-9);
+      last = glide.from(to).distance;
       if (++moves > 300) break;
     }
     expect(moves).toBeGreaterThan(20);
     expect(moves).toBeLessThan(150);
-    expect(glide.pose!.distance).toBeCloseTo(to.distance);
-    expect(glide.pose!.azimuth).toBeCloseTo(1.5);
+    expect(glide.from(to).distance).toBe(to.distance);
+    expect(glide.from(to).azimuth).toBe(1.5);
+  });
+
+  it("goes only as far as it takes to have someone in the picture", () => {
+    const margins = { top: 0.1, bottom: 0.05, side: 0.05 };
+    for (const view of VIEWS) for (const orbit of [0, 0.6]) {
+      const still = frameView(view, play(18, -20), 2.3, orbit);
+      const seen = ([x, y, z]: Point, by = [0, 0]) => project([x, y, z], { ...still, x: still.x + by[0]!, z: still.z + by[1]! }, 2.3)!;
+      expect(reach([[0, 0, 0], [0, 2, -5]], still, 2.3, margins).map(Math.abs)).toEqual([0, 0]);
+      for (const point of [[0, 0, -90], [30, 0, -20], [-26, 0, 30], [5, 0, 60]] as Point[]) {
+        const [x, y] = seen(point, reach([point], still, 2.3, margins));
+        expect(Math.abs(x)).toBeLessThan(0.9 + 1e-6);
+        expect(y).toBeGreaterThan(-0.9 - 1e-6);
+        // Next to the horizon is good enough, as nobody can leave the picture there.
+        expect(y).toBeLessThan(view === "sideline" ? 1 : 0.8 + 1e-6);
+      }
+    }
+  });
+});
+
+/* Real plays, as the camera has to deal with all of them. */
+const all: Play[] = [];
+beforeAll(async () => { for (const season of SEASONS) all.push(...(await loadPlays(season))); });
+const real = (id: string) => all.find((play) => play.id === id)!;
+const LONG = "2024_11_MIN_TEN-2742";
+const OPENING = "2025_09_CHI_CIN-5069";
+const STOLEN = "2023_12_NO_ATL-3052";
+
+const camera = (play: Play, simulation: Simulation, view: View, frame: typeof LAPTOP, orbit = 0) => film(view, pointsOf(view, play, simulation, follow(simulation)), runOf(play, simulation), frame.width / frame.height, orbit);
+/** How far from the middle of the picture a man is, from head to feet. 1 is the edge. */
+const out = ({ x, y }: Spot, camera: Parameters<typeof project>[1], { width, height }: typeof LAPTOP) =>
+  Math.max(...[0, 2.2].flatMap((up) => (project([y, up, -x], camera, width / height) ?? [9]).map(Math.abs)));
+
+describe("the camera after the catch", () => {
+  it("keeps whoever has the ball in the picture to the end, and those who are at him then", () => {
+    const some = all.filter((play, i) => i % (play.result.intercepted ? 9 : 30) === 0 || [LONG, OPENING, STOLEN].includes(play.id));
+    expect(some.length).toBeGreaterThan(50);
+    for (const play of some) {
+      const simulation = run(play);
+      const { arrival, end, nearest } = simulation;
+      const him = (time: number) => { const { attackers, defenders } = simulation.at(time); return play.result.intercepted ? defenders[nearest]! : attackers[play.target]!; };
+      for (const view of VIEWS) for (const frame of [LAPTOP, PHONE]) {
+        const shot = camera(play, simulation, view, frame);
+        for (let k = 0; k <= 40; k++) { const time = mix(arrival, end, k / 40); expect(out(him(time), shot.at(time), frame), `${play.id} ${view} ${time}`).toBeLessThan(1); }
+        // And it goes about as far as he does.
+        const went = Math.hypot(shot.at(end).x - shot.still.x, shot.at(end).z - shot.still.z);
+        expect(went, `${play.id} ${view}`).toBeLessThan(Math.hypot(him(end).x - him(arrival).x, him(end).y - him(arrival).y) * 1.3 + 5);
+        if (!play.result.complete) continue;
+        const { attackers, defenders } = simulation.at(end);
+        const around = [...attackers, ...defenders].filter(({ x, y }) => Math.hypot(x - him(end).x, y - him(end).y) < 6);
+        for (const man of around) expect(out(man, shot.at(end), frame), `${play.id} ${view}`).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("stands still until then, starts without a jolt and never rushes", () => {
+    const simulation = run(real(LONG));
+    const { release, arrival, end } = simulation;
+    for (const view of VIEWS) {
+      const { still, at } = camera(real(LONG), simulation, view, LAPTOP);
+      for (const time of [0, release, arrival]) expect(at(time)).toMatchObject({ x: still.x, z: still.z });
+      expect(Math.abs(at(end).z - still.z)).toBeGreaterThan(40);
+      const speed = (time: number) => Math.hypot(at(time + 0.05).x - at(time).x, at(time + 0.05).z - at(time).z) / 0.05;
+      expect(speed(arrival)).toBeLessThan(2.5);
+      for (let time = arrival; time < end - 0.05; time += 0.05) expect(speed(time)).toBeLessThan(12);
+    }
+  });
+
+  it("only depends on the time, and doesn't move for someone who stays in the picture", () => {
+    const long = camera(real(LONG), run(real(LONG)), "broadcast", LAPTOP);
+    const [there, later] = [long.at(9), long.at(12)];
+    expect(later.z).toBeLessThan(there.z - 10);
+    expect(long.at(9)).toEqual(there);
+    // A catch for a few yards, in the middle of the field.
+    const short = all.find(({ result, setup, situation }) => result.complete && result.yards > 8 && result.yards - setup.airYards === 2 && situation.yardsToEndZone > 30 && setup.side === "middle")!;
+    const simulation = run(short);
+    for (const view of VIEWS) { const { still, at } = camera(short, simulation, view, LAPTOP); expect(at(simulation.end)).toBe(still); }
+  });
+
+  it("doesn't let him run away until he is tiny, though he would still be in the picture", () => {
+    const simulation = run(real(LONG));
+    const { x, y } = simulation.at(simulation.end).attackers[real(LONG).target]!;
+    const { still, at } = camera(real(LONG), simulation, "broadcast", LAPTOP);
+    expect(out({ x, y }, still, LAPTOP)).toBeLessThan(1);
+    const [before, after] = [still, at(simulation.end)].map((pose) => depthOf([y, 0, -x], pose));
+    expect(after).toBeLessThan(before! * 0.65);
+  });
+
+  it("copes with a changed play, which stops when the ball arrives", () => {
+    const play = real(LONG);
+    const simulation = run(play, { ...play.setup, airYards: 20 });
+    expect(simulation.end).toBe(simulation.arrival);
+    expect(runOf(play, simulation)).toBeNull();
+    for (const view of VIEWS) { const { still, at } = camera(play, simulation, view, PHONE); expect(at(simulation.end)).toBe(still); expect(Object.values(still).every(Number.isFinite)).toBe(true); }
+  });
+});
+
+describe("the camera above", () => {
+  it("has all 22 men in the picture at the snap and at the throw", () => {
+    for (const play of all.filter(({ id }, i) => i % 40 === 0 || id === OPENING)) {
+      const simulation = run(play);
+      for (const frame of [LAPTOP, PHONE]) {
+        const { still } = camera(play, simulation, "above", frame);
+        for (const time of [0, simulation.release]) {
+          const { attackers, defenders } = simulation.at(time);
+          for (const man of [...attackers, ...defenders]) expect(out(man, still, frame), play.id).toBeLessThan(0.97);
+        }
+      }
+    }
+  });
+});
+
+describe("the scene", () => {
+  let tags: Tags;
+  let field: FieldScene;
+  beforeEach(() => {
+    vi.stubGlobal("WebGL2RenderingContext", class {});
+    // Whatever is painted on this paper is lost, but the scene can be put together with it.
+    const paper = new Proxy({} as Record<string, unknown>, { get: (kept, name: string) => kept[name] ?? (name === "createImageData" ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) : () => {}) });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => paper) as never);
+    const tag = () => document.createElement("span");
+    tags = { passer: tag(), target: tag(), nearest: tag(), gap: tag() };
+    field = FieldScene.open(tags)!;
+    field.setSize(LAPTOP.width, LAPTOP.height);
+  });
+  afterEach(() => { field.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  const show = (play: Play, simulation: Simulation, view: View = "broadcast") => {
+    field.setView(view);
+    field.setPlay(play, simulation);
+    field.setZones(zones(play.setup, play.situation));
+    field.setLayers({ zones: true, paths: true });
+  };
+  const meshes = () => { const found: Mesh[] = []; field["scene"].traverse((thing) => { if ("isMesh" in thing) found.push(thing as Mesh); }); return found; };
+  const there = (tag: HTMLElement) => Number(tag.style.opacity);
+  const view = () => field["camera"].matrixWorld.toArray();
+
+  it("puts everyone where the simulation has him, at any time and in every view", () => {
+    for (const play of [real(LONG), real(STOLEN), real(OPENING)]) for (const view of VIEWS) {
+      const simulation = run(play);
+      show(play, simulation, view);
+      for (const time of [0, simulation.release, simulation.arrival, simulation.end]) {
+        field.draw(time, 0, false);
+        const { attackers, defenders, ball } = simulation.at(time);
+        const men: (Spot & Partial<Man>)[] = [...attackers, ...defenders];
+        // Whoever leans forward or runs has his head a little ahead of his feet.
+        field["squad"].heads.forEach((head, i) => {
+          expect(Math.hypot(head.x - men[i]!.y, head.z + men[i]!.x)).toBeLessThan(2);
+          expect(head.y).toBeGreaterThan(1.2);
+        });
+        expect(field["squad"].ball.distanceTo(new Vector3(ball.y, ball.height, -ball.x))).toBeLessThan(2.5);
+        for (const mesh of meshes()) {
+          const numbers = [mesh.geometry.getAttribute("position"), (mesh as InstancedMesh).instanceMatrix].filter(Boolean) as BufferAttribute[];
+          for (const { array } of numbers) expect(array.every(Number.isFinite)).toBe(true);
+        }
+      }
+    }
+    expect(meshes().length).toBeGreaterThan(25);
+  });
+
+  it("shows the same picture at the same time, whatever came before", () => {
+    const simulation = run(real(LONG));
+    show(real(LONG), simulation);
+    const at = (time: number) => { field.draw(time, 0.016, true); return view(); };
+    const [start, late] = [at(0), at(11)];
+    expect(late[14]).toBeLessThan(start[14]! - 40);
+    expect(at(simulation.end)).not.toEqual(late);
+    expect(at(11)).toEqual(late);
+    expect(at(0)).toEqual(start);
+  });
+
+  it("turns to another view on the way and not at once, but without motion if asked to", () => {
+    const { end } = run(real(LONG));
+    show(real(LONG), run(real(LONG)));
+    field.draw(end, 0, true);
+    const before = view();
+    field.setView("sideline");
+    expect(field.draw(end, 0, true)).toBe(true);
+    view().forEach((value, i) => expect(value).toBeCloseTo(before[i]!));
+    let steps = 0;
+    while (field.draw(end, 0.016, true)) if (++steps > 300) break;
+    expect(steps).toBeGreaterThan(20);
+    expect(steps).toBeLessThan(200);
+    const after = view();
+    field.setView("broadcast");
+    expect(field.draw(end, 0, false)).toBe(false);
+    expect(view()).toEqual(before);
+    field.setView("sideline");
+    field.draw(end, 0, false);
+    expect(view()).toEqual(after);
+  });
+
+  it("names those who are in the picture, and leaves the others behind", () => {
+    const simulation = run(real(LONG));
+    show(real(LONG), simulation);
+    field.draw(0, 0, false);
+    expect([tags.passer, tags.target, tags.nearest, tags.gap].map(there)).toEqual([1, 1, 1, 0]);
+    field.draw(simulation.arrival, 0, false);
+    expect([tags.passer, tags.target, tags.nearest, tags.gap].map(there)).toEqual([1, 1, 1, 1]);
+    field.draw(simulation.end, 0, false);
+    expect([tags.passer, tags.target, tags.nearest, tags.gap].map(there)).toEqual([0, 1, 1, 0]);
+  });
+
+  it("measures no gap on a real interception, or without the paths", () => {
+    const [play, simulation] = [real(STOLEN), run(real(STOLEN))];
+    show(play, simulation);
+    field.draw(simulation.arrival, 0, false);
+    expect([there(tags.gap), field["paths"]["gap"].visible]).toEqual([0, false]);
+    const changed = run(play, { ...play.setup, pressure: !play.setup.pressure });
+    field.setPlay(play, changed);
+    field.draw(changed.end, 0, false);
+    expect([there(tags.gap), field["paths"]["gap"].visible]).toEqual([1, true]);
+    field.setLayers({ zones: true, paths: false });
+    field.draw(changed.end, 0, false);
+    expect([there(tags.gap), field["paths"]["gap"].visible]).toEqual([0, false]);
+  });
+
+  it("writes three chances on the grass and no more", () => {
+    show(real(OPENING), run(real(OPENING)), "above");
+    expect(field["zones"]["labels"].geometry.getAttribute("position").count).toBe(3 * 4);
+    field.setZones([]);
+    expect(field["zones"]["labels"].geometry.getAttribute("position").count).toBe(0);
   });
 });
 

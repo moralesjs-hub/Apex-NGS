@@ -126,7 +126,7 @@ The plays and the model are files in `web/src/simulator/data`. Routes and covera
 python scripts/build_simulator.py
 ```
 
-Data: FTN Data via [nflverse](https://github.com/nflverse/nflverse-data), CC BY-SA 4.0. The files in that folder have the [same licence](web/src/simulator/data/LICENSE.md), which the code does not.
+Data: FTN Data via [nflverse](https://github.com/nflverse/nflverse-data), CC BY-SA 4.0, and nflverse play-by-play, CC BY 4.0. The files in that folder are shared under CC BY-SA 4.0 as well, but for the Next Gen Stats averages in them, which belong to the NFL. The [licence note](web/src/simulator/data/LICENSE.md) there says which is which. The code of the app is not covered by it.
 
 ## Fantasy Start/Sit
 
