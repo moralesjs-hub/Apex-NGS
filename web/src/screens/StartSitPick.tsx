@@ -1,6 +1,7 @@
 import type { Ref } from "react";
-import { formatPoints, formatResults, localTime, zone, type Pick, type PickPlayer } from "../fantasy";
+import { formatPoints, formatResults, localTime, useWeather, zone, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
+import { Kickoff } from "./Weather";
 import css from "./StartSit.module.css";
 
 /** Yellow is player one and blue is player two, as chosen. Players three and four share a neutral mark. */
@@ -63,6 +64,7 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
   const warnings = pick.players.filter((p) => statusNote(p) && !said.includes(`${p.player_name} ${statusNote(p)}`.toLowerCase()));
   const sure = verdict(pick);
   const misses = pick.chance === null ? null : Math.round((100 - pick.chance) / 10);
+  const weather = useWeather(pick.week, pick.upcoming);
   const result = pick.upcoming ? null : outcome(pick);
   return (
     <section className={`panel ${css.pick}`} aria-labelledby="pick-headline">
@@ -94,7 +96,7 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
         <Points title={runnerUp ? `The case for ${runnerUp.player_name}` : "The other side"} items={pick.other_side} />
         <Points title="What would change this" items={pick.would_change} />
       </div>
-      <PlayerTable pick={pick} slots={slots} />
+      <PlayerTable pick={pick} slots={slots} weather={weather} />
       {pick.upcoming && <p className={`muted ${css.fine}`}>Injury news isn't live. Check who is inactive before kickoff.</p>}
     </section>
   );
@@ -110,7 +112,7 @@ function Points({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-function PlayerTable({ pick, slots }: { pick: Pick; slots: string[] }) {
+function PlayerTable({ pick, slots, weather }: { pick: Pick; slots: string[]; weather: ReturnType<typeof useWeather> }) {
   const scored = pick.players.some((p) => p.actual !== null);
   const kickoff = pick.players.find((p) => p.kickoff)?.kickoff;
   const number = (value: number | null) => (value === null ? <span className="muted">None</span> : formatPoints(value));
@@ -140,7 +142,11 @@ function PlayerTable({ pick, slots }: { pick: Pick; slots: string[] }) {
                 {[p.position, p.team].filter(Boolean).join(", ")}
                 {p.opponent && ` ${p.home === false ? "at" : "vs"} ${p.opponent}`}
               </span>
-              {p.kickoff && <span className={css.game}>{localTime(p.kickoff)}</span>}
+              {p.kickoff && (
+                <span className={`${css.game} ${css.time}`}>
+                  <Kickoff player={p} time={localTime(p.kickoff)} weather={weather(p)} />
+                </span>
+              )}
               {statusNote(p) && <span className={css.note}>{statusNote(p)}</span>}
             </th>
             <td>{number(p.points)}</td>

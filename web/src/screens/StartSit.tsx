@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api";
 import {
-  askQuestion, readScoring, rememberScoring, useFantasyPlayers, useFantasyStatus, usePick, useQuestionsLeft,
-  useTrackRecord,
+  askQuestion, readScoring, rememberScoring, useExamples, useFantasyPlayers, useFantasyStatus, usePick,
+  useQuestionsLeft, useTrackRecord,
   type FantasyPlayer, type Pick,
 } from "../fantasy";
 import { useUrlState } from "../state";
@@ -19,15 +19,6 @@ const MAX = 4;
 /** The API refuses longer earlier answers. */
 const HISTORY_LENGTH = 1500;
 const ORDINALS = ["one", "two", "three", "four"];
-
-/** Close questions at each position. The first two where both players are in the list are offered. */
-const EXAMPLES: [position: string, one: string, two: string][] = [
-  ["WR", "Ja'Marr Chase", "Justin Jefferson"],
-  ["RB", "Bijan Robinson", "Jahmyr Gibbs"],
-  ["TE", "Trey McBride", "Brock Bowers"],
-  ["QB", "Josh Allen", "Lamar Jackson"],
-  ["WR", "CeeDee Lamb", "Amon-Ra St. Brown"],
-];
 
 /** Picker values in order, where "" is an empty picker. There are always two to four. */
 export function parseSlots(param: string | null): string[] {
@@ -47,17 +38,6 @@ const writeSlots = (slots: string[]) => (slots.some(Boolean) ? slots.join(",") :
 /** Choosing a player who is already in another picker trades places, so nobody appears twice. */
 export function choose(slots: string[], index: number, id: string): string[] {
   return slots.map((old, i) => (i === index ? id : old === id ? slots[index]! : old));
-}
-
-export function findExamples(players: FantasyPlayer[]) {
-  const find = (name: string, position: string) => {
-    const found = players.filter((p) => p.player_name === name && p.position === position);
-    return found.length === 1 ? found[0] : undefined;
-  };
-  return EXAMPLES.flatMap(([position, one, two]) => {
-    const [a, b] = [find(one, position), find(two, position)];
-    return a && b ? [[a, b] as const] : [];
-  }).slice(0, 2);
 }
 
 export function StartSit() {
@@ -232,7 +212,8 @@ function Pickers({ players, slots, onChange }: PickersProps) {
   const listed = useListed(players);
 
   const nameOf = (id: string) => players.find((p) => p.player_id === id)?.player_name;
-  const examples = slots.some(Boolean) ? [] : findExamples(players);
+  const offered = useExamples();
+  const examples = slots.some(Boolean) ? [] : offered;
 
   return (
     <section ref={root} className={css.choose} aria-label="Players">

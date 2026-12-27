@@ -156,6 +156,30 @@ export function save({ roster, slots }: Saved) {
   }
 }
 
+const STARTED_KEY = "apex-ngs.started";
+/** Who the visitor said he started, by week, such as {"2026-16": "10001.10004"}. */
+function readMarks(): Record<string, unknown> {
+  try {
+    const marks: unknown = JSON.parse(window.localStorage.getItem(STARTED_KEY) ?? "null");
+    return marks && typeof marks === "object" ? { ...marks } : {};
+  } catch {
+    return {};
+  }
+}
+export function readStarted(season: number, week: number): string[] {
+  const ids = readMarks()[`${season}-${week}`];
+  return readRoster(typeof ids === "string" ? ids : null);
+}
+export function saveStarted(season: number, week: number, ids: string[]) {
+  // Last season's can go.
+  const marks = Object.entries(readMarks()).filter(([key]) => key.startsWith(`${season}-`));
+  try {
+    window.localStorage.setItem(STARTED_KEY, JSON.stringify({ ...Object.fromEntries(marks), [`${season}-${week}`]: writeRoster(ids) ?? "" }));
+  } catch {
+    // The URL still holds them.
+  }
+}
+
 export const sameRoster = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
 
 /** How many spots these positions can fill. Spots that take fewer positions come first, so each player goes where he is needed. */

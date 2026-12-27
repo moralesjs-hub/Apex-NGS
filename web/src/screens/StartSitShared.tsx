@@ -102,7 +102,7 @@ export function DataFooter({ updatedAt }: { updatedAt: string | null | undefined
       </p>
       <p>
         Data: <a href="https://github.com/nflverse">nflverse</a> and{" "}
-        <a href="https://github.com/ffverse/ffopportunity">ffopportunity</a>
+        <a href="https://github.com/ffverse/ffopportunity">ffopportunity</a>. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>
       </p>
     </footer>
   );

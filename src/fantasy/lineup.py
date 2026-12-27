@@ -129,8 +129,8 @@ def _load_passers(db: Session, stored: Stored, season: int, week: int) -> Passer
 
 
 def _in_week(stored: Stored, calendar: Calendar, week: int, scoring: str, now: datetime, replay: bool,
-             passers: Passers) -> Tuple[List[Candidate], bool]:
-    """Everyone with status, idleness and points as known before the week, and whether the points use betting lines."""
+             passers: Passers) -> List[Candidate]:
+    """Everyone with status, idleness and points as known before the week."""
     entries = picks._candidates(stored, calendar, week, replay)
     for entry in entries:
         if replay and entry.projection is None:
@@ -139,11 +139,10 @@ def _in_week(stored: Stored, calendar: Calendar, week: int, scoring: str, now: d
     able = [entry for entry in entries if entry.status == "ok"]
     for entry in able:
         picks._set_idle(entry, calendar, week, passers)
-    with_lines = all(entry.projection.points is not None for entry in able)
     for entry in entries:
         if entry.status in ("ok", "started"):
-            entry.points = picks._projected(entry, with_lines)
-    return entries, with_lines
+            entry.points = picks._projected(entry)
+    return entries
 
 
 # The lineup
@@ -158,7 +157,7 @@ def _counted(entry: Candidate, calendar: Calendar, week: int, scoring: str, repl
 
 
 def _calls(db: Session, placed: Placed, bench: Sequence[Candidate], locked: Set[str], slots: Slots, season: int,
-           week: int, scoring: str, replay: bool, with_lines: bool, up_to_date: bool) -> List[dict]:
+           week: int, scoring: str, replay: bool, up_to_date: bool) -> List[dict]:
     """The closest decisions: a starter against the best player on the bench who could legally replace him."""
     chosen = [entry for _, entry in placed if entry]
     close = []
@@ -181,16 +180,15 @@ def _calls(db: Session, placed: Placed, bench: Sequence[Candidate], locked: Set[
         sat_out = replay and not (starter.played and rival.played)
         tested = not sat_out and picks._untested(pair, week, replay, up_to_date) is None
         chance = rates.get(label) if label and tested else None
-        writer = picks.Writer(db, season, week, scoring, replay, with_lines, pair, ranks)
+        writer = picks.Writer(db, season, week, scoring, replay, pair, ranks)
         if sat_out:  # "faced" and "played at home" would be wrong
             reasons = [writer.scoring_reason(starter, rival) or writer.projection(starter, rival)]
         else:
             reasons = writer.compare(starter, rival)[0][:MAX_REASONS]
-        # Whether /pick for these two uses the same figures. It leaves lines out only if one of the two has none, and
-        # in a past week it knows who sat out and does not look at who had been playing.
+        # Whether /pick for these two gives the same answer. In a past week it knows who sat out, and does not look at
+        # who had been playing.
         comparable = (
-            with_lines == all(entry.projection.points is not None for entry in pair)
-            and all(entry.projection in db for entry in pair)  # stand-ins were never stored
+            all(entry.projection in db for entry in pair)  # stand-ins were never stored
             and not (replay and (sat_out or starter.idle or rival.idle))
         )
         calls.append({
@@ -257,7 +255,7 @@ def build(db: Session, player_ids: Sequence[str], week: Optional[int], scoring: 
         replay = calendar.is_replay(week, now)
         stored = picks._fetch(db, player_ids, season, week, scoring, every_week=replay, skip_unknown=True)
         passers = _load_passers(db, stored, season, week)
-        entries, with_lines = _in_week(stored, calendar, week, scoring, now, replay, passers)
+        entries = _in_week(stored, calendar, week, scoring, now, replay, passers)
 
         # A past week is chosen from scratch, and a player whose game is still to come can be moved like anyone else.
         locked = [] if replay else [
@@ -274,7 +272,7 @@ def build(db: Session, player_ids: Sequence[str], week: Optional[int], scoring: 
         fixed = {entry.player.player_id for entry in locked}
 
         warning = None if replay else picks._data_warning(calendar, week, now, bool(ranked))
-        calls = _calls(db, placed, bench, fixed, slots, season, week, scoring, replay, with_lines, warning is None)
+        calls = _calls(db, placed, bench, fixed, slots, season, week, scoring, replay, warning is None)
         unknown = [entry for entry in locked if entry in chosen and not entry.played]
         waiting = [entry for entry in unknown if entry.team not in calendar.statistics.get(week, set())]
         absent = [entry for entry in unknown if entry not in waiting]
@@ -291,7 +289,7 @@ def build(db: Session, player_ids: Sequence[str], week: Optional[int], scoring: 
             "until results are loaded." if waiting else None,
             f"{_names(absent)} did not play, so the total counts zero for {'him' if len(absent) == 1 else 'them'}."
             if absent else None,
-            _lines_note(ranked, replay) if not with_lines else None,
+            _lines_note(ranked, replay),
         ]
         return {
             "season": season, "week": week, "scoring": scoring, "upcoming": not replay,
@@ -318,12 +316,15 @@ def _unknown_note(player_ids: Sequence[str], stored: Stored) -> Optional[str]:
         f"{count} players aren't in our data and were left out.")
 
 
-def _lines_note(ranked: Sequence[Candidate], replay: bool) -> str:
-    without = sum(entry.projection.points is None for entry in ranked)
+def _lines_note(ranked: Sequence[Candidate], replay: bool) -> Optional[str]:
+    without = sum(not picks._has_line(entry) for entry in ranked)
+    if not without:
+        return None
     who = "all of these players" if without == len(ranked) else (
         "one of these players" if without == 1 else f"{without} of these players")
-    text = f"There is no betting line {'' if replay else 'yet '}for {who}, so no projection here uses betting lines."
-    return text if replay else f"{text} They can change once every line is posted."
+    text = f"There is no betting line {'' if replay else 'yet '}for {who}"
+    those = "that projection" if without == 1 else "those projections"
+    return f"{text}." if replay else f"{text}, so {those} can still move."
 
 
 def _joined(notes: Iterable[Optional[str]]) -> Optional[str]:
@@ -362,7 +363,7 @@ def report_card(db: Session, player_ids: Sequence[str], scoring: str, slots: Slo
 
     weeks = []
     for week in finished:
-        entries, _ = _in_week(stored, calendar, week, scoring, now, True, passers)
+        entries = _in_week(stored, calendar, week, scoring, now, True, passers)
         able = [entry for entry in entries if entry.status == "ok"]
         if able:
             weeks.append({

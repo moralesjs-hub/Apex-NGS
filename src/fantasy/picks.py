@@ -455,10 +455,9 @@ def _tidy(sentences: Iterable[str]) -> List[str]:
 class Writer:
     """Builds the sentences for one pick. Uses a player's full name once, then the last name."""
 
-    def __init__(self, db: Session, season: int, week: int, scoring: str, replay: bool, with_lines: bool,
+    def __init__(self, db: Session, season: int, week: int, scoring: str, replay: bool,
                  entries: Sequence[Candidate], ranks: Optional[Dict[str, Dict[str, DefenseRank]]] = None):
         self.db, self.season, self.week, self.scoring = db, season, week, scoring
-        self.with_lines = with_lines
         self.format = NAMES[scoring]
         self.has = "" if replay else "has "
         self.have = "had " if replay else "have "
@@ -602,7 +601,7 @@ class Writer:
                 f"{place(*theirs)}{'' if same else f' to {group(b)}'}.")
 
     def game_reason(self, a: Candidate, b: Candidate) -> Optional[str]:
-        if self.with_lines and round(a.team_total) > round(b.team_total) and a.team_total - b.team_total >= 1:
+        if _has_line(a) and _has_line(b) and round(a.team_total) > round(b.team_total) and a.team_total - b.team_total >= 1:
             verb = "had" if self.has == "" else "has"
             return (f"The betting line {verb} {_belonging_to(self.name(a))} {NICKNAMES.get(a.team, a.team)} scoring "
                     f"about {round(a.team_total)} points, against about {round(b.team_total)} "
@@ -620,13 +619,15 @@ class Writer:
                 f"against {b.points:.1f} for {self.name(b)}.")
 
     def _leads(self, a: Candidate, b: Candidate) -> Dict[str, float]:
-        """Projected points by which `a` leads `b`, by group."""
-        key = "lines" if self.with_lines else "no_lines"
+        """Projected points by which `a` leads `b`, by group. Without lines if one has none, so that groups compare."""
+        both = _has_line(a) and _has_line(b)
+        key = "lines" if both else "no_lines"
         ours, theirs = a.projection.parts[key], b.projection.parts[key]
         leads = {group: ours[group] - theirs.get(group, 0.0) for group in ours}
         if a.player.position != b.player.position:
             # Parts count from the average player at a position. What separates those averages is scoring.
-            leads["scoring"] = leads.get("scoring", 0.0) + (a.points - b.points) - sum(leads.values())
+            gap = a.points - b.points if both else a.projection.points_without_lines - b.projection.points_without_lines
+            leads["scoring"] = leads.get("scoring", 0.0) + gap - sum(leads.values())
         return leads
 
     def compare(self, a: Candidate, b: Candidate) -> Tuple[List[str], List[str]]:
@@ -678,17 +679,18 @@ class Writer:
             if entry.idle and not top.idle and entry.points > top.points:
                 out.append(f"If {self.name(entry)} is {_confirmed(entry)}, compare them again: he projects to "
                            f"{entry.points:.1f} points, against {top.points:.1f} for {self.name(top)}.")
-            projected = _projected(entry, self.with_lines)
+            projected = _projected(entry)
             if entry.note and entry.note.startswith("Doubtful") and projected and projected > top.points:
                 out.append(f"{self.name(entry)} is Doubtful but projects to {projected:.1f} points, "
                            f"so check again if he is cleared to play.")
         if runner_up is None:
             return _tidy(out)
-        if not self.with_lines:
-            without = sorted({NICKNAMES.get(e.team, e.team) for e in entries if e.status == "ok" and e.team_total is None})
+        unlined = [entry for entry in entries if entry.status == "ok" and not _has_line(entry)]
+        if unlined:
+            without = sorted({NICKNAMES.get(entry.team, entry.team) for entry in unlined})
             teams = " and ".join([", ".join(without[:-1]), without[-1]] if len(without) > 1 else without)
-            out.append(f"There is no betting line yet for the {teams}. The projections leave lines out for now "
-                       f"and can move once they are posted.")
+            those = "that projection" if len(unlined) == 1 else "those projections"
+            out.append(f"There is no betting line yet for the {teams}, so {those} can still move.")
         if not runner_up.idle and label_for(top.points - runner_up.points) == "Toss-up":
             shown = round(top.points, 1) - round(runner_up.points, 1)  # what a reader gets from the two projections
             size = f"Only {shown:.1f} points separate" if shown >= 0.05 else "Less than 0.1 points separate"
@@ -698,10 +700,16 @@ class Writer:
 
 # The pick
 
-def _projected(entry: Candidate, with_lines: bool) -> Optional[float]:
+def _has_line(entry: Candidate) -> bool:
+    return entry.projection is not None and entry.projection.points is not None
+
+
+def _projected(entry: Candidate) -> Optional[float]:
+    """Uses the betting line once there is one, whoever he is compared with, so every page shows the same number.
+    In 2026 this was right slightly more often than leaving lines out for both when one of two players had none."""
     if entry.projection is None:
         return None
-    return entry.projection.points if with_lines else entry.projection.points_without_lines
+    return entry.projection.points if _has_line(entry) else entry.projection.points_without_lines
 
 
 def _average(entry: Candidate, season: int, scoring: str) -> Optional[float]:
@@ -871,17 +879,16 @@ def make_pick(db: Session, player_ids: Sequence[str], week: Optional[int], scori
             passers = _passers(db, season, week, teams) if teams else {}
             for entry in able:
                 _set_idle(entry, calendar, week, passers)
-        with_lines = all(entry.projection.points is not None for entry in able)
         for entry in entries:
             if entry.status in ("ok", "started"):
-                entry.points = _projected(entry, with_lines)
+                entry.points = _projected(entry)
         able.sort(key=lambda e: (
             e.idle is not None, -e.points, -(_average(e, season, scoring) or 0.0), e.player.player_id,
         ))
         entries = able + [entry for entry in entries if entry.status != "ok"]
 
         top, runner_up = (able + [None, None])[:2]
-        writer = Writer(db, season, week, scoring, replay, with_lines, entries)
+        writer = Writer(db, season, week, scoring, replay, entries)
         label = chance = None
         reasons: List[str] = []
         other_side: List[str] = []
@@ -908,6 +915,42 @@ def make_pick(db: Session, player_ids: Sequence[str], week: Optional[int], scori
             "would_change": writer.would_change(top, runner_up, entries) if top and not replay else [],
             "players": [_describe(entry, season, scoring) for entry in entries],
         }
+
+
+EXAMPLE_POSITIONS = ("WR", "RB", "TE")
+EXAMPLES = 2
+
+
+def examples(db: Session, now: datetime) -> List[List[str]]:
+    """Questions to try: the best two healthy players at a position, from different teams, who can both still play."""
+    with _loaded(db):
+        season = _latest_season(db)
+        week = _current_week(db, season, now)
+        calendar = Calendar.load(db, season)
+        teams = {team for game in calendar.games.get(week, ()) if game.kickoff > now
+                 for team in (game.home_team, game.away_team)}
+        best = func.coalesce(FantasyProjection.points, FantasyProjection.points_without_lines).desc()
+        ids = [
+            player_id for position in EXAMPLE_POSITIONS for player_id, in
+            db.query(FantasyProjection.player_id)
+            .join(FantasyPlayer, FantasyPlayer.player_id == FantasyProjection.player_id)
+            .filter(FantasyProjection.season == season, FantasyProjection.week == week, FantasyProjection.scoring == "ppr",
+                    FantasyPlayer.position == position, FantasyPlayer.team.in_(teams))
+            .order_by(best, FantasyProjection.player_id).limit(12)
+        ] if teams else []
+        entries = _load(db, ids, calendar, week, "ppr", False) if ids else []
+        for entry in entries:
+            _set_status(entry, now, calendar, False)
+            if entry.status == "ok":
+                _set_idle(entry, calendar, week, {})
+    found = []
+    for position in EXAMPLE_POSITIONS:
+        ready = sorted((entry for entry in entries if entry.player.position == position and entry.status == "ok"
+                        and not entry.note and not entry.idle), key=lambda entry: -_projected(entry))
+        other = next((entry for entry in ready[1:] if entry.team != ready[0].team), None)
+        if other:
+            found.append([ready[0].player.player_id, other.player.player_id])
+    return found[:EXAMPLES]
 
 
 # Keeping score

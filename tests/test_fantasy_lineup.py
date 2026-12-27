@@ -223,22 +223,19 @@ def test_idle_players_start_only_if_nobody_else_can(roster):
         "Benched Guy has not played since week 2, but nobody else fits the slot, so check that he is playing.")
 
 
-def test_one_missing_line_means_no_projection_uses_lines(roster):
-    roster.player("late", "Late Line", 5.0, team="SF", lines=False)
+def test_players_without_a_line_yet_change_nobody_else(roster):
+    before = build(roster, *ROSTER)
+    roster.player("late", "Late Line", 18.5, team="SF", lines=False)
     built = build(roster, *ROSTER, "late")
 
-    assert built["starters"][0]["player"]["points"] == 19.0
-    assert built["total"] == sum(row["player"]["points"] for row in built["starters"])
-    assert built["notice"] == ("There is no betting line yet for one of these players, so no projection here uses "
-                               "betting lines. They can change once every line is posted.")
-    # The page for two players would use the lines they do have.
-    assert built["calls"] and not any(call["comparable"] for call in built["calls"])
-
-
-def test_leaving_lines_out_matches_the_pick_when_the_pair_has_none_either(roster):
-    roster.player("late", "Late Line", 17.5, team="SF", lines=False)
-    [call] = build(roster, "late", "wr1", WR=1)["calls"]
-    assert call["comparable"]
+    points = {row["player"]["player_id"]: row["player"]["points"] for row in before["starters"]}
+    shown = {row["player"]["player_id"]: row["player"]["points"] for row in built["starters"]}
+    assert shown.pop("late") == 17.5 and shown.items() <= points.items()
+    assert built["notice"] == (
+        "There is no betting line yet for one of these players, so that projection can still move.")
+    for call in built["calls"]:
+        pick = roster.pick(call["start"], call["over"])
+        assert (pick["pick"], pick["label"]) == (call["start"], call["label"]) and call["comparable"]
 
 
 def test_unknown_players_are_left_out_and_mentioned(past):

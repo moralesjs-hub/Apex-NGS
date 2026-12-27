@@ -73,6 +73,17 @@ def test_kickoffs_are_in_utc():
     assert games.kickoff.tolist()[:2] == [datetime(2026, 9, 11, 0, 20), datetime(2026, 9, 13, 17)]
 
 
+def test_home_games_get_a_venue_with_its_roof():
+    games = pd.concat([schedule(seasons=(2026,))] * 3, ignore_index=True)
+    games["game_id"] = list("abcdef")
+    games["roof"] = ["outdoors", "open", "dome", "closed", None, "outdoors"]
+    games.loc[5, "location"] = "Neutral"
+    venues = sources.tidy_venues(games, [2026])
+    assert venues.game_id.tolist() == list("abcde") and venues.roof.tolist()[:4] == ["outdoors", "open", "dome", "closed"]
+    assert venues.roof.isna().tolist()[4]
+    assert sources.tidy_venues(games, [2025]).empty
+
+
 def schedule(finished=(), seasons=SEASONS):
     """Two games in week 1 of each season. `finished` are the ids of games in 2027 with a score."""
     rows = []
@@ -82,6 +93,7 @@ def schedule(finished=(), seasons=SEASONS):
             rows.append({
                 "game_id": game_id, "season": season, "week": 1, "game_type": "REG", "gameday": f"{season}-09-{day}",
                 "gametime": hour, "home_team": "CIN", "away_team": "BAL", "total_line": 45.0, "spread_line": 3.0,
+                "roof": "outdoors", "location": "Home", "stadium_id": "CIN00",
                 "home_score": 20.0 if season < 2027 or game_id in finished else np.nan, "away_score": np.nan,
             })
     return pd.DataFrame(rows)

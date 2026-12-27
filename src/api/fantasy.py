@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.api import limits
 from src.db.models import FantasyFormula, FantasyPlayer
 from src.db.session import get_db
-from src.fantasy import chat, lineup, lookups, picks, sleeper
+from src.fantasy import chat, lineup, lookups, picks, sleeper, weather
 from src.fantasy.scoring import Scoring
 
 logger = logging.getLogger(__name__)
@@ -224,7 +224,8 @@ def get_players(db: Session = Depends(get_db), now: datetime = Depends(get_now))
                 "team": player.team or "FA",
             }
             for player in players
-        ]
+        ],
+        "examples": picks.examples(db, now),
     }
 
 
@@ -244,6 +245,18 @@ def get_sleeper_ids(response: Response, db: Session = Depends(get_db), now: date
         "players": {number: who["player_id"] for number, who in people.items() if who["player_id"] in covered},
         "others": {number: who["position"] for number, who in people.items() if who["player_id"] not in covered},
     }
+
+
+@router.get("/weather")
+def get_weather(response: Response, week: Annotated[int, Query(ge=1, le=18)], db: Session = Depends(get_db),
+                now: datetime = Depends(get_now)):
+    """What to expect at each game still to come. Only an extra, so a failure is no error."""
+    season, _ = picks.current_week(db, now)
+    games = weather.upcoming(db, season, week, now)
+    db.rollback()  # gives the connection back, because the forecast can take seconds
+    found, complete = weather.describe_all(games, now)
+    response.headers["Cache-Control"] = f"public, max-age=600, s-maxage={1800 if complete else 300}"
+    return {"week": week, "games": found}
 
 
 @router.post("/pick", dependencies=[Depends(limits.own_pages_only)])

@@ -121,11 +121,43 @@ const STATUS_KEY = ["fantasy-status"];
 export const useFantasyStatus = () =>
   useQuery({ queryKey: STATUS_KEY, queryFn: () => request<FantasyStatus>("/api/fantasy/status") });
 
-export const useFantasyPlayers = () =>
-  useQuery({
-    queryKey: ["fantasy-players"],
-    queryFn: async () => (await request<{ players: FantasyPlayer[] }>("/api/fantasy/players")).players,
+interface Players {
+  players: FantasyPlayer[];
+  /** Pairs of ids to try in Start/Sit. Both can still play this week. */
+  examples?: [string, string][];
+}
+const PLAYERS = {
+  queryKey: ["fantasy-players"],
+  queryFn: () => request<Players>("/api/fantasy/players"),
+};
+const listOf = (data: Players) => data.players;
+export const useFantasyPlayers = () => useQuery({ ...PLAYERS, select: listOf });
+
+const examplesOf = ({ players, examples = [] }: Players) =>
+  examples.flatMap((pair) => {
+    const [a, b] = pair.map((id) => players.find((p) => p.player_id === id));
+    return a && b ? [[a, b] as const] : [];
   });
+export const useExamples = () => useQuery({ ...PLAYERS, select: examplesOf }).data ?? [];
+
+export interface GameWeather {
+  teams: string[];
+  kind: "fair" | "wind" | "rain" | "snow" | "cold" | "indoors" | "roof" | "later";
+  text: string;
+}
+
+/** What to expect at a player's game, if it is still to come. Only an extra, so the page works without any answer. */
+export function useWeather(week: number, upcoming: boolean): (player: PickPlayer) => GameWeather | undefined {
+  const { data } = useQuery({
+    queryKey: ["fantasy-weather", week],
+    queryFn: () => request<{ games?: GameWeather[] }>(`/api/fantasy/weather?week=${week}`),
+    enabled: upcoming,
+    staleTime: 30 * 60_000,
+    retry: false,
+  });
+  return ({ team, status, actual }) =>
+    upcoming && team && status !== "started" && actual === null ? data?.games?.find((game) => game.teams.includes(team)) : undefined;
+}
 
 export const useTrackRecord = (scoring: Scoring) =>
   useQuery({

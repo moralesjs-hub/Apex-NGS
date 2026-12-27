@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { formatPoints, formatResults, gameTime, zone, type PickPlayer, type Scoring } from "../fantasy";
+import { formatPoints, formatResults, gameTime, useWeather, zone, type GameWeather, type PickPlayer, type Scoring } from "../fantasy";
 import { slotInfo, type Call, type Lineup, type Slot } from "../lineup";
 import { ScreenLink } from "../ui/ScreenLink";
 import { statusNote } from "./StartSitPick";
+import { Kickoff } from "./Weather";
 import css from "./Lineup.module.css";
 
 const POSITIONS: Record<string, string> = { QB: "a quarterback", RB: "a running back", WR: "a wide receiver", TE: "a tight end" };
@@ -41,8 +42,9 @@ interface Props {
 
 export function LineupResult({ changes, lineup, started, onStarted }: Props) {
   const kickoff = [...lineup.starters.map((s) => s.player), ...lineup.bench].find((p) => p?.kickoff)?.kickoff;
+  const weather = useWeather(lineup.week, lineup.upcoming);
   const row = (player: PickPlayer, slot: Slot | null, locked: boolean, absent: boolean) => (
-    <PlayerRow key={player.player_id} player={player} slot={slot} locked={locked} absent={absent} />
+    <PlayerRow key={player.player_id} player={player} slot={slot} locked={locked} absent={absent} weather={weather(player)} />
   );
   return (
     <section className={`panel ${css.result}`} aria-labelledby="lineup-title">
@@ -102,7 +104,7 @@ function Started({ lineup, started, onStarted }: Props) {
   );
 }
 
-interface RowProps { player: PickPlayer; slot: Slot | null; locked: boolean; absent: boolean }
+interface RowProps { player: PickPlayer; slot: Slot | null; locked: boolean; absent: boolean; weather?: GameWeather }
 
 /** The narrow column has no room for "Superflex". */
 function SlotName({ slot }: { slot: Slot }) {
@@ -110,7 +112,7 @@ function SlotName({ slot }: { slot: Slot }) {
   return <span className={css.slot}>{label === short ? label : <><span aria-hidden="true">{short}</span><span className="sr-only">{label}</span></>}</span>;
 }
 
-function PlayerRow({ player: p, slot, locked, absent }: RowProps) {
+function PlayerRow({ player: p, slot, locked, absent, weather }: RowProps) {
   // The points already say that he didn't play.
   const note = absent && /^(Already played|Did not play)$/.test(p.note ?? "") ? null : statusNote(p);
   return (
@@ -120,7 +122,7 @@ function PlayerRow({ player: p, slot, locked, absent }: RowProps) {
         <b>{p.player_name}</b>
         <span className={css.game}>
           <span>{[p.position, p.team].filter(Boolean).join(", ")}{p.opponent && ` ${p.home === false ? "at" : "vs"} ${p.opponent}`}</span>
-          {p.kickoff && <span>{gameTime(p.kickoff)}</span>}
+          {p.kickoff && <Kickoff player={p} time={gameTime(p.kickoff)} weather={weather} />}
         </span>
         {note && <span className={css.note}>{note}</span>}
       </span>

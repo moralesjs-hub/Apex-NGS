@@ -11,7 +11,8 @@ from sqlalchemy import Integer, delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from src.db.models import (
-    AiUsage, FantasyFormula, FantasyGame, FantasyInjury, FantasyPlayer, FantasyProjection, FantasyQuestion, FantasyWeek,
+    AiUsage, FantasyFormula, FantasyGame, FantasyInjury, FantasyPlayer, FantasyProjection, FantasyQuestion,
+    FantasyVenue, FantasyWeek,
 )
 from src.db.session import SessionLocal, init_db
 from src.fantasy import formula, sources
@@ -112,7 +113,7 @@ def save(db: Session, data: sources.Sources) -> None:
             results[scoring] = formula.run(weeks, games, players, scoring)
 
         print("--> Saving...", flush=True)
-        for model in (FantasyWeek, FantasyGame, FantasyInjury):
+        for model in (FantasyWeek, FantasyGame, FantasyInjury, FantasyVenue):
             db.execute(delete(model).where(model.season.in_(seasons)))
         for model in (FantasyPlayer, FantasyProjection, FantasyFormula):
             db.execute(delete(model))
@@ -120,6 +121,7 @@ def save(db: Session, data: sources.Sources) -> None:
         _insert(db, FantasyWeek, fresh_weeks)
         _insert(db, FantasyGame, data.games)
         _insert(db, FantasyInjury, injuries)
+        _insert(db, FantasyVenue, data.venues)
         for scoring, result in results.items():
             _insert(db, FantasyProjection, result.projections)
             db.add(FantasyFormula(scoring=scoring, accuracy=result.accuracy, updated_at=datetime.utcnow()))

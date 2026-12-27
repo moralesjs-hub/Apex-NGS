@@ -7,7 +7,8 @@ import pandas as pd
 import pytest
 
 from src.db.models import (
-    AiUsage, FantasyFormula, FantasyGame, FantasyInjury, FantasyPlayer, FantasyProjection, FantasyQuestion, FantasyWeek,
+    AiUsage, FantasyFormula, FantasyGame, FantasyInjury, FantasyPlayer, FantasyProjection, FantasyQuestion,
+    FantasyVenue, FantasyWeek,
 )
 from src.fantasy import formula, ingest
 from src.fantasy.sources import Sources
@@ -48,6 +49,17 @@ def test_reloading_replaces_rows_instead_of_adding_them(db):
     assert len(first["fantasy_weeks"]) == len(data.weeks)
     assert {row.scoring for row in db.query(FantasyProjection)} == {"ppr", "half", "standard"}
     assert db.query(FantasyFormula).count() == 3
+
+
+def test_venues_are_replaced_with_their_season(db):
+    data = league()
+    data.venues = pd.DataFrame([{"game_id": "g", "season": 2024, "stadium_id": "CIN00", "roof": None}])
+    for _ in range(2):
+        ingest.save(db, data)
+        assert [(row.game_id, row.stadium_id, row.roof) for row in db.query(FantasyVenue)] == [("g", "CIN00", None)]
+    data.venues = data.venues.iloc[:0]
+    ingest.save(db, data)
+    assert db.query(FantasyVenue).count() == 0
 
 
 def test_missing_values_are_saved_as_null(db):

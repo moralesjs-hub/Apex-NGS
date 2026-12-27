@@ -43,6 +43,7 @@ let lineup: (body: Record<string, unknown>) => Response;
 let history: () => Response;
 let loaded: boolean;
 let sleeper: (path: string) => Response;
+let weather: () => Response;
 const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/status") {
     return json({
@@ -54,6 +55,7 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/sleeper-ids") return json({ players: Object.fromEntries(all.map((p, i) => [String(i + 1), p.player_id])), others: { 50: "K", 51: "WR" } });
   if (url.startsWith("https://api.sleeper.app/v1")) return sleeper(url.slice(26));
   if (url === "/api/fantasy/lineup") return lineup(JSON.parse(String(init.body)));
+  if (url === "/api/fantasy/weather?week=16") return weather();
   if (url === "/api/fantasy/lineup/history") return history();
   return json({ detail: "Not in this test" }, 404);
 });
@@ -64,6 +66,7 @@ beforeEach(() => {
   loaded = true;
   lineup = (body) => json(makeLineup({ week: (body.week as number | null) ?? 16 }));
   history = () => json(makeHistory());
+  weather = () => json({ games: [] });
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
   window.localStorage.clear();
@@ -385,6 +388,21 @@ it("brings back the saved roster, scoring and league when an import is undone", 
   await waitFor(() => expect([url.get("roster"), url.get("scoring")]).toEqual(["10008", "ppr"]));
 });
 
+it("opens a Sleeper team in its league's scoring, whatever was chosen on another page", async () => {
+  await withTeam();
+  cleanup();
+  window.localStorage.setItem("apex-ngs.scoring", "ppr");
+  open();
+  await title();
+  await waitFor(() => expect(url.get("scoring")).toBe("half"));
+  expect(sent().at(-1).scoring).toBe("half");
+  cleanup();
+  // A choice in the address still counts.
+  open("?scoring=standard");
+  await title();
+  expect(sent().at(-1).scoring).toBe("standard");
+});
+
 it("puts starters whose games have begun in the link", async () => {
   lineup = (body) => {
     const { starters } = makeLineup();
@@ -461,6 +479,28 @@ it("takes back a change that replaced the saved roster with someone else's", asy
   await user.click(screen.getByRole("button", { name: "Undo" }));
   expect(saved()).toEqual({ roster: "10003.10006", slots: "1-2-2-1-1-0" });
   expect(url.get("roster")).toBe("10001.10005");
+});
+
+it("remembers who started, by week, for the visitor's own roster", async () => {
+  store(FULL);
+  const user = open();
+  await user.click(await screen.findByRole("button", { name: "I started Ja'Marr Chase" }));
+  await waitFor(() => expect(url.get("started")).toBe("10004"));
+  const week = screen.getByRole("combobox", { name: "Week" });
+  await user.selectOptions(week, "5");
+  await waitFor(() => expect(url.get("week")).toBe("5"));
+  expect(url.get("started")).toBeNull();
+  await user.selectOptions(week, "16");
+  await waitFor(() => expect(url.get("started")).toBe("10004"));
+  cleanup();
+  open();
+  await waitFor(() => expect(url.get("started")).toBe("10004"));
+  await waitFor(() => expect(sent().at(-1).started).toEqual([id(10004)]));
+  await user.click(await screen.findByRole("button", { name: "I started Ja'Marr Chase", pressed: true }));
+  cleanup();
+  open();
+  await title();
+  expect(url.get("started")).toBeNull();
 });
 
 it("removes one player for a double tap, and brings back that he has started", async () => {
@@ -637,4 +677,28 @@ it("explains an empty spot, a total and a call without a percentage", () => {
   expect(totalLabel(makeLineup({ total: 34.3, starters: [starters[0]!, { slot: "WR", player: player(10004, { actual: 12 }), locked: true, absent: false }] }))).toBe("points, scored so far and projected");
   expect(totalLabel(makeLineup({ total: 12, starters: [{ slot: "WR", player: player(10004, { actual: 12 }), locked: true, absent: false }] }))).toBe("points scored");
   expect(sureness({ label: null, chance: null, gap: 0.4 })).toBe("0.4 points apart.");
+});
+
+it("has a weather symbol for each player still to play, which says more when tapped", async () => {
+  weather = () => json({ games: [{ teams: ["DET", "MIN"], kind: "wind", text: "28°F, wind 18 mph, snow likely" }, { teams: ["CIN", "ATL"], kind: "fair", text: "50°F, wind 5 mph" }] });
+  const user = open(`?roster=${FULL}&week=16`);
+  await title();
+  const list = screen.getByRole("list", { name: "Starters" });
+  const symbol = await within(list).findByRole("button", { name: "Weather for Justin Jefferson" });
+  expect(screen.queryByText(/wind 18 mph/)).toBeNull();
+  // Chase has started already.
+  expect(screen.queryByRole("button", { name: "Weather for Ja'Marr Chase" })).toBeNull();
+  await user.click(symbol);
+  expect(symbol.getAttribute("aria-expanded")).toBe("true");
+  expect(within(list).getByText(/wind 18 mph, snow likely\. Wind like this has cost receivers and tight ends about 0\.7 points/)).toBeTruthy();
+  await user.click(symbol);
+  expect(screen.queryByText(/wind 18 mph/)).toBeNull();
+});
+
+it("has no weather symbols without an answer", async () => {
+  weather = () => json({ detail: "no" }, 500);
+  open(`?roster=${FULL}&week=16`);
+  await title();
+  expect(screen.queryByRole("button", { name: /^Weather for/ })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
