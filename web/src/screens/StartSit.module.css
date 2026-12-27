@@ -39,7 +39,7 @@
 .waiting .headline { color: var(--muted); }
 
 .pick { display: grid; gap: 22px; }
-.said { scroll-margin: 120px 0 24px; }
+.said { scroll-margin-bottom: 24px; }
 .verdict { margin-top: 12px; font-size: 18px; font-weight: 560; line-height: 1.35; text-wrap: pretty; }
 .fine { font-size: 13px; }
 .verdict + .fine { margin-top: 3px; }
@@ -100,10 +100,10 @@
 .ask { display: grid; gap: 14px; }
 .askHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
 .thread { display: grid; gap: 18px; padding: 0; list-style: none; }
-.thread li { display: grid; gap: 8px; justify-items: start; scroll-margin: 120px 0 24px; }
+.thread li { display: grid; gap: 8px; justify-items: start; scroll-margin-bottom: 24px; }
 .thread li > * { max-width: 100%; }
 .thread li + li { padding-top: 18px; border-top: 1px solid var(--line); }
-.thread h3 { overflow-wrap: anywhere; scroll-margin-top: 120px; }
+.thread h3 { overflow-wrap: anywhere; }
 .thread h3:focus { outline: none; }
 .thread [role="status"] { display: grid; gap: 10px; width: 100%; }
 .answer { white-space: pre-line; overflow-wrap: anywhere; }

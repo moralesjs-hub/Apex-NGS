@@ -61,3 +61,22 @@ it("names what it can't use", () => {
   });
   expect(read(" \n,,")).toEqual(nothing);
 });
+
+it("knows a double first name by its initial, and a K that isn't a kicker", () => {
+  expect(read("A. St. Brown WR DET").found).toEqual(["stb"]);
+  expect(read("K. Walker III RB KC").found).toEqual(["kw"]);
+});
+
+it("passes over buttons, column titles and injuries", () => {
+  expect(read("MOVE\nPlayer Note\nPROJ\n12th\n(Empty)\nJosh Allen (knee) Questionable\nDeVonta Smith 14.5 pts\nKyren Williams RB LA Sun 1:00PM"))
+    .toEqual({ ...nothing, found: ["allen", "ds", "ky"] });
+});
+
+it("reads the position and team below a name", () => {
+  expect(read("J. Allen\nQB - BUF\nJosh Allen\nQB\nDeVonta Smith")).toEqual({ ...nothing, found: ["allen", "ds"], read: ["allen"] });
+});
+
+it("doesn't join a position and an initial into a first name", () => {
+  const tee = [["Tee Higgins", "WR", "CIN"], ["Elijah Higgins", "TE", "ARI"]].map(([player_name, position, team]) => ({ player_id: player_name, player_name, position, team }) as FantasyPlayer);
+  expect(readPasted("TE E. Higgins ARI", tee).found.map((p) => p.player_id)).toEqual(["Elijah Higgins"]);
+});

@@ -33,7 +33,7 @@ it("says that the API can't be reached while offline, instead of waiting forever
   expect((retry as (n: number, e: Error) => boolean)(0, new ApiError("", 0))).toBe(true);
   client.setDefaultOptions({ ...client.getDefaultOptions(), queries: { ...client.getDefaultOptions().queries, retryDelay: 1 } });
   render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
-  expect(await screen.findByText("Can't reach the API.")).toBeTruthy();
+  expect(await screen.findByText("This site can't be reached. Check your connection.")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Write" }));
   expect(await screen.findByRole("button", { name: "Write failed" })).toBeTruthy();
 
@@ -46,7 +46,7 @@ it("loads what failed by itself once the connection is back", async () => {
   const client = createClient();
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 1 } });
   render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
-  await screen.findByText("Can't reach the API.");
+  await screen.findByText("This site can't be reached. Check your connection.");
   vi.stubGlobal("fetch", async () => Response.json("Answer"));
   onlineManager.setOnline(true);
   expect(await screen.findByText("Answer")).toBeTruthy();

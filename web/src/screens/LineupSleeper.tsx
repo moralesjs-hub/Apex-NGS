@@ -4,6 +4,7 @@ import type { Lineup } from "../lineup";
 import {
   describeLeague, findLeagues, findUser, gainOver, leagueLink, type Change, type SleeperLeague, type SleeperTeam, type SleeperUser, type Synced,
 } from "../sleeper";
+import { statusNote } from "./StartSitPick";
 import css from "./LineupSleeper.module.css";
 
 const sentence = (error: unknown) => (error instanceof Error ? error.message : "That didn't work. Try again.");
@@ -61,7 +62,7 @@ export function SleeperForm({ season, synced, first, onImport }: FormProps) {
   }
   return (
     <div className={css.form}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) void find(); else input.current?.focus(); }}>
+      <form onSubmit={(e) => { e.preventDefault(); input.current?.focus(); void find(); }}>
         <label htmlFor={id}>Your Sleeper username</label>
         <div className={css.ask}>
           <input
@@ -75,16 +76,23 @@ export function SleeperForm({ season, synced, first, onImport }: FormProps) {
             spellCheck={false}
             enterKeyHint="go"
             maxLength={60}
+            // Another name typed now would not be the one that is being looked up.
+            readOnly={busy !== null}
+            aria-invalid={error !== null || undefined}
+            aria-describedby={error ? `${id}-error` : undefined}
             value={name}
             onChange={(e) => { setName(e.target.value); setLeagues(null); setError(null); }}
           />
           <button type="submit" className={`button ${leagues ? "" : "primary"}`} aria-disabled={busy !== null || undefined}>{busy === "leagues" ? "Looking" : "Find my leagues"}</button>
         </div>
       </form>
-      {error && <p role="alert" className={css.error}>{error}</p>}
+      <p role="status" className="sr-only">
+        {busy === "leagues" ? "Looking for your leagues." : busy ? "Loading your team." : leagues && leagues.length > 1 ? `${leagues.length} leagues found. Choose one.` : ""}
+      </p>
+      {error && <p id={`${id}-error`} role="alert" className={css.error}>{error}</p>}
       {leagues && user && (leagues.length > 1 || error) && (
         <div role="group" aria-labelledby={`${id}-pick`} className={css.leagues}>
-          <p id={`${id}-pick`} role="status"><b>Which league?</b></p>
+          <p id={`${id}-pick`}><b>Which league?</b></p>
           {leagues.map((league) => (
             <button key={league.league_id} type="button" className={css.league} aria-disabled={busy !== null || undefined} onClick={() => void run(league.league_id, () => onImport(user, league))}>
               <span><b>{league.name}</b><span>{describeLeague(league)}</span></span>
@@ -117,7 +125,7 @@ export function SleeperBar({ synced, inSync, checking, error, onCheck, onEdit }:
         <p>
           <b>{synced.league.name}</b>
           <span>
-            <span role="status">{checking ? "Checking Sleeper" : inSync ? `From Sleeper, checked ${when}` : "You changed this roster here, so it isn't the one in Sleeper."}</span>{" "}
+            <span role="status">{checking ? "Checking Sleeper" : inSync ? `From Sleeper, checked ${when}` : "The roster or lineup spots here aren't the ones in Sleeper."}</span>{" "}
             {inSync && <button type="button" className={css.again} aria-disabled={checking || undefined} onClick={onCheck}>Check again</button>}
           </span>
         </p>
@@ -142,10 +150,12 @@ export function SleeperChanges({ lineup, team, changes }: ChangesProps) {
   const everyone = [...lineup.starters.flatMap((s) => s.player ?? []), ...lineup.bench];
   const find = (id: string) => everyone.find((p) => p.player_id === id)!;
   const gain = Math.round(gainOver(lineup, team) * 10) / 10;
+  if (team.league.apart) return <p className={css.apart}>{team.league.apart}</p>;
   if (changes.length === 0) {
     return (
       <div className={css.changes} data-done>
         <p><Tick /> <b>Your Sleeper lineup is already the best one.</b></p>
+        {team.unseen > 0 && <p className="muted">That leaves out {unseen(team.unseen)}, who {team.unseen === 1 ? "isn't" : "aren't"} in our data.</p>}
       </div>
     );
   }
@@ -153,13 +163,16 @@ export function SleeperChanges({ lineup, team, changes }: ChangesProps) {
     <section className={css.changes} aria-labelledby="changes-title">
       <h3 id="changes-title">
         {changes.length === 1 ? "1 change" : `${changes.length} changes`} to make in Sleeper
-        {gain > 0 && <span className={css.gain}>+{formatPoints(gain)} projected</span>}
+        {gain > 0 && team.unseen === 0 && <span className={css.gain}>+{formatPoints(gain)} projected</span>}
       </h3>
       <ul>
         {changes.map(({ start, bench }) => (
-          <li key={start}>
-            <Side word="Start" player={find(start)} />
-            {bench ? <Side word="Bench" player={find(bench)} /> : <p className="muted">An open spot, so nobody has to sit.</p>}
+          <li key={start ?? bench}>
+            {start ? <Side word="Start" player={find(start)} /> : <Side word="Bench" player={find(bench!)} />}
+            {!start ? <p className="muted">{statusNote(find(bench!)) ?? "Can't start"}. Nobody else on your roster fits, so look for a replacement.</p>
+              : bench ? <Side word="Bench" player={find(bench)} />
+              : <p className="muted">{team.unseen > 0 ? "Check who has this spot in Sleeper. It can be someone who isn't in our data." : "An open spot, so nobody has to sit."}</p>}
+            {start && team.reserve.includes(start) && <p className="muted">On injured reserve in Sleeper, so move {find(start).player_name} off it first.</p>}
           </li>
         ))}
       </ul>
@@ -168,6 +181,8 @@ export function SleeperChanges({ lineup, team, changes }: ChangesProps) {
     </section>
   );
 }
+
+const unseen = (n: number) => (n === 1 ? "one of your starters" : `${n} of your starters`);
 
 function Side({ word, player }: { word: "Start" | "Bench"; player: PickPlayer }) {
   return (

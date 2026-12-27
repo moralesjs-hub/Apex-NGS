@@ -147,7 +147,7 @@ it("shows starters, bench, empty spots and close calls", async () => {
   expect(within(screen.getByRole("list", { name: "Bench" })).getAllByRole("listitem")).toHaveLength(3);
   expect(screen.getByRole("heading", { name: "Start Justin Jefferson over Nico Collins at FLEX" })).toBeTruthy();
   expect(screen.getByText("Lean, 1.2 points apart. Picks like this have been right 60% of the time.")).toBeTruthy();
-  const link = new URL(screen.getByRole("link", { name: "Compare Justin Jefferson and Nico Collins in Start/Sit" }).getAttribute("href")!, "http://x");
+  const link = new URL(screen.getByRole("link", { name: "Compare them in Start/Sit: Justin Jefferson and Nico Collins" }).getAttribute("href")!, "http://x");
   expect(link.pathname).toBe("/start-sit");
   expect(Object.fromEntries(link.searchParams)).toEqual({ p: `${id(10005)},${id(10007)}`, week: "16", scoring: "ppr" });
 });
@@ -256,10 +256,11 @@ it("starts with nothing but the ways to add players", async () => {
 });
 
 it("adds the players in a screenshot and asks about unclear ones", async () => {
-  vi.mocked(readScreenshots).mockResolvedValueOnce({ found: [all[0]!, all[3]!], unclear: [{ text: "d smith", options: [all[7]!, all[6]!] }] });
+  vi.mocked(readScreenshots).mockResolvedValueOnce({ found: [all[0]!, all[3]!], unclear: [{ text: "d smith", options: [all[7]!, all[6]!] }], unread: 1 });
   const user = open("?roster=10001");
   await user.upload(await screen.findByLabelText("Screenshots of your team"), [picture(), picture()]);
   expect(await screen.findByText("Found 2 players.")).toBeTruthy();
+  expect(screen.getByText(/One file couldn't be opened/)).toBeTruthy();
   expect(vi.mocked(readScreenshots).mock.lastCall![0]).toHaveLength(2);
   await waitFor(() => expect(url.get("roster")).toBe("10001.10004"));
   await user.click(within(screen.getByRole("group", { name: 'Which player is "d smith"?' })).getByRole("button", { name: /DeVonta Smith/ }));
@@ -269,13 +270,13 @@ it("adds the players in a screenshot and asks about unclear ones", async () => {
 
 it("says when a screenshot has no players or can't be read", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.mocked(readScreenshots).mockResolvedValueOnce({ found: [], unclear: [] }).mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(readScreenshots).mockResolvedValueOnce({ found: [], unclear: [], unread: 0 }).mockRejectedValueOnce(new Error("offline"));
   const user = open();
   const input = await screen.findByLabelText("Screenshots of your team");
   await user.upload(input, picture());
   expect(await screen.findByText(/^No players were found/)).toBeTruthy();
   await user.upload(input, picture());
-  expect(await screen.findByText(/^That picture couldn't be read/)).toBeTruthy();
+  expect(await screen.findByText(/^That didn't work/)).toBeTruthy();
   expect(url.get("roster")).toBeNull();
 });
 
@@ -341,7 +342,7 @@ it("keeps the Sleeper team fresh, but not over a roster that was changed here", 
   await waitFor(() => expect(url.get("roster")).toBe("10001.10007.10002.10004.10005.10003"));
 
   await user.click(screen.getByRole("button", { name: "Remove Chase Brown" }));
-  expect(await screen.findByText(/^You changed this roster here/)).toBeTruthy();
+  expect(await screen.findByText(/^The roster or lineup spots here aren't/)).toBeTruthy();
   expect(screen.queryByText(/in Sleeper$/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Use my Sleeper team" }));
   await waitFor(() => expect(url.get("roster")).toContain("10003"));
@@ -350,6 +351,127 @@ it("keeps the Sleeper team fresh, but not over a roster that was changed here", 
   await user.click(await screen.findByRole("button", { name: "Check again" }));
   expect((await screen.findByRole("alert")).textContent).toMatch(/^Sleeper can't be reached/);
   await title();
+});
+
+const HOME = "10001.10007.10002.10004.10005";
+/** The only league, imported. */
+async function withTeam(team: Record<string, unknown> = TEAM, search = "") {
+  sleeper = onSleeper([league("L1", "Office")], team);
+  const user = open(search);
+  await enter(user, "jaden");
+  await waitFor(() => expect(url.get("roster")).toMatch(/^10001\./));
+  await screen.findByText(/^From Sleeper, checked/);
+  return user;
+}
+
+it("only gives Sleeper advice for the lineup spots of the league", async () => {
+  const user = await withTeam();
+  await screen.findByRole("region", { name: /to make in Sleeper/ });
+  await user.click(screen.getByRole("button", { name: /^Lineup spots/ }));
+  await user.click(screen.getByRole("button", { name: "More Superflex spots" }));
+  expect(await screen.findByText(/^The roster or lineup spots here aren't/)).toBeTruthy();
+  expect(screen.queryByRole("region", { name: /to make in Sleeper/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Use my Sleeper team" }));
+  await waitFor(() => expect(url.get("slots")).toBe("1-1-1-0-1-0"));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: /^Your best lineup/ })));
+});
+
+it("brings back the saved roster, scoring and league when an import is undone", async () => {
+  store("10003.10006", "1-1-1-1-1-0");
+  // A friend's link is on screen, which must not end up as the saved roster.
+  const user = await withTeam(TEAM, "?roster=10008&scoring=ppr");
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(saved()).toEqual({ roster: "10003.10006", slots: "1-1-1-1-1-0" });
+  await waitFor(() => expect([url.get("roster"), url.get("scoring")]).toEqual(["10008", "ppr"]));
+});
+
+it("puts starters whose games have begun in the link", async () => {
+  lineup = (body) => {
+    const { starters } = makeLineup();
+    return json(makeLineup({ week: (body.week as number | null) ?? 16, starters: [{ ...starters[0]!, locked: (body.started as string[]).includes(id(10001)) }, ...starters.slice(1)] }));
+  };
+  await withTeam();
+  await waitFor(() => expect(url.get("started")).toBe("10001"));
+});
+
+it("says when a Sleeper starter isn't in the data, can't be replaced or is on injured reserve", async () => {
+  // 51 is a receiver without games, and Robinson is ruled out.
+  await withTeam({ players: ["1", "7", "2", "5", "51"], starters: ["1", "2", "51"], reserve: ["5"] });
+  const list = await screen.findByRole("region", { name: "1 change to make in Sleeper" });
+  expect(list.textContent).toMatch(/Start.*Jefferson.*Bench.*Robinson.*On injured reserve in Sleeper, so move Justin Jefferson off it first/);
+  expect(list.textContent).not.toContain("projected");
+});
+
+it("doesn't call a lineup the best one when a starter can't play", async () => {
+  await withTeam({ players: ["1", "7", "2", "5"], starters: ["1", "5", "2"] });
+  const list = await screen.findByRole("region", { name: "1 change to make in Sleeper" });
+  expect(list.textContent).toMatch(/Bench.*Bijan Robinson.*Ruled out \(knee\)\. Nobody else on your roster fits/);
+});
+
+it("doesn't compare a best ball league", async () => {
+  sleeper = onSleeper([{ ...league("L1", "Office"), settings: { best_ball: 1 } }], TEAM);
+  await enter(open(), "jaden");
+  expect(await screen.findByText(/^This is a best ball league/)).toBeTruthy();
+  expect(screen.queryByText(/to make in Sleeper/)).toBeNull();
+});
+
+it("asks for the league again in a new season", async () => {
+  await withTeam();
+  cleanup();
+  const kept = JSON.parse(window.localStorage.getItem("apex-ngs.sleeper")!) as object;
+  window.localStorage.setItem("apex-ngs.sleeper", JSON.stringify({ ...kept, season: 2025 }));
+  open();
+  await title();
+  expect(screen.queryByText(/From Sleeper/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Get my team from Sleeper" })).toBeTruthy();
+});
+
+it("leaves a saved roster alone when an old link to the Sleeper team is refreshed", async () => {
+  await withTeam();
+  cleanup();
+  const kept = JSON.parse(window.localStorage.getItem("apex-ngs.sleeper")!) as object;
+  window.localStorage.setItem("apex-ngs.sleeper", JSON.stringify({ ...kept, at: 0 }));
+  store("10003.10006");
+  sleeper = onSleeper([], { ...TEAM, players: [...TEAM.players, "3"] });
+  fetchMock.mockClear();
+  open(`?roster=${HOME}&slots=1-1-1-0-1-0`);
+  await title();
+  await waitFor(() => expect(fetchMock.mock.calls.some(([to]) => to.endsWith("/rosters"))).toBe(true));
+  await act(() => new Promise((done) => { setTimeout(done, 50); }));
+  expect(saved()).toEqual({ roster: "10003.10006", slots: "1-2-2-1-1-0" });
+  expect(url.get("roster")).toBe(HOME);
+});
+
+it("follows a Sleeper team that another tab has read", async () => {
+  await withTeam();
+  const kept = JSON.parse(window.localStorage.getItem("apex-ngs.sleeper")!) as object;
+  window.localStorage.setItem("apex-ngs.sleeper", JSON.stringify({ ...kept, roster: `${HOME}.10003` }));
+  store(`${HOME}.10003`, "1-1-1-0-1-0");
+  act(() => { window.dispatchEvent(new Event("storage")); });
+  await waitFor(() => expect(url.get("roster")).toBe(`${HOME}.10003`));
+  expect(await screen.findByText(/^From Sleeper, checked/)).toBeTruthy();
+});
+
+it("takes back a change that replaced the saved roster with someone else's", async () => {
+  store("10003.10006");
+  const user = open("?roster=10001.10005");
+  await user.click(await screen.findByRole("combobox", { name: "Add a player" }));
+  await user.keyboard("smith{Enter}");
+  await waitFor(() => expect(saved()).toEqual({ roster: "10001.10005.10008", slots: "1-2-2-1-1-0" }));
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(saved()).toEqual({ roster: "10003.10006", slots: "1-2-2-1-1-0" });
+  expect(url.get("roster")).toBe("10001.10005");
+});
+
+it("removes one player for a double tap, and brings back that he has started", async () => {
+  const user = open(`?roster=${FULL}&week=16&scoring=ppr&started=10001`);
+  await user.click(await screen.findByRole("button", { name: "Remove Josh Allen" }));
+  await user.click(screen.getByRole("button", { name: "Remove Bijan Robinson" }));
+  expect(url.get("roster")).toBe("10002.10003.10004.10005.10006.10007.10008");
+  expect(url.get("started")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(url.get("roster")).toBe(FULL);
+  expect(url.get("started")).toBe("10001");
 });
 
 it("grades itself on the roster, in a chart and a table", async () => {
@@ -383,7 +505,7 @@ it("keeps the lineup when the report card fails, and tries again", async () => {
 it("offers another try when the API can't be reached, and not when the roster is the problem", async () => {
   lineup = () => { throw new TypeError("offline"); };
   const user = open("?roster=10001.10005");
-  expect(await screen.findByText("Can't reach the API.")).toBeTruthy();
+  expect(await screen.findByText("This site can't be reached. Check your connection.")).toBeTruthy();
   lineup = () => json(makeLineup());
   await user.click(screen.getByRole("button", { name: "Try again" }));
   await title();
@@ -473,7 +595,7 @@ it("links to Start/Sit only when that gives the same answer", async () => {
   lineup = () => json(makeLineup({ calls: makeLineup().calls.map((call) => ({ ...call, comparable: false })) }));
   open(`?roster=${FULL}`);
   await screen.findByRole("heading", { name: /^Start Justin Jefferson over/ });
-  expect(screen.queryByRole("link", { name: /in Start\/Sit$/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Compare them/ })).toBeNull();
 });
 
 it("shows zero for a locked player who didn't play, as in the total", async () => {

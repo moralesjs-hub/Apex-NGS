@@ -11,6 +11,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.api import limits
 from src.db.models import FantasyFormula, FantasyPlayer
@@ -83,6 +84,10 @@ class PlainErrorRoute(APIRoute):
                 status, detail = 503, NOT_LOADED
             except picks.UnknownPlayer:
                 status, detail = 404, UNKNOWN_PLAYER
+            except StarletteHTTPException as error:
+                if error.status_code != 400 or error.detail != "There was an error parsing the body":
+                    raise
+                status, detail = 400, "Something in that request wasn't filled in correctly."
             return JSONResponse(status_code=status, content={"detail": detail})
 
         return handler
@@ -228,6 +233,7 @@ def get_sleeper_ids(response: Response, db: Session = Depends(get_db), now: date
     """For reading a team from Sleeper: our id for each player we cover, and the position of everyone else."""
     season, _ = picks.current_week(db, now)
     covered = set(db.scalars(select(FantasyPlayer.player_id).where(FantasyPlayer.last_season >= season - 1)))
+    db.rollback()  # gives the connection back, because a download can take seconds
     try:
         people = sleeper.people(season)
     except sleeper.Unavailable as error:

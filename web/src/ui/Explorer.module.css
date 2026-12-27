@@ -19,7 +19,7 @@
 .stage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--gap); align-items: start; }
 .chart { display: grid; gap: 12px; }
 .notes { display: grid; gap: 4px; color: var(--muted); font-size: 13px; max-width: 90ch; }
-.player { display: grid; gap: 20px; scroll-margin-top: 80px; }
+.player { display: grid; gap: 20px; }
 .team { color: var(--muted); font-weight: 400; font-stretch: 100%; font-size: 15px; }
 .standing { color: var(--muted); font-size: 14px; margin-top: 2px; }
 
@@ -31,7 +31,6 @@
 }
 @media (max-width: 900px) {
   .stage { grid-template-columns: minmax(0, 1fr); }
-  .player { scroll-margin-top: 124px; }
 }
 @media (max-width: 760px) {
   .leaders { display: grid; }

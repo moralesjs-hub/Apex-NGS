@@ -41,6 +41,7 @@
 .worth { font-variant-numeric: tabular-nums; }
 .changes > a { justify-self: start; }
 .changes > .muted, .changes > p:last-child { font-size: 14px; }
+.apart { padding: 2px 0 2px 12px; border-left: 3px solid var(--muted); max-width: 70ch; }
 .changes[data-done] svg { vertical-align: -2px; color: var(--offense-bright); }
 @keyframes in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .changes { animation: none; } }

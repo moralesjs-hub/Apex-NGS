@@ -1,5 +1,5 @@
 import type { FantasyPlayer } from "./fantasy";
-import { isSuffix, MAX_OPTIONS, POSITION, TEAM_ALIASES, wordsOf, type Unclear } from "./rosterText";
+import { isSuffix, lastName, MAX_OPTIONS, POSITION, TEAM_ALIASES, wordsOf, type Unclear } from "./rosterText";
 
 export interface ReadRoster { found: FantasyPlayer[]; unclear: Unclear[] }
 
@@ -30,7 +30,7 @@ function near(a: string, b: string, most: number): boolean {
 export function readScreen(text: string, players: FantasyPlayer[]): ReadRoster {
   const known: Known[] = players.map((player) => {
     const words = wordsOf(player.player_name).filter((w, i) => i === 0 || !isSuffix(w));
-    return { player, full: alike(words.join("")), short: alike(words[0]![0]! + words.slice(1).join("")) };
+    return { player, full: alike(words.join("")), short: alike(words[0]![0]! + lastName(player.player_name)) };
   });
   const teams = new Map<string, string>(Object.entries(TEAM_ALIASES));
   for (const { team } of players) if (team) teams.set(team.toLowerCase(), team);
@@ -65,6 +65,8 @@ export function readScreen(text: string, players: FantasyPlayer[]): ReadRoster {
         const span = words.slice(at, at + size);
         if (span.length < size || span.at(-1)!.line - span[0]!.line !== lines - 1) continue;
         if (span.some((_, i) => taken.has(at + i))) continue;
+        // "TE E. Higgins" isn't Tee Higgins.
+        if (size > 1 && POSITION[span[0]!.text]) continue;
         const around = () => beside(at, at + size);
         const options = match(alike(span.map((w) => w.text).join("")), size, around);
         if (options.length === 0) continue;
@@ -81,7 +83,12 @@ export function readScreen(text: string, players: FantasyPlayer[]): ReadRoster {
   // The surest first, so that a guess never takes the words of a name that is there in full.
   pass((joined) => known.filter((k) => k.full === joined));
   pass((joined) => known.filter((k) => k.full === joined), 2);
-  pass((joined) => (joined.length < 8 ? [] : known.filter((k) => near(k.full, joined, joined.length < 12 ? 1 : 2))));
+  pass((joined, _, around) => {
+    // "C. Williams" is one letter from C.J. Williams, but it is an initial and a last name, which come next.
+    if (joined.length < 8 || known.some((k) => k.short === joined)) return [];
+    const { position } = around();
+    return known.filter((k) => (!position || k.player.position === position) && near(k.full, joined, joined.length < 12 ? 1 : 2));
+  });
   pass((joined, count, around) => {
     if (joined.length < 4) return [];
     const { team, position } = around();

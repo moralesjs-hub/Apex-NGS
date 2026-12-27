@@ -171,9 +171,8 @@ export function LineupCalls({ lineup, scoring }: { lineup: Lineup; scoring: Scor
               <ScreenLink
                 path="/start-sit"
                 extra={{ p: `${call.start},${call.over}`, week: String(lineup.week), scoring }}
-                aria-label={`Compare ${start.player_name} and ${over.player_name} in Start/Sit`}
               >
-                Compare them in Start/Sit
+                Compare them in Start/Sit<span className="sr-only">: {start.player_name} and {over.player_name}</span>
               </ScreenLink>
             )}
             </details>

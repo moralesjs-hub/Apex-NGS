@@ -17,6 +17,8 @@ const SUFFIX = /^(jr|sr|ii|iii|iv|v)$/;
 export const POSITION: Record<string, string> = { qb: "QB", rb: "RB", hb: "RB", fb: "RB", wr: "WR", te: "TE" };
 /** Lineup spots, positions and statuses that sites print beside a name. */
 const SPOT = /^(qb|rb|hb|fb|wr|te|flex|flx|superflex|super|sflex|sf|op|util|bench|bn|be|ir|res|taxi|starters?|roster)\d?$/;
+/** Column titles, buttons and injuries. */
+const NOISE = /^(move|player|notes?|news|proj|projected|pts|points|score|opp|opponent|status|action|add|drop|trade|empty|rank|avg|\d+(st|nd|rd|th)|\d+(am|pm)|knee|ankle|hamstring|shoulder|concussion|groin|calf|foot|toe|hip|back|quad|ribs?|wrist|hand|finger|elbow|illness|personal)$/;
 const STATUS = /^(q|d|o|p|out|gtd|ir|pup|sus|dtd|questionable|doubtful|probable|bye|active|na|\d+)$/;
 /** The opponent and the time of the game. */
 const GAME = /^(vs|at|sun|mon|tue|wed|thu|fri|sat|am|pm|et)$/;
@@ -43,6 +45,8 @@ export const wordsOf = (text: string) =>
     .filter(Boolean);
 
 export const isSuffix = (word: string) => SUFFIX.test(word);
+/** Everything after the first name, without spaces. "Amon-Ra" is one first name. */
+export const lastName = (name: string) => wordsOf(name.trim().split(/\s+/).slice(1).join(" ")).filter((w) => !isSuffix(w)).join("");
 const nameKey = (words: string[]) => words.filter((w, i) => i === 0 || !isSuffix(w)).join("");
 const suffixOf = (words: string[]) => words.slice(1).find(isSuffix);
 
@@ -53,7 +57,7 @@ export function readPasted(text: string, players: FantasyPlayer[]): PastedRoster
   const known: Known[] = players.map((player) => {
     const words = wordsOf(player.player_name);
     const plain = words.filter((w, i) => i === 0 || !isSuffix(w));
-    return { player, key: plain.join(""), suffix: suffixOf(words), initial: plain[0]?.[0] ?? "", last: plain.slice(1).join("") };
+    return { player, key: plain.join(""), suffix: suffixOf(words), initial: plain[0]?.[0] ?? "", last: lastName(player.player_name) };
   });
   const named = (words: string[]) => known.filter((k) => k.key === nameKey(words));
   const teams = new Map<string, string>(Object.entries(TEAM_ALIASES));
@@ -62,7 +66,7 @@ export function readPasted(text: string, players: FantasyPlayer[]): PastedRoster
   interface Entry { text: string; words: string[]; team?: string; position?: string; uncovered: boolean }
   const entries: Entry[] = [];
   const before = (word: string) => teams.has(word) || SPOT.test(word) || UNCOVERED.test(word) || /^\d+$/.test(word);
-  const after = (word: string) => before(word) || STATUS.test(word) || GAME.test(word);
+  const after = (word: string) => before(word) || STATUS.test(word) || GAME.test(word) || NOISE.test(word);
   /** Learns from the word at `at`. The team after "vs" or "at" is the opponent, and so is the second of two teams. */
   const note = (entry: Entry, words: string[], at: number, first = false) => {
     const word = words[at]!;
@@ -72,14 +76,19 @@ export function readPasted(text: string, players: FantasyPlayer[]): PastedRoster
     if (UNCOVERED.test(word)) entry.uncovered = true;
   };
 
+  let above: Entry | undefined;
   for (const line of text.split(/[\n\r;]+/)) {
     let current: Entry | undefined;
+    const all = wordsOf(line);
+    // "QB - BUF" on its own line belongs to the name above it.
+    if (above && !above.team && all.every(after) && all.some((w) => teams.has(w)) && all.some((w) => POSITION[w])) current = above;
     for (const part of line.split(/[,\t]+/)) {
       const words = wordsOf(part);
       if (words.length === 0) continue;
       if (!words.every((w) => after(w) || isSuffix(w))) {
         current = { text: part.trim(), words, uncovered: false };
         entries.push(current);
+        above = current;
       } else if (current) {
         // A comma can also stand between a name and his team, so this belongs to the name before it.
         for (const at of words.keys()) note(current, words, at);
@@ -96,6 +105,11 @@ export function readPasted(text: string, players: FantasyPlayer[]): PastedRoster
   const count = (words: string[]) => words.filter((w) => !isSuffix(w)).length;
   for (const entry of entries) {
     let words = entry.words;
+    // "TE E. Higgins" isn't Tee Higgins.
+    if (POSITION[words[0]!] && words[1]?.length === 1 && words.length > 2) {
+      note(entry, words, 0);
+      words = words.slice(1);
+    }
     let hits = named(words);
     while (hits.length === 0 && words.length > 1 && after(words.at(-1)!)) {
       note(entry, words, words.length - 1, true);
@@ -103,7 +117,8 @@ export function readPasted(text: string, players: FantasyPlayer[]): PastedRoster
       hits = named(words);
     }
     // The K of "K Williams" is his initial, not a kicker's spot.
-    while (hits.length === 0 && count(words) > (words[0] === "k" ? 2 : 1) && before(words[0]!)) {
+    const isShort = (list: string[]) => known.some((k) => k.initial === list[0] && k.last === nameKey(list.slice(1)));
+    while (hits.length === 0 && count(words) > (words[0] === "k" ? 2 : 1) && before(words[0]!) && !isShort(words)) {
       note(entry, words, 0);
       words = words.slice(1);
       hits = named(words);

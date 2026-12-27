@@ -1,17 +1,17 @@
 import { type ReactNode, startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { ApiError } from "../api";
-import { readScoring, rememberScoring, useFantasyPlayers, useFantasyStatus } from "../fantasy";
+import { readScoring, rememberScoring, useFantasyPlayers, useFantasyStatus, type Scoring } from "../fantasy";
 import {
   countPlayers, describeSlots, exampleRoster, MAX_ROSTER, readRoster, readSaved, readSlots, readStored, sameRoster, save, slotInfo,
   slotsParam, spotsFilled, SLOTS, useLineup, useLineupHistory, USUAL_SLOTS, writeRoster, writeSlots, type Saved,
 } from "../lineup";
-import { changesFor, loadTeam, readSynced, saveSynced, type SleeperLeague, type SleeperUser, type Synced } from "../sleeper";
+import { changesFor, loadTeam, readSynced, saveSynced, storedSynced, type SleeperLeague, type SleeperTeam, type SleeperUser, type Synced } from "../sleeper";
 import { useAddressNow, useUrlState } from "../state";
 import { Message } from "../ui/Message";
 import { LineupHistoryCard } from "./LineupHistory";
 import { LineupCalls, LineupResult } from "./LineupResult";
-import { LineupRoster, LineupSpots, useWide } from "./LineupRoster";
+import { LineupRoster, LineupSpots, UndoLine, useWide } from "./LineupRoster";
 import { SleeperBar, SleeperChanges, SleeperForm } from "./LineupSleeper";
 import { askedFor, DataFooter, isStatus, NotLoaded, Settings, WeekNotice } from "./StartSitShared";
 import css from "./Lineup.module.css";
@@ -23,6 +23,16 @@ const MOST = 2 / 3;
 const RECHECK_AFTER = 45_000;
 
 interface State extends Saved { started: string[] }
+interface Undo {
+  text: string;
+  run: () => void;
+  /** Also shown while the roster is closed, because the whole roster was replaced. */
+  whole?: boolean;
+}
+
+const sameSpots = (a: Saved["slots"], b: Saved["slots"]) => writeSlots(a) === writeSlots(b);
+/** Whether this is the Sleeper team as it was last read, in the lineup spots of its league. */
+const isTeam = (shown: Saved, team: Synced) => sameRoster(shown.roster, team.roster) && sameSpots(shown.slots, team.league.slots);
 
 /** The URL wins. Without a roster there, the visitor gets his own back. */
 function readState(get: (key: string) => string | null, saved: Saved): State & { linked: string[] } {
@@ -38,19 +48,26 @@ function readState(get: (key: string) => string | null, saved: Saved): State & {
 
 export function Lineup() {
   const { get, set } = useUrlState();
+  // The address is ahead of the screen for a moment after each change. The next change must build on the address,
+  // or the first of two players added quickly would be lost.
+  const addressNow = useAddressNow();
+  const { pathname, search } = useLocation();
   const status = useFantasyStatus();
   const players = useFantasyPlayers();
 
   const [saved, setSaved] = useState(readSaved);
   const { linked, roster, slots, started: marked } = readState(get, saved);
-  const [synced, setSynced] = useState(readSynced);
+  const [team, setTeam] = useState(readSynced);
+  // Last year's league has another id this year, so it has to be chosen again.
+  const synced = team && (status.data?.season ?? team.season) === team.season ? team : null;
   const scoring = readScoring(get("scoring"));
   const { week, askedWeek, unknown } = askedFor(get("week"), status.data);
 
-  /** Once the visitor changes the roster here, it is no longer the one in Sleeper. */
-  const inSync = synced !== null && sameRoster(roster, synced.roster);
+  /** Once the visitor changes the roster or the spots here, it is no longer the team in Sleeper. */
+  const inSync = synced !== null && isTeam({ roster, slots }, synced);
   // Sleeper's starters are for its current week. Those whose games have begun are then locked without asking.
-  const started = inSync && synced.week === (week ?? status.data?.week) ? synced.starters : marked;
+  const known = inSync && synced.week === (week ?? status.data?.week);
+  const started = known ? synced.starters : marked;
 
   const lineup = useLineup(roster, slots, started, week, scoring);
   const fresh = lineup.data && !lineup.isPlaceholderData ? lineup.data : null;
@@ -65,8 +82,13 @@ export function Lineup() {
   const pinRoster = linked.length === 0 && roster.length > 0;
   const pinWeek = fresh && askedWeek === null ? fresh.week : null;
   const pinScoring = fresh !== null && get("scoring") !== scoring;
+  const locked = known && fresh ? fresh.starters.flatMap((s) => (s.locked && s.player ? s.player.player_id : [])) : marked;
+  const pinStarted = !sameRoster(locked, marked);
   useEffect(() => {
+    // A change is on its way to the screen, and this must not write over it.
+    if (addressNow().search !== search) return;
     if (pinRoster) set({ roster: writeRoster(roster), slots: slotsParam(slots) });
+    else if (pinStarted) set({ started: writeRoster(locked) });
     else if (roster.length > 0 && (pinWeek !== null || pinScoring)) set({ scoring, ...(pinWeek !== null && { week: pinWeek }) });
   });
 
@@ -76,12 +98,15 @@ export function Lineup() {
   const rosterOpen = wide || editing || roster.length === 0;
   const [turnTo, setTurnTo] = useState<"lineup" | "roster" | null>(null);
   useEffect(() => {
-    if (turnTo === null) return;
-    // The lineup of a new roster takes a moment to load.
+    if (turnTo !== null && !wide) window.scrollTo({ top: 0 });
+  }, [turnTo, wide]);
+  useEffect(() => {
+    if (turnTo === null || addressNow().search !== search) return;
+    // The lineup of a new roster takes a moment to load. Until then the last one is there, but can't be used.
     const title = document.getElementById(`${turnTo}-title`);
-    if (!title) return;
-    title.focus({ preventScroll: true });
-    if (!wide) window.scrollTo({ top: 0 });
+    const waiting = !title || title.closest("[inert]") !== null;
+    if (waiting && !lineup.isError) return;
+    if (!waiting) title.focus({ preventScroll: true });
     setTurnTo(null);
   });
   function editRoster() {
@@ -94,18 +119,31 @@ export function Lineup() {
   }
 
   const [said, setSaid] = useState("");
-  const [undo, setUndo] = useState<{ text: string; run: () => void } | null>(null);
+  const [undo, setUndo] = useState<Undo | null>(null);
 
-  // The address is ahead of the screen for a moment after each change. The next change must build on the address,
-  // or the first of two players added quickly would be lost.
-  const addressNow = useAddressNow();
-  const { pathname } = useLocation();
   const savedNow = useRef(saved);
   const [storedFirst] = useState(readStored);
   const stored = useRef(storedFirst);
+  const [teamFirst] = useState(storedSynced);
+  const storedTeam = useRef(teamFirst);
+  /** False once the visitor has gone to another page, where a late answer must not change anything. */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
+  const stillHere = () => here.current && addressNow().pathname === pathname;
 
   /** Takes over what another tab has saved, also on screen when that shows the saved roster. */
   function catchUp() {
+    let league: SleeperLeague | null = null;
+    const latestTeam = storedSynced();
+    if (latestTeam !== null && latestTeam !== storedTeam.current) {
+      storedTeam.current = latestTeam;
+      const other = readSynced();
+      if (other) startTransition(() => setTeam(other));
+      if (other && other.league.league_id !== synced?.league.league_id) league = other.league;
+    }
     const latest = readStored();
     if (latest === null || latest === stored.current) return;
     stored.current = latest;
@@ -117,7 +155,8 @@ export function Lineup() {
     const params = new URLSearchParams(address.search);
     const shown = readState((key) => params.get(key), before);
     if (sameRoster(shown.roster, before.roster)) {
-      show({ ...shown, roster: own.roster, slots: writeSlots(shown.slots) === writeSlots(before.slots) ? own.slots : shown.slots });
+      show({ ...shown, roster: own.roster, slots: sameSpots(shown.slots, before.slots) ? own.slots : shown.slots });
+      if (league) set({ scoring: league.scoring });
     }
   }
   const onStorage = useEffectEvent(catchUp);
@@ -153,15 +192,21 @@ export function Lineup() {
     show(next);
   }
 
+  const weekNow = () => new URLSearchParams(addressNow().search).get("week");
+
   function changeRoster(update: (roster: string[]) => string[], text: string, undoText?: string) {
     const before = now();
     const savedBefore = savedNow.current;
+    const weekBefore = weekNow();
     const next = [...new Set(update(before.roster))].slice(0, MAX_ROSTER);
+    const wasOwn = sameRoster(before.roster, savedBefore.roster);
     change({ ...before, roster: next });
     setEditing(true);
     setSaid(`${text} ${countPlayers(next.length)} on the roster.`);
-    setUndo(undoText ? {
-      text: undoText,
+    // Without an undo, the saved roster would be lost to someone else's.
+    const offer = undoText ?? (!wasOwn && savedBefore.roster.length > 0 ? "This roster has replaced your saved one." : undefined);
+    setUndo(offer ? {
+      text: offer,
       run: () => {
         // Only this change is taken back. Players added since, spots and who has started stay as they are.
         const current = now();
@@ -170,12 +215,30 @@ export function Lineup() {
         const lost = before.roster.filter((id) => !next.includes(id));
         const back = [...before.roster.filter((id) => rest.includes(id) || lost.includes(id)), ...rest.filter((id) => !before.roster.includes(id))]
           .slice(0, MAX_ROSTER);
-        const wasOwn = sameRoster(before.roster, savedBefore.roster);
+        // Who has started is about one week.
+        const again = weekNow() === weekBefore ? before.started.filter((id) => lost.includes(id)) : [];
+        const marks = [...new Set([...current.started, ...again])];
         // Someone else's roster goes back to being that, unless another tab has saved something new.
         keep(!wasOwn && sameRoster(savedNow.current.roster, next) ? savedBefore : { roster: back, slots: current.slots });
-        show({ ...current, roster: back });
+        show({ ...current, roster: back, started: marks });
         setUndo(null);
         setSaid(`Undone. ${countPlayers(back.length)} on the roster.`);
+      },
+    } : null);
+  }
+
+  function changeSpots(before: State, slots: Saved["slots"]) {
+    const savedBefore = savedNow.current;
+    const replaces = savedBefore.roster.length > 0 && !sameRoster(before.roster, savedBefore.roster);
+    change({ ...before, slots });
+    setUndo(replaces ? {
+      text: "This roster has replaced your saved one.",
+      run: () => {
+        now();
+        if (sameRoster(savedNow.current.roster, before.roster)) keep(savedBefore);
+        show(before);
+        setUndo(null);
+        setSaid("Undone.");
       },
     } : null);
   }
@@ -194,61 +257,89 @@ export function Lineup() {
   }
 
   function applyTeam(next: Synced) {
-    setSynced(next);
+    setTeam(next);
     saveSynced(next);
+    storedTeam.current = storedSynced();
+  }
+
+  /** Puts a Sleeper team on screen with the spots and scoring of its league, in place of whatever is there. */
+  function putTeam(next: Synced, text: string) {
+    const before = now();
+    const savedBefore = savedNow.current;
+    const teamBefore = team;
+    const scoringBefore: Scoring = scoring;
+    applyTeam(next);
+    change({ roster: next.roster, slots: next.league.slots, started: [] });
+    rememberScoring(next.league.scoring);
+    set({ scoring: next.league.scoring, week: null });
+    setUndo(before.roster.length > 0 && !isTeam(before, next) ? {
+      text,
+      whole: true,
+      run: () => {
+        if (teamBefore) applyTeam(teamBefore);
+        // Unless another tab has saved something new.
+        now();
+        if (sameRoster(savedNow.current.roster, next.roster)) keep(savedBefore);
+        show(before);
+        rememberScoring(scoringBefore);
+        set({ scoring: scoringBefore });
+        setUndo(null);
+        setSaid("Your earlier roster is back.");
+        setTurnTo(before.roster.length > 0 && !editing && !wide ? "lineup" : null);
+      },
+    } : null);
+    setSaid(`${countPlayers(next.roster.length)} loaded from ${next.league.name}.`);
+    finishRoster();
   }
 
   /** Loads a team the visitor has chosen, with the spots and scoring of its league. */
   async function importTeam(user: SleeperUser, league: SleeperLeague) {
-    const team = await loadTeam(user, league);
-    const before = now();
-    applyTeam({ ...team, user, league, at: Date.now() });
-    change({ roster: team.roster, slots: league.slots, started: [] });
-    rememberScoring(league.scoring);
-    set({ scoring: league.scoring, week: null });
-    setUndo(before.roster.length > 0 && !sameRoster(before.roster, team.roster) ? {
-      text: `Replaced your roster with ${league.name}.`,
-      run: () => { change(before); setUndo(null); setSaid("Your earlier roster is back."); },
-    } : null);
-    setSaid(`${countPlayers(team.roster.length)} loaded from ${league.name}.`);
-    finishRoster();
+    const season = status.data!.season!;
+    const loaded = await loadTeam(user, league);
+    if (stillHere()) onLoaded({ ...loaded, user, league, season, at: Date.now() });
   }
+  const onLoaded = useEffectEvent((next: Synced) => putTeam(next, `Replaced your roster with ${next.league.name}.`));
 
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const checkingNow = useRef(false);
-  /** Reads the same team again. Without being asked, it never replaces a roster that was changed here. */
-  async function checkSleeper(asked: boolean) {
+  /** Reads the same team again. Only "replace" may put it in place of a roster that was changed here. */
+  async function checkSleeper(how: "quietly" | "again" | "replace") {
     if (!synced || checkingNow.current) return;
     checkingNow.current = true;
     setChecking(true);
     try {
-      const team = await loadTeam(synced.user, synced.league);
-      takeTeam({ ...synced, ...team, at: Date.now() }, asked);
+      const loaded: SleeperTeam = await loadTeam(synced.user, synced.league);
+      if (stillHere()) takeTeam({ ...synced, ...loaded, at: Date.now() }, how);
       setCheckError(null);
     } catch (error) {
       // What was read earlier is still on screen, with its time.
-      if (asked) setCheckError(error instanceof Error ? error.message : "Sleeper didn't answer. Try again.");
+      if (how !== "quietly") setCheckError(error instanceof Error ? error.message : "Sleeper didn't answer. Try again.");
     } finally {
       checkingNow.current = false;
       setChecking(false);
     }
   }
-  const takeTeam = useEffectEvent((next: Synced, asked: boolean) => {
+  const takeTeam = useEffectEvent((next: Synced, how: "quietly" | "again" | "replace") => {
     if (!synced || synced.league.league_id !== next.league.league_id) return;
+    if (how === "replace") {
+      putTeam(next, `Replaced your roster with ${next.league.name}.`);
+      return;
+    }
     const current = now();
-    if (!asked && !sameRoster(current.roster, synced.roster)) return;
+    // It can have been changed while Sleeper answered, or be on screen from a link while another one is saved.
+    if (!isTeam(current, synced) || !sameRoster(current.roster, savedNow.current.roster)) return;
     applyTeam(next);
     if (!sameRoster(current.roster, next.roster)) {
       change({ ...current, roster: next.roster });
       setUndo(null);
     }
-    if (asked) setSaid("Checked Sleeper.");
+    if (how === "again") setSaid("Checked Sleeper.");
   });
 
   // Someone who changes the lineup in Sleeper and comes back here sees it without asking.
   const onReturn = useEffectEvent(() => {
-    if (inSync && document.visibilityState === "visible" && Date.now() - synced.at > RECHECK_AFTER) void checkSleeper(false);
+    if (inSync && document.visibilityState === "visible" && Date.now() - synced.at > RECHECK_AFTER) void checkSleeper("quietly");
   });
   const ready = status.data !== undefined;
   useEffect(() => {
@@ -283,19 +374,18 @@ export function Lineup() {
         const count = Math.min(slotInfo(slot).most, Math.max(0, current.slots[slot] + by));
         const next = { ...current.slots, [slot]: count };
         if (Object.values(next).every((n) => n === 0)) return;
-        change({ ...current, slots: next });
-        setUndo(null);
+        changeSpots(current, next);
         setSaid(`${count} ${slotInfo(slot).label}`);
       }}
       onReset={() => {
-        change({ ...now(), slots: USUAL_SLOTS });
-        setUndo(null);
+        changeSpots(now(), USUAL_SLOTS);
         setSaid(describeSlots(USUAL_SLOTS));
       }}
     />
   );
 
-  const changes = inSync && lineup.data ? changesFor(lineup.data, synced) : null;
+  // The last lineup, still on screen while the next one loads, belongs to another roster.
+  const changes = inSync && fresh ? changesFor(fresh, synced) : null;
   let answer: ReactNode = null;
   if (roster.length === 0) {
     // The first step stands alone.
@@ -314,7 +404,7 @@ export function Lineup() {
             lineup={lineup.data}
             started={started}
             onStarted={markStarted}
-            changes={changes && synced ? <SleeperChanges lineup={lineup.data} team={synced} changes={changes} /> : undefined}
+            changes={changes && synced ? <SleeperChanges lineup={lineup.data} team={synced} changes={changes} /> : known ? <></> : undefined}
           />
           <LineupCalls lineup={lineup.data} scoring={lineup.data.scoring} />
         </div>
@@ -369,7 +459,10 @@ export function Lineup() {
               className="button"
               onClick={() => {
                 show({ ...saved, started: [] });
+                // The link brought its own.
+                set({ scoring: null });
                 setUndo(null);
+                setTurnTo("lineup");
                 setSaid("Your saved roster is back.");
               }}
             >
@@ -378,9 +471,10 @@ export function Lineup() {
           )}
         </div>
       )}
-      {synced && roster.length > 0 && !foreign && (
-        <SleeperBar synced={synced} inSync={inSync} checking={checking} error={checkError} onCheck={() => void checkSleeper(true)} onEdit={rosterOpen ? undefined : editRoster} />
+      {synced && roster.length > 0 && !foreign && !(isExample && !inSync) && (
+        <SleeperBar synced={synced} inSync={inSync} checking={checking} error={checkError} onCheck={() => void checkSleeper(inSync ? "again" : "replace")} onEdit={rosterOpen ? undefined : editRoster} />
       )}
+      {!rosterOpen && undo?.whole && <UndoLine undo={undo} />}
       {!rosterOpen && (!inSync || foreign) && (
         <div className={css.bar}>
           <p><b>{countPlayers(roster.length)}</b> <span className="muted">{describeSlots(slots)}</span></p>

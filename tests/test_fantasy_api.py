@@ -308,9 +308,22 @@ def test_sleeper_ids_are_translated_kept_and_survive_a_failed_download(client, m
     assert "max-age=3600" in first.headers["cache-control"]
     assert client.get("/api/fantasy/sleeper-ids").json() == first.json()
     assert len(calls) == 1 and calls[0].endswith("/rosters/roster_2026.csv")
-    monkeypatch.setattr(sleeper, "KEEP_SECONDS", 0)
-    assert client.get("/api/fantasy/sleeper-ids").json() == first.json()
+    sleeper._kept[2026] = (0.0, sleeper._kept[2026][1])
+    # The old list outlives a failed download, and nobody waits for the next failure.
+    for _ in range(3):
+        assert client.get("/api/fantasy/sleeper-ids").json() == first.json()
     assert len(calls) == 2
+
+
+def test_visitors_dont_wait_in_line_for_the_sleeper_list(monkeypatch):
+    monkeypatch.setattr(sleeper, "_kept", {2026: (0.0, {"1": {}})})
+    with sleeper._lock:  # someone else is downloading
+        assert sleeper.people(2026) == {"1": {}}
+
+
+def test_a_body_that_cannot_be_read_gets_a_sentence(client):
+    response = client.post("/api/fantasy/lineup", content=b'{"player_ids":["\xff"]}', headers={"content-type": "application/json"})
+    assert (response.status_code, response.json()["detail"]) == (400, "Something in that request wasn't filled in correctly.")
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(404), httpx.Response(200, text="gsis_id,position\na,WR\n")])
@@ -318,6 +331,7 @@ def test_sleeper_ids_say_so_when_there_are_none(client, monkeypatch, answer):
     monkeypatch.setattr(sleeper, "_kept", {})
     real = sleeper.people
     monkeypatch.setattr(sleeper, "people", lambda season: real(season, httpx.MockTransport(lambda request: answer)))
-    response = client.get("/api/fantasy/sleeper-ids")
+    calls = [client.get("/api/fantasy/sleeper-ids") for _ in range(2)]
+    response = calls[-1]
     assert (response.status_code, response.json()["detail"]) == (
         503, "Teams can't be read from Sleeper right now. Try again later.")

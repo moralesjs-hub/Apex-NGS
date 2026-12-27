@@ -5,7 +5,7 @@ Source: nflverse rosters (https://github.com/nflverse/nflverse-data), which list
 import csv
 import threading
 import time
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 import httpx
 
@@ -13,9 +13,10 @@ from src.fantasy.sources import NFLVERSE
 
 ROSTER = f"{NFLVERSE}/rosters/roster_{{}}.csv"
 KEEP_SECONDS = 6 * 3600
+RETRY_SECONDS = 5 * 60  # after a failure, so that visitors don't each wait for the next one
 
 _lock = threading.Lock()
-_kept: Dict[int, tuple] = {}
+_kept: Dict[int, Tuple[float, Optional[Dict[str, dict]]]] = {}  # by season: good until, and what was found
 
 
 class Unavailable(Exception):
@@ -23,7 +24,7 @@ class Unavailable(Exception):
 
 
 def _download(season: int, transport: Optional[httpx.BaseTransport]) -> Dict[str, dict]:
-    with httpx.Client(follow_redirects=True, timeout=15, transport=transport) as client:
+    with httpx.Client(follow_redirects=True, timeout=8, transport=transport) as client:
         response = client.get(ROSTER.format(season))
         response.raise_for_status()
     people = {}
@@ -38,15 +39,19 @@ def _download(season: int, transport: Optional[httpx.BaseTransport]) -> Dict[str
 
 def people(season: int, transport: Optional[httpx.BaseTransport] = None) -> Dict[str, dict]:
     """Sleeper id to {player_id, position} for everyone on a roster this season, kept for a few hours."""
-    with _lock:
-        kept = _kept.get(season)
-        if kept and time.monotonic() - kept[0] < KEEP_SECONDS:
-            return kept[1]
+    until, found = _kept.get(season, (0.0, None))
+    # One visitor waits for a new list. The others get the last one, which is nearly the same.
+    if time.monotonic() >= until and _lock.acquire(blocking=found is None):
         try:
-            found = _download(season, transport)
-        except (httpx.HTTPError, ValueError) as error:
-            if kept:  # yesterday's list is nearly the same
-                return kept[1]
-            raise Unavailable() from error
-        _kept[season] = (time.monotonic(), found)
-        return found
+            until, found = _kept.get(season, (0.0, None))
+            if time.monotonic() >= until:
+                try:
+                    found, keep = _download(season, transport), KEEP_SECONDS
+                except (httpx.HTTPError, ValueError):
+                    keep = RETRY_SECONDS
+                _kept[season] = (time.monotonic() + keep, found)
+        finally:
+            _lock.release()
+    if found is None:
+        raise Unavailable()
+    return found

@@ -350,7 +350,31 @@ def test_week_one_uses_last_season(league):  # noqa: F811
     graded = card(league, "a", "b", WR=1)
     assert graded["weeks"][0] == {"week": 1, "formula": 10.0, "average": 25.0, "best": 25.0}
     assert graded["notice"] == (
-        "Nobody had an average for this season before week 1, so games from last season stand in for it.")
+        "Nobody had an average for this season before week 1, so earlier seasons stand in for it.")
+
+
+def test_sitting_out_week_one_is_a_surprise_even_after_a_season_away(league):  # noqa: F811
+    """His games are all from two seasons ago, which stored projections know about."""
+    for player_id, points in (("a", 20.0), ("b", 9.0)):
+        league.player(player_id, f"Player {player_id}", weeks=(1,), projected=())
+        league.play(player_id, 17, season=SEASON - 2, base_points=points)
+        league.project(player_id, 1, points, games=0, average=points)
+    away = league.db.get(FantasyProjection, ("a", SEASON, 1, "ppr"))
+    league.db.delete(away)
+    league.db.delete(league.db.get(FantasyWeek, ("a", SEASON, 1)))
+    league.db.commit()
+    first = card(league, "a", "b", WR=1)["weeks"][0]
+    assert (first["average"], first["formula"]) == (0.0, 0.0) and first["best"] > 0
+
+
+def test_the_best_lineup_leaves_out_someone_who_lost_points(league):  # noqa: F811
+    league.player("a", "Player a", projected=())
+    league.project("a", 1, 10.0, games=0, average=10.0)
+    row = league.db.get(FantasyWeek, ("a", SEASON, 1))
+    row.base_points = -30.0
+    league.db.commit()
+    first = card(league, "a", WR=1)["weeks"][0]
+    assert first["formula"] < 0 and first["best"] == 0
 
 
 def test_the_card_without_weeks_and_with_late_results(league):  # noqa: F811

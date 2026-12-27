@@ -18,10 +18,21 @@ export interface SleeperLeague {
   scoring: Scoring;
   /** What this page can't take into account. */
   notes: string[];
+  /** Why the lineup here can't be compared with the one in Sleeper, if it can't. */
+  apart: string | null;
 }
-export interface SleeperTeam { roster: string[]; starters: string[]; week: number; notes: string[] }
+export interface SleeperTeam {
+  roster: string[];
+  starters: string[];
+  /** On injured reserve in Sleeper, from where nobody can start. */
+  reserve: string[];
+  /** How many of its starters are missing here, though they take a spot that this page fills. */
+  unseen: number;
+  week: number;
+  notes: string[];
+}
 /** The team on this device, as Sleeper had it at `at`. */
-export interface Synced extends SleeperTeam { user: SleeperUser; league: SleeperLeague; at: number }
+export interface Synced extends SleeperTeam { user: SleeperUser; league: SleeperLeague; /** A league gets a new id each season. */ season: number; at: number }
 
 async function ask(path: string): Promise<unknown> {
   let response: Response;
@@ -42,6 +53,7 @@ const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter
 export async function findUser(username: string): Promise<SleeperUser> {
   const name = username.trim().replace(/^@/, "");
   const user = name ? ((await ask(`/user/${encodeURIComponent(name)}`)) as Row | null) : null;
+  if (!name) throw new SleeperError("Type your Sleeper username first.");
   if (typeof user?.user_id !== "string") throw new SleeperError(`Sleeper has no user called "${name}". Your username is on your profile in the Sleeper app.`);
   return { user_id: user.user_id, name: typeof user.display_name === "string" ? user.display_name : name };
 }
@@ -60,7 +72,6 @@ export function readLeague(league: Row): SleeperLeague {
     if (slots[slot] < slotInfo(slot).most) slots[slot]++;
     else over = true;
   }
-  if (over) notes.push("Your league has more spots than this page can fill.");
   if (positions.some((p) => p === "WRRB_FLEX" || p === "REC_FLEX")) notes.push("Your league has a flex spot for only two positions. Here any RB, WR or TE can fill it.");
 
   const rules = (league.scoring_settings ?? {}) as Record<string, unknown>;
@@ -74,13 +85,19 @@ export function readLeague(league: Row): SleeperLeague {
   ].filter((text) => text !== false);
   if (differs.length > 0) notes.push(`The projections don't include your league's ${differs.join(" or ")}.`);
 
+  const covered = Object.values(slots).some((n) => n > 0);
+  const apart = (league.settings as Row | null | undefined)?.best_ball === 1 ? "This is a best ball league, so Sleeper sets the lineup for you."
+    : over ? "Your league has more lineup spots than this page can fill, so it can't say what to change in Sleeper."
+    : covered ? null : "This page doesn't cover your league's lineup spots, so these are the usual ones.";
+
   return {
     league_id: String(league.league_id),
     name: typeof league.name === "string" && league.name.trim() ? league.name.trim() : "Unnamed league",
     teams: typeof league.total_rosters === "number" ? league.total_rosters : 0,
-    slots: Object.values(slots).some((n) => n > 0) ? slots : USUAL_SLOTS,
+    slots: covered ? slots : USUAL_SLOTS,
     scoring,
     notes,
+    apart,
   };
 }
 
@@ -109,7 +126,15 @@ export function readTeam(team: Row, ids: SleeperIds): Omit<SleeperTeam, "week"> 
   left(all.filter((id) => /^(QB|RB|WR|TE)$/.test(ids.others[id] ?? "")).length, "no games yet, so no projection");
   // Defenses are written as team codes. Kickers are in `others`.
   left(all.filter((id) => /^\d+$/.test(id) && !(id in ids.players) && !(id in ids.others)).length, "not in our data");
-  return { roster, starters: starters.filter((id) => roster.includes(id)), notes };
+  const covered = (id: string) => id in ids.others ? /^(QB|RB|WR|TE)$/.test(ids.others[id]!) : /^[1-9]\d*$/.test(id) && !(id in ids.players);
+  return {
+    roster,
+    starters: starters.filter((id) => roster.includes(id)),
+    reserve: ours(reserve).filter((id) => roster.includes(id)),
+    // An open spot is written as "0".
+    unseen: texts(team.starters).filter(covered).length,
+    notes,
+  };
 }
 
 export async function loadTeam(user: SleeperUser, league: SleeperLeague): Promise<SleeperTeam> {
@@ -126,7 +151,8 @@ export async function loadTeam(user: SleeperUser, league: SleeperLeague): Promis
   return { ...team, week: Number(leg ?? week) || 0 };
 }
 
-export interface Change { start: string; bench: string | null }
+/** Without `start`, nobody here can take the place of a starter who can't play. */
+export type Change = { start: string; bench: string | null } | { start: null; bench: string };
 
 /** What to change in Sleeper to get this lineup. Null when Sleeper's starters aren't for this week. */
 export function changesFor(lineup: Lineup, team: SleeperTeam): Change[] | null {
@@ -146,7 +172,10 @@ export function changesFor(lineup: Lineup, team: SleeperTeam): Change[] | null {
       pairs.set(p.player_id, other.player_id);
     }
   }
-  return start.map((p) => ({ start: p.player_id, bench: pairs.get(p.player_id) ?? null }));
+  return [
+    ...start.map((p) => ({ start: p.player_id, bench: pairs.get(p.player_id) ?? null })),
+    ...bench.filter((p) => !taken.has(p.player_id)).map((p) => ({ start: null, bench: p.player_id })),
+  ];
 }
 
 /** How many more points this lineup is expected to score than the one in Sleeper. */
@@ -162,23 +191,47 @@ export function gainOver(lineup: Lineup, team: SleeperTeam): number {
 
 const KEY = "apex-ngs.sleeper";
 
+/** What is in storage now, to notice a change by another tab. */
+export function storedSynced(): string | null {
+  try {
+    return window.localStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function readSynced(): Synced | null {
   try {
-    const s = JSON.parse(window.localStorage.getItem(KEY) ?? "null") as (Omit<Synced, "roster" | "starters" | "league"> & { roster: string; starters: string | null; league: Omit<SleeperLeague, "slots"> & { slots: string } }) | null;
-    const slots = readSlots(s?.league.slots);
-    const roster = readRoster(s?.roster ?? null);
-    if (!s || !slots || roster.length === 0 || !s.user.user_id || !s.league.league_id || !Array.isArray(s.notes) || !Array.isArray(s.league.notes)) return null;
-    return { ...s, roster, starters: readRoster(s.starters), league: { ...s.league, slots } };
+    const s = JSON.parse(storedSynced() ?? "null") as Row | null;
+    const [user, league] = [s?.user, s?.league] as (Row | undefined)[];
+    const slots = readSlots(league?.slots);
+    if (!s || !user || !league || !slots) return null;
+    const list = (value: unknown) => readRoster(typeof value === "string" ? value : null);
+    const synced: Synced = {
+      user: { user_id: user.user_id as string, name: user.name as string },
+      league: {
+        league_id: league.league_id as string, name: league.name as string, teams: league.teams as number, slots,
+        scoring: league.scoring as Scoring, notes: texts(league.notes), apart: typeof league.apart === "string" ? league.apart : null,
+      },
+      roster: list(s.roster), starters: list(s.starters), reserve: list(s.reserve), notes: texts(s.notes),
+      unseen: s.unseen as number, week: s.week as number, season: s.season as number, at: s.at as number,
+    };
+    const { unseen, week, season, at } = synced;
+    const sound = synced.roster.length > 0 && [synced.user.user_id, synced.user.name, synced.league.league_id, synced.league.name].every((v) => typeof v === "string" && v)
+      && [unseen, week, season, at, synced.league.teams].every(Number.isFinite) && ["ppr", "half", "standard"].includes(synced.league.scoring);
+    return sound ? synced : null;
   } catch {
-    // Blocked, or not ours.
+    // Not ours.
     return null;
   }
 }
 
 export function saveSynced(synced: Synced) {
   try {
-    const { roster, starters, league } = synced;
-    window.localStorage.setItem(KEY, JSON.stringify({ ...synced, roster: writeRoster(roster), starters: writeRoster(starters), league: { ...league, slots: writeSlots(league.slots) } }));
+    const { roster, starters, reserve, league } = synced;
+    window.localStorage.setItem(KEY, JSON.stringify({
+      ...synced, roster: writeRoster(roster), starters: writeRoster(starters), reserve: writeRoster(reserve), league: { ...league, slots: writeSlots(league.slots) },
+    }));
   } catch {
     // It has to be entered again next time.
   }

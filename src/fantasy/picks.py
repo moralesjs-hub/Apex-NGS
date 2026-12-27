@@ -357,11 +357,12 @@ class Stored:
     projections: Dict[Tuple[str, int], FantasyProjection]  # by player and week
     rows: Dict[str, List[FantasyWeek]]
     reports: Dict[str, List[FantasyInjury]]
+    older: Dict[str, List[FantasyWeek]] = field(default_factory=dict)  # from before last season
 
 
 def _fetch(db: Session, player_ids: Sequence[str], season: int, week: int, scoring: str,
            every_week: bool = False, skip_unknown: bool = False) -> Stored:
-    """`every_week` adds the projections of the weeks before. `skip_unknown` only fails when nobody is known."""
+    """`every_week` adds the projections of the weeks before, and all older games. `skip_unknown` only fails when nobody is known."""
     players = {p.player_id: p for p in db.query(FantasyPlayer).filter(FantasyPlayer.player_id.in_(player_ids))}
     unknown = [player_id for player_id in player_ids if player_id not in players]
     if skip_unknown and players:
@@ -375,13 +376,16 @@ def _fetch(db: Session, player_ids: Sequence[str], season: int, week: int, scori
     projections = {(p.player_id, p.week): p for p in projected}
     rows: Dict[str, List[FantasyWeek]] = {player_id: [] for player_id in player_ids}
     reports: Dict[str, List[FantasyInjury]] = {player_id: [] for player_id in player_ids}
-    until_now = or_(FantasyWeek.season == season - 1, and_(FantasyWeek.season == season, FantasyWeek.week <= week))
-    for row in db.query(FantasyWeek).filter(FantasyWeek.player_id.in_(player_ids), until_now):
-        rows[row.player_id].append(row)
+    older: Dict[str, List[FantasyWeek]] = {player_id: [] for player_id in player_ids}
+    before = FantasyWeek.season < season if every_week else FantasyWeek.season == season - 1
+    until_now = or_(before, and_(FantasyWeek.season == season, FantasyWeek.week <= week))
+    games = db.query(FantasyWeek).filter(FantasyWeek.player_id.in_(player_ids), until_now)
+    for row in games.order_by(FantasyWeek.season, FantasyWeek.week):
+        (older if row.season < season - 1 else rows)[row.player_id].append(row)
     injuries = db.query(FantasyInjury).filter_by(season=season).filter(FantasyInjury.week <= week)
     for report in injuries.filter(FantasyInjury.player_id.in_(player_ids)):
         reports[report.player_id].append(report)
-    return Stored({player_id: players[player_id] for player_id in player_ids}, projections, rows, reports)
+    return Stored({player_id: players[player_id] for player_id in player_ids}, projections, rows, reports, older)
 
 
 def _candidates(stored: Stored, calendar: Calendar, week: int, replay: bool) -> List[Candidate]:

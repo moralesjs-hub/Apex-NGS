@@ -25,6 +25,8 @@
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+/* Keeps what is scrolled or tabbed to clear of the header. */
+html { scroll-padding-top: 76px; }
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 
 body {
@@ -54,7 +56,7 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
   padding: 0 28px; height: 60px;
   background: var(--turf); border-bottom: 1px solid var(--line);
 }
-.brand { font-weight: 700; font-stretch: 122%; font-size: 17px; text-decoration: none; }
+.brand { flex: none; white-space: nowrap; font-weight: 700; font-stretch: 122%; font-size: 17px; text-decoration: none; }
 .topbar nav { display: flex; gap: 4px; align-self: stretch; }
 .topbar nav a {
   display: flex; align-items: center; padding: 0 12px; flex: none;
@@ -78,9 +80,9 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
 main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 20px 28px 48px; display: grid; gap: var(--gap); }
-footer { width: 100%; max-width: 1480px; margin: auto auto 0; padding: 0 28px 24px; font-size: 13px; }
-footer a { display: inline-block; padding: 8px 0; color: var(--muted); text-underline-offset: 3px; }
-footer a:hover { color: var(--chalk); }
+.foot { width: 100%; max-width: 1480px; margin: auto auto 0; padding: 0 28px 24px; font-size: 13px; }
+.foot a { display: inline-block; padding: 8px 0; color: var(--muted); text-underline-offset: 3px; }
+.foot a:hover { color: var(--chalk); }
 
 .panel { background: var(--panel); border-radius: var(--radius); padding: 20px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -134,11 +136,28 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   .subnav { gap: 0; padding: 8px 8px 0; }
   .subnav a { min-height: 44px; padding: 0 6px; font-size: 13.5px; }
   main { padding: 16px 16px 40px; }
-  footer { padding: 0 16px 16px; }
-  footer a { padding: 12px 0; }
+  .foot { padding: 0 16px 16px; }
+  .foot a { padding: 12px 0; }
   .panel { padding: 16px; }
   .button, .input, .segmented button { min-height: 44px; }
   .input { font-size: 16px; }
+}
+
+@media (max-width: 374px) {
+  .topbar { padding: 0 10px; gap: 6px; }
+  .topbar nav a { padding: 0 7px; }
+  .topbar .season { padding: 0 2px; }
+  .brand { font-size: 15px; }
+}
+@media (max-width: 300px) {
+  .topbar { flex-wrap: wrap; height: auto; padding-top: 8px; }
+  .topbar nav a { min-height: 44px; }
+}
+
+/* This mode takes away backgrounds and shadows, which show what is selected. */
+@media (forced-colors: active) {
+  .topbar nav a.active, .subnav a.active { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; }
+  [aria-pressed="true"], [role="option"][data-active] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

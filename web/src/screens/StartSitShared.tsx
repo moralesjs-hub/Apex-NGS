@@ -79,7 +79,7 @@ export function WeekNotice({ status, week, unknown, shown, subject, onWeek }: We
         </p>
       )}
       {replay && status?.week && status.week !== week && (
-        <button type="button" className="button" onClick={() => onWeek(status.week!)}>Go to week {status.week}</button>
+        <button type="button" className="button" onClick={() => { onWeek(status.week!); document.querySelector<HTMLElement>(`.${css.week}`)?.focus(); }}>Go to week {status.week}</button>
       )}
     </div>
   );

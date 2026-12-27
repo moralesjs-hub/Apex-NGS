@@ -178,7 +178,7 @@ export function PlayerPicker({ label, players, value, onChange, tone, adding }: 
             // Keeps focus in the input, so a click on an option is not a blur.
             onMouseDown={(e) => e.preventDefault()}
           >
-            <ul ref={list} id={`${id}-list`} role="listbox" aria-label={label} className={css.list}>
+            <ul ref={list} id={`${id}-list`} role="listbox" tabIndex={-1} aria-label={label} className={css.list}>
               {matches.map((player, index) => (
                 <li
                   key={player.player_id}

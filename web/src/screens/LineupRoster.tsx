@@ -1,13 +1,15 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { FantasyPlayer } from "../fantasy";
 import { countPlayers, describeSlots, exampleRoster, MAX_ROSTER, SLOTS, USUAL_SLOTS, writeSlots, type Slot, type Slots } from "../lineup";
-import { readScreenshots } from "../rosterImage";
-import type { ReadRoster } from "../rosterScreen";
+import { ReadingError } from "../readingError";
+import { readScreenshots, type ReadPictures } from "../rosterImage";
 import { readPasted, type PastedRoster, type Unclear } from "../rosterText";
 import { PlayerPicker } from "../ui/PlayerPicker";
 import { Cross, useListed } from "./StartSitShared";
 import css from "./Lineup.module.css";
 
+/** The longest pause within a double tap, in milliseconds. */
+const DOUBLE_TAP = 350;
 const ORDER = ["QB", "RB", "WR", "TE"];
 /** "A", "A and B" or "A, B and C". */
 const listed = (names: string[]) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
@@ -41,6 +43,11 @@ interface Props {
 export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onExample, onDone }: Props) {
   const root = useRef<HTMLElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
+  const [reading, setReading] = useState(false);
+  /** After someone is removed the list moves up, so the second half of a double tap would land on something else. */
+  const quietUntil = useRef(0);
+  const quiet = () => performance.now() < quietUntil.current;
+  const keepQuiet = () => { quietUntil.current = performance.now() + DOUBLE_TAP; };
   const pasteButton = useRef<HTMLButtonElement>(null);
   const [pasting, setPasting] = useState(false);
   const pasteId = useId();
@@ -63,6 +70,8 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
   });
 
   function remove(id: string) {
+    if (quiet()) return;
+    keepQuiet();
     const at = shownRoster.indexOf(id);
     onChange((now) => now.filter((other) => other !== id), `${nameOf(id)} removed.`, `Removed ${nameOf(id)}.`);
     wanted.current = {
@@ -75,6 +84,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
   }
 
   function clear() {
+    keepQuiet();
     onChange(() => [], "Roster cleared.", `Cleared ${countPlayers(roster.length)}.`);
     wanted.current = { gone: roster[0]!, find: () => undoButton.current };
   }
@@ -86,7 +96,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
         {roster.length > 0 && <span className="muted">{countPlayers(roster.length)}</span>}
       </div>
       {sleeper}
-      <Screenshots all={all} roster={roster} onChange={onChange} />
+      <Screenshots all={all} roster={roster} onChange={onChange} onBusy={setReading} />
       {full ? (
         <p className="muted">That's the most this page can take. Remove someone to add another player.</p>
       ) : (
@@ -102,7 +112,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
         <button ref={pasteButton} type="button" className="button" aria-expanded={pasting} aria-controls={pasteId} onClick={() => setPasting(!pasting)}>
           Paste a roster
         </button>
-        {example.length >= 8 && <button type="button" className="button" onClick={() => { onExample(example); onDone(); }}>See an example</button>}
+        {example.length >= 8 && <button type="button" className="button" onClick={() => { if (!quiet()) { onExample(example); onDone(); } }}>See an example</button>}
         {roster.length > 0 && <button type="button" className="button" onClick={clear}>Clear</button>}
       </div>
       <div id={pasteId} hidden={!pasting}>
@@ -115,12 +125,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
           />
         )}
       </div>
-      {undo && (
-        <p className={css.undo}>
-          <span>{undo.text}</span>
-          <button ref={undoButton} type="button" className="button" onClick={() => { undo.run(); pasteButton.current?.focus(); }}>Undo</button>
-        </p>
-      )}
+      {undo && <UndoLine undo={undo} button={undoButton} onDone={() => { quietUntil.current = 0; pasteButton.current?.focus(); }} />}
       {roster.length > 0 && (
         <ul className={css.names} aria-label="Players on your roster">
           {shownRoster.map((id) => (
@@ -135,11 +140,27 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
         </ul>
       )}
       {roster.length > 0 && spots}
-      <p className={`muted ${css.fine}`}>Kickers and defenses aren't covered. Your roster is saved on this device only.</p>
+      <p className={`muted ${css.fine}`}>Kickers and defenses aren't covered. Your roster is kept in this browser and in this page's address.</p>
       {roster.length > 0 && (
-        <div className={css.done}><button type="button" className="button primary" onClick={onDone}>See my lineup</button></div>
+        <div className={css.done}>
+            {/* Leaving now would throw away what is being read. */}
+            <button type="button" className="button primary" aria-disabled={reading || undefined} onClick={() => { if (!reading) onDone(); }}>
+              {reading ? "Reading your screenshot" : "See my lineup"}
+            </button>
+          </div>
       )}
     </section>
+  );
+}
+
+interface UndoProps { undo: { text: string; run: () => void }; button?: RefObject<HTMLButtonElement | null>; onDone?: () => void }
+
+export function UndoLine({ undo, button, onDone }: UndoProps) {
+  return (
+    <p className={css.undo}>
+      <span>{undo.text}</span>
+      <button ref={button} type="button" className="button" onClick={() => { undo.run(); onDone?.(); }}>Undo</button>
+    </p>
   );
 }
 
@@ -173,10 +194,10 @@ function WhichOne({ unclear, roster, onChange, onSettled }: WhichProps) {
   ));
 }
 
-type Reading = { state: "reading"; share: number } | { state: "failed" } | ({ state: "read"; added: number } & ReadRoster);
+type Reading = { state: "reading"; share: number } | { state: "failed"; why: string } | ({ state: "read"; added: number } & ReadPictures);
 
 /** The quickest way in on a phone, where fantasy apps don't let anyone copy a team. */
-function Screenshots({ all, roster, onChange }: Pick<Props, "all" | "roster" | "onChange">) {
+function Screenshots({ all, roster, onChange, onBusy }: Pick<Props, "all" | "roster" | "onChange"> & { onBusy: (busy: boolean) => void }) {
   const file = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [reading, setReading] = useState<Reading | null>(null);
@@ -190,6 +211,7 @@ function Screenshots({ all, roster, onChange }: Pick<Props, "all" | "roster" | "
   async function read(files: File[]) {
     if (files.length === 0) return;
     setReading({ state: "reading", share: 0 });
+    onBusy(true);
     try {
       const result = await readScreenshots(files, all, (share) => { if (here.current) setReading({ state: "reading", share }); });
       if (!here.current) return;
@@ -199,7 +221,9 @@ function Screenshots({ all, roster, onChange }: Pick<Props, "all" | "roster" | "
       setReading({ state: "read", added: added.length, ...result });
     } catch (error) {
       console.error(error);
-      if (here.current) setReading({ state: "failed" });
+      if (here.current) setReading({ state: "failed", why: error instanceof ReadingError ? error.message : "That didn't work." });
+    } finally {
+      onBusy(false);
     }
   }
 
@@ -220,13 +244,14 @@ function Screenshots({ all, roster, onChange }: Pick<Props, "all" | "roster" | "
         }}
       />
       <button ref={button} type="button" className="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) file.current?.click(); }}>
-        {busy ? `Reading, ${Math.round(reading.share * 100)}%` : "Add from a screenshot"}
+        {busy ? (reading.share === 0 ? "Getting the reader ready" : `Reading, ${Math.round(reading.share * 100)}%`) : "Add from a screenshot"}
       </button>
       {roster.length === 0 && !reading && (
         <p className="muted">For any other app. The screenshot is read on your device and never uploaded.</p>
       )}
       <div role="status" className={css.pasted}>
-        {reading?.state === "failed" && <p>That picture couldn't be read. Check your connection and try again, or type the names below.</p>}
+        {busy && <p className="muted">Reading your screenshot. The first time, this downloads about 7 MB.</p>}
+        {reading?.state === "failed" && <p>{reading.why} You can also type the names below.</p>}
         {reading?.state === "read" && (
           reading.found.length + reading.unclear.length === 0 ? (
             <p>No players were found. Use a screenshot of your own team's page, or type the names below.</p>
@@ -234,6 +259,7 @@ function Screenshots({ all, roster, onChange }: Pick<Props, "all" | "roster" | "
             <p>
               <strong>Found {countPlayers(reading.found.length)}.</strong>{" "}
               {reading.added < reading.found.length && `${reading.added === 0 ? "Nobody" : `Only ${reading.added}`} had to be added. `}
+              {reading.unread > 0 && `${reading.unread === 1 ? "One file" : `${reading.unread} files`} couldn't be opened. `}
               Check the names below. If someone is missing, add another screenshot or type the name.
             </p>
           )
@@ -296,7 +322,7 @@ function Paste({ all, roster, onChange, onDone }: PasteProps) {
         id={id}
         className={`input ${css.text}`}
         rows={6}
-        maxLength={5000}
+        maxLength={50_000}
         spellCheck={false}
         autoComplete="off"
         placeholder={"Josh Allen\nBijan Robinson\nJa'Marr Chase"}
@@ -330,10 +356,11 @@ interface SpotsProps { slots: Slots; onStep: (slot: Slot, by: number) => void; o
 export function LineupSpots({ slots, onStep, onReset }: SpotsProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   const total = SLOTS.reduce((sum, { slot }) => sum + slots[slot], 0);
   return (
     <div className={css.spots}>
-      <button type="button" className={`button ${css.spotsButton}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <button ref={toggle} type="button" className={`button ${css.spotsButton}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span><span className="muted">Lineup spots:</span> {describeSlots(slots)}</span>
         <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true">
           <path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
@@ -366,7 +393,7 @@ export function LineupSpots({ slots, onStep, onReset }: SpotsProps) {
           );
         })}
         {writeSlots(slots) !== writeSlots(USUAL_SLOTS) && (
-          <button type="button" className="button" onClick={onReset}>Back to the usual spots</button>
+          <button type="button" className="button" onClick={() => { onReset(); toggle.current?.focus(); }}>Back to the usual spots</button>
         )}
       </div>
     </div>

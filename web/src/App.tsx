@@ -1,5 +1,5 @@
-import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
-import { Route, Routes, useLocation } from "react-router";
+import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Route, Routes, useLocation, useNavigationType } from "react-router";
 import { useSeasons } from "./api";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
 import { StartSit } from "./screens/StartSit";
@@ -53,7 +53,8 @@ export function App() {
   const { get, set } = useUrlState();
   const { pathname } = useLocation();
   const nav = useRef<HTMLElement>(null);
-  const path = pathname.replace(/\/+$/, "") || "/";
+  // The router ignores capitals and a slash at the end, so the menu does too.
+  const path = pathname.replace(/\/+$/, "").toLowerCase() || "/";
   const own = useOwnParams(path);
   const current = SCREENS.find((s) => s.path === path);
   const section = SECTIONS.find((s) => s.screens.some((screen) => screen.path === path));
@@ -70,6 +71,14 @@ export function App() {
     document.title = `${title} | Apex-NGS`;
   }, [pathname, title]);
 
+  // Another page starts at its top. Back and forward keep the place the browser remembers.
+  const type = useNavigationType();
+  const shown = useRef(path);
+  useLayoutEffect(() => {
+    if (shown.current !== path && type !== "POP") window.scrollTo(0, 0);
+    shown.current = path;
+  }, [path, type]);
+
   const loaded = seasons.data?.seasons ?? [];
   const asked = Number(get("season"));
   const season = loaded.includes(asked) ? asked : (seasons.data?.default ?? null);
@@ -81,7 +90,7 @@ export function App() {
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? s.screens[0]!.path;
-            return <ScreenLink key={s.label} path={to} extra={own[to]} end aria-current="true">{s.label}</ScreenLink>;
+            return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{s.label}</ScreenLink>;
           })}
         </nav>
         {season !== null && !current?.ownData && (
@@ -93,7 +102,7 @@ export function App() {
       {section && (
         <nav className="subnav" aria-label="Screens" ref={nav}>
           {section.screens.map((s) => (
-            <ScreenLink key={s.path} path={s.path} extra={own[s.path]} end>{s.label}</ScreenLink>
+            <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
           ))}
         </nav>
       )}
@@ -116,13 +125,13 @@ export function App() {
             <SeasonContext value={season}>
               <Routes>
                 {SCREENS.map((s) => <Route key={s.path} path={s.path} element={s.element} />)}
-                <Route path="*" element={<Message title="There is no page here">Pick a screen from the menu above.</Message>} />
+                <Route path="*" element={<><h1 className="sr-only">Page not found</h1><Message title="There is no page here">Pick a screen from the menu above.</Message></>} />
               </Routes>
             </SeasonContext>
           )}
         </Suspense>
       </main>
-      <footer><ScreenLink path={STATUS.path} end>Data status</ScreenLink></footer>
+      <footer className="foot"><ScreenLink path={STATUS.path}>Data status</ScreenLink></footer>
     </>
   );
 }

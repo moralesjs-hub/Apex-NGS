@@ -1,4 +1,5 @@
 import type { FantasyPlayer } from "./fantasy";
+import { ReadingError } from "./readingError";
 import { readScreen, type ReadRoster } from "./rosterScreen";
 
 /** iOS Safari can't draw a larger canvas. */
@@ -41,35 +42,67 @@ async function prepare(file: Blob): Promise<HTMLCanvasElement> {
   }
 }
 
+const NOT_LOADED = "The screenshot reader didn't load. Check your connection and try again.";
+/** The files are there by then, so this is only for a browser that can't run the reader. */
+const START_WITHIN = 45_000;
+
+/** Fetches a file into the browser's cache. The reader itself never answers when one of its files is missing. */
+async function ready(path: string): Promise<string> {
+  const { href } = new URL(path, location.href);
+  try {
+    const response = await fetch(href);
+    if (!response.ok) throw new Error(`${href} answered ${response.status}`);
+    await response.arrayBuffer();
+  } catch (error) {
+    console.error(error);
+    throw new ReadingError(NOT_LOADED);
+  }
+  return href;
+}
+
+/** `unread` counts the files that aren't pictures this browser can open. */
+export type ReadPictures = ReadRoster & { unread: number };
+
 /**
  * Reads the players in screenshots of a team. It all happens in the browser, and the pictures aren't sent anywhere.
  * The reader itself is about 7 MB, so it is only loaded here.
  */
-export async function readScreenshots(files: Blob[], players: FantasyPlayer[], onProgress: (share: number) => void): Promise<ReadRoster> {
+export async function readScreenshots(files: Blob[], players: FantasyPlayer[], onProgress: (share: number) => void): Promise<ReadPictures> {
   const [{ createWorker, OEM, PSM }, worker, core, language] = await Promise.all([
     import("tesseract.js").then((m) => m.default),
     import("tesseract.js/dist/worker.min.js?url"),
     import("tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url"),
     import("@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url"),
-  ]);
+  ]).catch(() => { throw new ReadingError(NOT_LOADED); });
+  const [workerPath, corePath, languagePath] = await Promise.all([worker, core, language].map((file) => ready(file.default))) as [string, string, string];
   let done = 0;
-  const reader = await createWorker("eng", OEM.LSTM_ONLY, {
-    workerPath: new URL(worker.default, location.href).href,
-    corePath: new URL(core.default, location.href).href,
+  let fail: (error: Error) => void = () => {};
+  const failure = new Promise<never>((_, reject) => { fail = reject; });
+  // It can also fail after it has started, when nobody is waiting for this.
+  failure.catch(() => {});
+  const timer = setTimeout(() => fail(new ReadingError(NOT_LOADED)), START_WITHIN);
+  const reader = await Promise.race([failure, createWorker("eng", OEM.LSTM_ONLY, {
+    workerPath,
+    corePath,
     // The library adds "/eng.traineddata.gz" to this. The question mark keeps that out of the file's own address.
-    langPath: `${new URL(language.default, location.href).href}?`,
+    langPath: `${languagePath}?`,
     workerBlobURL: false,
     cacheMethod: "none",
     logger: ({ status, progress }) => { if (status === "recognizing text") onProgress((done + progress) / files.length); },
-  });
+    errorHandler: (error: unknown) => { console.error(error); fail(new ReadingError(NOT_LOADED)); },
+  })]).finally(() => clearTimeout(timer));
   try {
     await reader.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
     const texts: string[] = [];
+    let unread = 0;
     for (const file of files) {
-      texts.push((await reader.recognize(await prepare(file))).data.text);
+      const picture = await prepare(file).catch(() => null);
+      if (picture) texts.push((await reader.recognize(picture)).data.text);
+      else unread += 1;
       done += 1;
     }
-    return readScreen(texts.join("\n\n"), players);
+    if (texts.length === 0) throw new ReadingError(unread === 1 ? "That file isn't a picture this browser can open." : "Those files aren't pictures this browser can open.");
+    return { ...readScreen(texts.join("\n\n"), players), unread };
   } finally {
     await reader.terminate();
   }

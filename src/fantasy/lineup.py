@@ -11,7 +11,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tupl
 
 from sqlalchemy.orm import Session
 
-from src.db.models import FantasyProjection
+from src.db.models import FantasyProjection, FantasyWeek
 from src.fantasy import picks
 from src.fantasy.formula import HALF_LIFE
 from src.fantasy.picks import Calendar, Candidate, Passers, Stored
@@ -93,9 +93,11 @@ def _ranked(able: Iterable[Candidate], season: int, scoring: str,
 def _stand_in(entry: Candidate, stored: Stored, season: int, week: int, scoring: str) -> Optional[FantasyProjection]:
     """For a past week he sat out. Once a week is over, projections are only kept for players who took the field, so
     going without one would give away that he did not. His latest earlier projection takes its place."""
-    if not entry.past:
+    # The formula learns from every game there is, also those before last season.
+    past = [*stored.older.get(entry.player.player_id, []), *entry.past]
+    if not past:
         return None  # nobody can be projected before his first game
-    average = _average_before(entry, season, scoring)
+    average = _average_before(entry, season, scoring, past)
     earlier = next((stored.projections[key] for number in range(week - 1, 0, -1)
                     if (key := (entry.player.player_id, number)) in stored.projections), None)
     without = earlier.points_without_lines if earlier else average
@@ -108,15 +110,15 @@ def _stand_in(entry: Candidate, stored: Stored, season: int, week: int, scoring:
     )
 
 
-def _average_before(entry: Candidate, season: int, scoring: str) -> float:
+def _average_before(entry: Candidate, season: int, scoring: str, past: Sequence[FantasyWeek] = ()) -> float:
     """This season's average. Before his first game it is what the formula uses: all his games, the latest counting most."""
     average = picks._average(entry, season, scoring)
     if average is not None:
         return average
     if entry.projection:
         return entry.projection.season_average
-    weights = [0.5 ** (age / HALF_LIFE) for age in reversed(range(len(entry.past)))]
-    points = [fantasy_points(row, scoring) for row in entry.past]
+    weights = [0.5 ** (age / HALF_LIFE) for age in reversed(range(len(past)))]
+    points = [fantasy_points(row, scoring) for row in past]
     return sum(weight * value for weight, value in zip(weights, points)) / sum(weights)
 
 
@@ -367,7 +369,8 @@ def report_card(db: Session, player_ids: Sequence[str], scoring: str, slots: Slo
                 "week": week,
                 "formula": total(_ranked(able, season, scoring)),
                 "average": total(_ranked(able, season, scoring, lambda entry: _average_before(entry, season, scoring))),
-                "best": total(sorted(able, key=scored, reverse=True)),
+                # An empty slot is better than someone who lost points.
+                "best": total(sorted((entry for entry in able if scored(entry) > 0), key=scored, reverse=True)),
             })
     leads = [row["formula"] - row["average"] for row in weeks]
     lines = ("formula", "average", "best")
@@ -398,6 +401,6 @@ def _card_notice(calendar: Calendar, finished: Sequence[int], shown: Sequence[in
         f"Results of {picks._weeks(late)} are missing, so {'that week is' if len(late) == 1 else 'those weeks are'} "
         "left out." if late else None,
         f"None of these players was available in {picks._weeks(left_out)}." if left_out else None,
-        "Nobody had an average for this season before week 1, so games from last season stand in for it."
+        "Nobody had an average for this season before week 1, so earlier seasons stand in for it."
         if shown[0] == 1 else None,
     ])

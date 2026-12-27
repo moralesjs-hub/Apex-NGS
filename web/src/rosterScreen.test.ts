@@ -33,3 +33,12 @@ it("doesn't take someone else for a player", () => {
   expect(read("J. Elliott\nK - PHI @ KC\nJ. Allen\nLB - HOU")).toEqual([[], []]);
   expect(read("")).toEqual([[], []]);
 });
+
+it("reads an initial as an initial, whoever is one letter away", () => {
+  const others = ([["C.J. Williams", "WR", "JAX"], ["Caleb Williams", "QB", "CHI"], ["Tee Higgins", "WR", "CIN"], ["Elijah Higgins", "TE", "ARI"], ["Amon-Ra St. Brown", "WR", "DET"], ["A.J. Brown", "WR", "NE"]] as const)
+    .map(([player_name, position, team], i) => ({ player_id: String(i), player_name, position, team }));
+  const names = (text: string) => readScreen(text, others).found.map((p) => p.player_name);
+  expect(names("C. Williams\nQB · CHI\nTE E. Higgins\nARI\nA. St. Brown\nWR · DET")).toEqual(["Caleb Williams", "Elijah Higgins", "Amon-Ra St. Brown"]);
+  expect(names("C. Williams\nRB · LAR")).toEqual([]);
+  expect(names("A.St. Brown\nWR DET")).toEqual(["Amon-Ra St. Brown"]);
+});
