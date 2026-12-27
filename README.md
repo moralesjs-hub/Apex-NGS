@@ -86,6 +86,18 @@ To have the API serve it on port 8000 instead, as Docker does, run `npm run buil
 
 In VS Code, the "Launch Apex-NGS (Port 8000)" configuration starts the database and the API.
 
+## Go Long, the Daily Game
+
+Every page asks for the day's Go Long first: ten questions such as "a tight end who caught 8 touchdowns in a season". Any right answer counts, and the less obvious the player, the farther the throw, from a 10-yard checkdown to a 100-yard Hail Mary. Everyone gets the same ten, and a new game starts at midnight New York time. The game runs in the browser, which also keeps the score and streak. The lock is there for fun, not for security: the API answers without it.
+
+The 60 sets are files in `web/src/goLong/data`, made from nflverse data since 2016. After day 60 they start over. To make them again, for example when a season ends:
+
+```bash
+python scripts/build_go_long.py
+```
+
+How obvious a player is comes from an estimate in that script: what he produced, with the last two seasons counting most, and a list of household names. Only players who are out of the league can be a Hail Mary.
+
 ## Fantasy Start/Sit
 
 Pick two to four quarterbacks, running backs, receivers or tight ends, and the page says who to start and why. A formula makes the pick. With a Gemini key, visitors can also ask questions; the AI chooses from ten fixed lookups, and its numbers are checked against the results before an answer is shown.
