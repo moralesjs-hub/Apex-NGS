@@ -261,12 +261,12 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
     return { key, metric, lead, description: [metric.label, ...parts, lead].filter(Boolean).join(". ") };
   });
 
-  const cell = (profile: Percentiles | undefined, key: string, metric: Metric) => {
+  const cell = (profile: Percentiles | undefined, tone: Tone, key: string, metric: Metric) => {
     if (!profile) return <span className="muted">No data</span>;
     const { value, unit } = format(metric, profile.raw[key]);
     return (
       <>
-        <span className={css.value}>{value}{unit && <small>{unit === "%" ? "%" : ` ${unit}`}</small>}</span>
+        <span className={css.value} data-tone={tone}>{value}{unit && <small>{unit === "%" ? "%" : ` ${unit}`}</small>}</span>
         <span className="muted">{ordinal(profile.percentiles[key] ?? 0)}</span>
       </>
     );
@@ -306,7 +306,7 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
                   <p>{lead}</p>
                 </div>
                 <p className={`muted ${css.about}`}>{metric.note}</p>
-                <div className={css.side}>{cell(a, key, metric)}</div>
+                <div className={css.side}>{cell(a, "offense", key, metric)}</div>
                 <svg className={css.track} height="30" aria-hidden="true">
                   <line className={css.rail} x1="0%" x2="100%" y1="15" y2="15" />
                   {[0, 25, 50, 75, 100].map((t) => <line key={t} className={css.rail} x1={`${t}%`} x2={`${t}%`} y1="9" y2="21" />)}
@@ -315,7 +315,7 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
                     <circle key={tone} className={css.dot} data-tone={tone} cx={`${at}%`} cy={s === 0 ? 15 - part : 15 + part} r="8" />
                   ))}
                 </svg>
-                <div className={css.side}>{cell(b, key, metric)}</div>
+                <div className={css.side}>{cell(b, "defense", key, metric)}</div>
               </li>
             );
           })}
