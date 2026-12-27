@@ -1,13 +1,14 @@
 import { expect, it } from "vitest";
 import type { FantasyPlayer } from "./fantasy";
 import { readPasted } from "./rosterText";
+import { TEAM_ALIASES } from "./teams";
 
 const players: FantasyPlayer[] = [
   ["chase", "Ja'Marr Chase", "WR", "CIN"], ["stb", "Amon-Ra St. Brown", "WR", "DET"], ["aj", "A.J. Brown", "WR", "NE"],
   ["mhj", "Marvin Harrison Jr.", "WR", "HOU"], ["allen", "Josh Allen", "QB", "BUF"], ["aw1", "Antonio Williams", "RB", "BUF"],
   ["aw2", "Antonio Williams", "WR", "WAS"], ["ky", "Kyren Williams", "RB", "LA"], ["kc", "KC Concepcion", "WR", "CLE"],
   ["ds", "DeVonta Smith", "WR", "PHI"], ["kw", "Kenneth Walker III", "RB", "KC"],
-  ["jm", "Jakobi Meyers", "WR", "JAX"],
+  ["jm", "Jakobi Meyers", "WR", "JAX"], ["gk", "George Kittle", "TE", "SF"],
 ].map(([player_id, player_name, position, team]) => ({ player_id, player_name, position, team }) as FantasyPlayer);
 const read = (text: string) => {
   const { found, read: readAs, unclear, missing, uncovered } = readPasted(text, players);
@@ -38,6 +39,26 @@ it("asks instead of guessing", () => {
   expect(read("Harrison")).toEqual({ ...nothing, unclear: [["Harrison", "mhj"]] });
   expect(read("J. Chase BUF")).toEqual({ ...nothing, unclear: [["J. Chase BUF", "chase"]] });
   expect(read("Josh Allen WR CIN")).toEqual({ ...nothing, unclear: [["Josh Allen WR CIN", "allen"]] });
+});
+
+it.each([
+  ["TE George Kittel SF", "gk"], ["George Kittel", "gk"], ["Josh Alen", "allen"], ["Josh Alln BUF", "allen"], ["Kyren Willaims RB LAR", "ky"],
+  ["Amon-Ra St. Bron", "stb"], ["Gerge Kitle SF", "gk"], ["G. Kittel SF", "gk"], ["Concepcoin", "kc"], ["Kenneth Wlaker III", "kw"],
+])("asks about the nearest name for %s", (text, id) => {
+  expect(read(text)).toEqual({ ...nothing, unclear: [[text, id]] });
+});
+
+it("suggests nobody for a name that is only a little like one in the list", () => {
+  // Another position, another team, another first name, or too many letters.
+  const others = ["George Kittel QB", "Josh Allard BUF", "George Kitten KC", "Greg Kittel", "G. Kittel", "Josh Adams", "DeVonta Swift", "Kittel", "Jake Moody SF"];
+  expect(read(others.join("\n"))).toEqual({ ...nothing, missing: others });
+});
+
+it("knows the codes that other sites use for teams", () => {
+  expect(TEAM_ALIASES).toMatchObject({ jac: "JAX", lar: "LA", stl: "LA", wsh: "WAS", oak: "LV", lvr: "LV", sd: "LAC", gnb: "GB", kan: "KC", nwe: "NE", nor: "NO", sfo: "SF", tam: "TB", arz: "ARI", blt: "BAL", clv: "CLE", hst: "HOU" });
+  // One is a team of its own, and the other two teams share.
+  expect(TEAM_ALIASES).not.toHaveProperty("la");
+  expect(TEAM_ALIASES).not.toHaveProperty("ny");
 });
 
 it("reads an initial with the right team, and says so", () => {
