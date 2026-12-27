@@ -14,7 +14,7 @@ interface FormProps {
   synced: Synced | null;
   /** Whether there is no roster yet, so this is the first thing to do. */
   first: boolean;
-  onImport: (user: SleeperUser, league: SleeperLeague) => Promise<void>;
+  onImport: (user: SleeperUser, league: SleeperLeague, leagues: SleeperLeague[]) => Promise<void>;
 }
 
 /** Username, then league. With a single league the second step is skipped. */
@@ -47,7 +47,7 @@ export function SleeperForm({ season, synced, first, onImport }: FormProps) {
     const list = await findLeagues(found, season);
     setUser(found);
     setLeagues(list);
-    if (list.length === 1) await onImport(found, list[0]!);
+    if (list.length === 1) await onImport(found, list[0]!, list);
   });
 
   if (!open) {
@@ -94,7 +94,7 @@ export function SleeperForm({ season, synced, first, onImport }: FormProps) {
         <div role="group" aria-labelledby={`${id}-pick`} className={css.leagues}>
           <p id={`${id}-pick`}><b>Which league?</b></p>
           {leagues.map((league) => (
-            <button key={league.league_id} type="button" className={css.league} aria-disabled={busy !== null || undefined} onClick={() => void run(league.league_id, () => onImport(user, league))}>
+            <button key={league.league_id} type="button" className={css.league} aria-disabled={busy !== null || undefined} onClick={() => void run(league.league_id, () => onImport(user, league, leagues))}>
               <span><b>{league.name}</b><span>{describeLeague(league)}</span></span>
               <span className={css.go}>{busy === league.league_id ? "Loading" : <Arrow />}</span>
             </button>
@@ -111,24 +111,49 @@ const Arrow = () => (
   </svg>
 );
 
-interface BarProps { synced: Synced; inSync: boolean; checking: boolean; error: string | null; onCheck: () => void; /** On a phone, where the roster is closed. */ onEdit?: () => void }
+interface BarProps {
+  synced: Synced;
+  /** Every league of this visitor. */
+  leagues: SleeperLeague[];
+  inSync: boolean;
+  checking: boolean;
+  /** The id of the league that is on its way. */
+  switching: string | null;
+  error: string | null;
+  onCheck: () => void;
+  onSwitch: (league: SleeperLeague) => void;
+  /** On a phone, where the roster is closed. */
+  onEdit?: () => void;
+}
 
 /** Which team this is and how fresh, with a way to read it again. */
-export function SleeperBar({ synced, inSync, checking, error, onCheck, onEdit }: BarProps) {
+export function SleeperBar({ synced, leagues, inSync, checking, switching, error, onCheck, onSwitch, onEdit }: BarProps) {
   const time = new Date(synced.at);
   const today = time.toDateString() === new Date().toDateString();
   const when = time.toLocaleString(undefined, { ...(today ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" });
   const notes = [...synced.league.notes, ...synced.notes];
+  const options = leagues.some((l) => l.league_id === synced.league.league_id) ? leagues : [synced.league, ...leagues];
   return (
     <div className={css.bar}>
       <div className={css.barRow}>
-        <p>
-          <b>{synced.league.name}</b>
+        <div className={css.team}>
+          {options.length > 1 ? (
+            <select
+              className={css.switch}
+              aria-label="Sleeper league"
+              value={switching ?? synced.league.league_id}
+              onChange={(e) => onSwitch(options.find((l) => l.league_id === e.target.value)!)}
+            >
+              {options.map((l) => (
+                <option key={l.league_id} value={l.league_id}>{options.some((o) => o !== l && o.name === l.name) ? `${l.name} (${describeLeague(l)})` : l.name}</option>
+              ))}
+            </select>
+          ) : <b>{synced.league.name}</b>}
           <span>
-            <span role="status">{checking ? "Checking Sleeper" : inSync ? `From Sleeper, checked ${when}` : "The roster or lineup spots here aren't the ones in Sleeper."}</span>{" "}
+            <span role="status">{switching ? "Loading your team" : checking ? "Checking Sleeper" : inSync ? `From Sleeper, checked ${when}` : "The roster or lineup spots here aren't the ones in Sleeper."}</span>{" "}
             {inSync && <button type="button" className={css.again} aria-disabled={checking || undefined} onClick={onCheck}>Check again</button>}
           </span>
-        </p>
+        </div>
         {!inSync && <button type="button" className="button" aria-disabled={checking || undefined} onClick={onCheck}>Use my Sleeper team</button>}
         {inSync && onEdit && <button type="button" className="button" onClick={onEdit}>Edit roster</button>}
       </div>

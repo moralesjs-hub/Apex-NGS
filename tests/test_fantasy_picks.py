@@ -64,13 +64,13 @@ class League:
         ))
 
     def player(self, player_id, name, points=10.0, team="CIN", position="WR", status="ACT", weeks=(1, 2, 3, 4),
-               average=10.0, targets=5, lines=True, projected=(5, 6), **groups):
+               average=10.0, targets=5, lines=True, projected=(5, 6), passes=0, **groups):
         self.add(FantasyPlayer(
             player_id=player_id, player_name=name, search_name=name.lower(), position=position, team=team,
             roster_status=status, last_season=SEASON,
         ))
         for week in weeks:
-            self.play(player_id, week, team=team, position=position, base_points=average, targets=targets)
+            self.play(player_id, week, team=team, position=position, base_points=average, targets=targets, attempts=passes)
         for week in projected:
             self.project(player_id, week, points, lines=lines and week <= WEEK, games=len(weeks), average=average, **groups)
         self.db.commit()
@@ -254,6 +254,28 @@ def test_examples_are_healthy_players_who_can_still_play(pair):
     pair.db.get(FantasyGame, f"{WEEK}_KC").kickoff = NOW
     pair.db.commit()
     assert picks.examples(pair.db, NOW) == []
+
+
+def test_the_example_lineup_opens_a_week_without_finished_games(league, monkeypatch):
+    monkeypatch.setattr(picks, "EXAMPLE_ROSTER", {"QB": 1, "WR": 2})
+    league.player("qb", "Good Passer", 20.0, position="QB", team="KC", passes=30)
+    league.player("lost", "Lost Job", 25.0, position="QB", team="KC", passes=5)
+    for number, team in enumerate(("CIN", "KC", "GGG", "HHH")):
+        league.player(f"w{number}", f"Receiver {number}", 20.0 - number, team=team, projected=(4, 5, 6))
+    league.player("out", "Out Guy", 30.0, status="RES")
+
+    def example(now):
+        example = picks.example_lineup(league.db, now)
+        return example and (example["week"], example["player_ids"])
+
+    # Before the first game of week 5, two teams are on a bye.
+    assert example(NOW - timedelta(days=1)) == (5, ["qb", "w0", "w1"])
+    # Two teams have played. Next week everyone is back, and it takes the first and the third of four.
+    assert example(NOW) == (6, ["qb", "w0", "w2"])
+    # The season ends with week 6. Nobody can play, and its results aren't there yet.
+    league.project("qb", 4, 20.0)
+    league.db.commit()
+    assert example(SUNDAY + timedelta(days=8)) == (4, ["qb", "w0", "w2"])
 
 
 def test_a_player_out_without_a_line_does_not_drop_the_lines(pair):

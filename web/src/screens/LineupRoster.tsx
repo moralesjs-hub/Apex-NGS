@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { FantasyPlayer } from "../fantasy";
-import { countPlayers, describeSlots, exampleRoster, MAX_ROSTER, SLOTS, USUAL_SLOTS, writeSlots, type Slot, type Slots } from "../lineup";
+import { countPlayers, describeSlots, MAX_ROSTER, SLOTS, USUAL_SLOTS, writeSlots, type Slot, type Slots } from "../lineup";
 import { ReadingError } from "../readingError";
 import { readScreenshots, type ReadPictures } from "../rosterImage";
 import { readPasted, type PastedRoster, type Unclear } from "../rosterText";
@@ -35,7 +35,8 @@ interface Props {
   spots: ReactNode;
   /** `said` is for screen readers, and `undo` for a change that can be taken back. */
   onChange: (update: (roster: string[]) => string[], said: string, undo?: string) => void;
-  onExample: (roster: string[]) => void;
+  /** Shows an example, when there is one. */
+  onExample: (() => void) | null;
   /** The roster is complete, and the visitor wants to see the lineup. */
   onDone: () => void;
 }
@@ -58,7 +59,6 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
   const nameOf = (id: string) => known.get(id)?.player_name ?? "Unknown player";
   const rank = (id: string) => (ORDER.indexOf(known.get(id)?.position ?? "") + ORDER.length + 1) % (ORDER.length + 1);
   const shownRoster = [...roster].sort((a, b) => rank(a) - rank(b));
-  const example = roster.length === 0 ? exampleRoster(all) : [];
   const full = roster.length >= MAX_ROSTER;
 
   // A button that is pressed can go away with the change it makes. Focus moves on once `gone` has left the screen.
@@ -112,7 +112,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
         <button ref={pasteButton} type="button" className="button" aria-expanded={pasting} aria-controls={pasteId} onClick={() => setPasting(!pasting)}>
           Paste a roster
         </button>
-        {example.length >= 8 && <button type="button" className="button" onClick={() => { if (!quiet()) { onExample(example); onDone(); } }}>See an example</button>}
+        {onExample && <button type="button" className="button" onClick={() => { if (!quiet()) { onExample(); onDone(); } }}>See an example</button>}
         {roster.length > 0 && <button type="button" className="button" onClick={clear}>Clear</button>}
       </div>
       <div id={pasteId} hidden={!pasting}>
