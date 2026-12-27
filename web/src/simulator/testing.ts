@@ -15,118 +15,141 @@ export const PLAY: Play = {
     20
   ],
   "formation": "SHOTGUN",
+  "box": 6,
   "attackers": [
     {
       "name": "Aaron Banks",
       "pos": "G",
-      "number": 65
+      "number": 65,
+      "role": "LG"
     },
     {
       "name": "Sean Rhyan",
       "pos": "G",
-      "number": 75
+      "number": 75,
+      "role": "C"
     },
     {
       "name": "Jordan Morgan",
       "pos": "G",
-      "number": 77
+      "number": 77,
+      "role": "RG"
     },
     {
       "name": "Jordan Love",
       "pos": "QB",
-      "number": 10
+      "number": 10,
+      "role": "QB"
     },
     {
       "name": "Chris Brooks",
       "pos": "RB",
-      "number": 30
+      "number": 30,
+      "role": "RB"
     },
     {
       "name": "Zach Tom",
       "pos": "T",
-      "number": 50
+      "number": 50,
+      "role": "RT"
     },
     {
       "name": "Rasheed Walker",
       "pos": "T",
-      "number": 63
+      "number": 63,
+      "role": "LT"
     },
     {
       "name": "Josh Whyle",
       "pos": "TE",
-      "number": 81
+      "number": 81,
+      "role": "TE"
     },
     {
       "name": "Christian Watson",
       "pos": "WR",
-      "number": 9
+      "number": 9,
+      "role": "WR"
     },
     {
       "name": "Dontayvion Wicks",
       "pos": "WR",
-      "number": 13
+      "number": 13,
+      "role": "WR"
     },
     {
       "name": "Savion Williams",
       "pos": "WR",
-      "number": 83
+      "number": 83,
+      "role": "TE"
     }
   ],
   "defenders": [
     {
       "name": "Cordale Flott",
       "pos": "CB",
-      "number": 28
+      "number": 28,
+      "role": "RCB"
     },
     {
       "name": "Nic Jones",
       "pos": "CB",
-      "number": 31
+      "number": 31,
+      "role": "NB"
     },
     {
       "name": "Korie Black",
       "pos": "CB",
-      "number": 38
+      "number": 38,
+      "role": "LCB"
     },
     {
       "name": "Darius Alexander",
       "pos": "DT",
-      "number": 91
+      "number": 91,
+      "role": "RDT"
     },
     {
       "name": "Jevon Holland",
       "pos": "FS",
-      "number": 8
+      "number": 8,
+      "role": "S"
     },
     {
       "name": "Bobby Okereke",
       "pos": "ILB",
-      "number": 58
+      "number": 58,
+      "role": "LB"
     },
     {
       "name": "Demetrius Flannigan-Fowles",
       "pos": "ILB",
-      "number": 33
+      "number": 33,
+      "role": "LB"
     },
     {
       "name": "Dexter Lawrence",
       "pos": "NT",
-      "number": 97
+      "number": 97,
+      "role": "LDT"
     },
     {
       "name": "Brian Burns",
       "pos": "OLB",
-      "number": 0
+      "number": 0,
+      "role": "LDE"
     },
     {
       "name": "Abdul Carter",
       "pos": "OLB",
-      "number": 51
+      "number": 51,
+      "role": "RDE"
     },
     {
       "name": "Dane Belton",
       "pos": "SS",
-      "number": 24
+      "number": 24,
+      "role": "S"
     }
   ],
   "passer": 3,
@@ -179,6 +202,6 @@ export const turned = (play: Play): Play => {
     ...play, passing: [short!, middle!, deep!],
     result: result.intercepted
       ? { ...result, complete: true, yards: setup.airYards + 3, intercepted: false, interceptor: null, returned: false, swing: 21 }
-      : { ...result, complete: false, yards: 0, touchdown: false, intercepted: true, interceptor: defenders.findIndex(({ pos }) => pos === "CB"), swing: -21 },
+      : { ...result, complete: false, yards: 0, touchdown: false, intercepted: true, interceptor: defenders.findIndex(({ role }) => role === "RCB" || role === "LCB"), swing: -21 },
   };
 };

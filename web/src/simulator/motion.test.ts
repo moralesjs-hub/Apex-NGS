@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { depthRange, estimatedSeparation, fitSetup, loadPlays, SEASONS } from "./model";
 import { simulate } from "./motion";
 import { PLAY } from "./testing";
-import { COVERAGES, HALF_WIDTH, ROUTES, SIDES, type Coverage, type Frame, type Play, type Route, type Simulation, type Spot, type ThrowSetup } from "./types";
+import { COVERAGES, HALF_WIDTH, ROUTES, SIDES, type Coverage, type Frame, type Man, type Play, type Pose, type Role, type Route, type Simulation, type Spot, type ThrowSetup } from "./types";
 
 const STEP = 0.05;
 const gap = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -63,6 +63,61 @@ function checkBall({ name, play: { target, result }, setup, picture }: Case) {
   const flight = picture.arrival - picture.release;
   expect(flight, name).toBeGreaterThan(0.34);
   expect(flight, name).toBeLessThan(2 * Math.max(0.35, gap(picture.at(picture.release).ball, picture.spot) / 16.5));
+}
+
+const LINE: Role[] = ["LT", "LG", "C", "RG", "RT"];
+/** From the offense's left. */
+const FRONT: Role[] = ["RDE", "RDT", "NT", "LDT", "LDE"];
+/** Right in front of the offensive line, and not much wider. */
+const inBox = ({ x, y }: Spot) => x < 6.4 && Math.abs(y) < 6.4;
+/** How many are deep before the snap, and at least how many when the ball is thrown. */
+const SHELL: Record<Coverage, [before: number, deep: number]> = {
+  COVER_0: [0, 0], COVER_1: [1, 1], COVER_2: [2, 2], "2_MAN": [2, 2], COVER_3: [1, 3], COVER_4: [2, 4], COVER_6: [2, 3], COVER_9: [2, 3],
+};
+
+/** Before the snap everybody stands where he played, and the way the rules and the formation ask. */
+function checkLineUp({ name, play: { attackers, defenders, formation, target, result, box, situation }, setup, picture }: Case) {
+  const snap = picture.at(0);
+  const joined = (men: Man[], poses: Pose[]) => men.map((man, i) => ({ ...man, ...poses[i]!, wide: Math.abs(poses[i]!.y), i }));
+  const [ours, theirs] = [joined(attackers, snap.attackers), joined(defenders, snap.defenders)];
+  const widest = <T extends { wide: number }>(men: T[]) => men.reduce((a, b) => (b.wide > a.wide ? b : a));
+
+  // The offensive line from left to right, with a man at each end of it.
+  const line = LINE.map((role) => ours.find((man) => man.role === role)!);
+  expect(line.every((man, i) => !i || man.y - line[i - 1]!.y > 1.5), name).toBe(true);
+  expect(ours.filter((man) => man.x > -1.2).length, name).toBe(7);
+  for (const { role, x, wide, i, name: who } of ours) {
+    const label = `${name} ${who} ${role} ${x} ${wide}`;
+    if (role === "QB") expect(x, label).toBeCloseTo({ SHOTGUN: -5, PISTOL: -4, "UNDER CENTER": -1.25 }[formation], 1);
+    // Whoever is thrown to splits out if he wouldn't be there in time from the backfield.
+    else if (role === "RB") expect(x < -3 || i === target, label).toBe(true);
+    else if (!LINE.includes(role)) expect(x > -2 && wide > 5 && wide < 18, label).toBe(true);
+  }
+
+  // The defensive line, and behind it as many as were counted. They change sides if one of them made an interception on the other one.
+  const front = theirs.filter((man) => FRONT.includes(man.role)).sort((a, b) => a.y - b.y);
+  const thief = picture.real && result.interceptor !== null ? defenders[result.interceptor]!.role : null;
+  if (!thief || !FRONT.includes(thief)) expect(front.every((man, i) => !i || FRONT.indexOf(man.role) >= FRONT.indexOf(front[i - 1]!.role)), `${name} ${front.map((man) => man.role)}`).toBe(true);
+  for (const man of front) expect(man.x, `${name} ${man.name}`).toBeLessThan(2);
+  if (box !== null) expect(Math.abs(theirs.filter(inBox).length - Math.max(box, front.length)), `${name} box`).toBeLessThan(2);
+  // Linebackers behind it, if they aren't safeties by trade, and the safeties behind those.
+  for (const { role, pos, x, wide, name: who } of theirs) if (role === "LB" && !["FS", "SS", "S"].includes(pos)) expect(x > 3 && x < 6 && wide < 13, `${name} ${who} ${x} ${wide}`).toBe(true);
+  if (situation.yardsToEndZone > 8) expect(theirs.filter((man) => man.x > 10).length, `${name} deep`).toBe(SHELL[setup.coverage][0]);
+
+  for (const side of [-1, 1]) {
+    const split = ours.filter((man) => man.x > -2.5 && man.y * side > 4);
+    if (split.some((man) => man.role === "WR")) expect(widest(split).role, name).toBe("WR");
+    // A corner is outside of everybody else where a receiver is, unless so many rush and stay deep that nobody is left for him. If one of them made an
+    // interception, he may have been on the other side.
+    const corner = side > 0 ? "LCB" : "RCB";
+    if (!split.some((man) => man.wide > 8.5) || !defenders.some((man) => man.role === corner) || (setup.coverage === "2_MAN" && setup.rushers > 6)) continue;
+    const { role } = widest(theirs.filter((man) => man.y * side > 0));
+    expect(thief === "LCB" || thief === "RCB" ? role.slice(1) : role, `${name} ${side}`).toBe(thief === "LCB" || thief === "RCB" ? "CB" : corner);
+  }
+  // Nobody stands on another's feet, but for the passer behind the center.
+  for (const men of [ours, theirs]) men.forEach((a, i) => men.slice(i + 1).forEach((b) => {
+    if (![a, b].some((man) => man.role === "QB")) expect(gap(a, b), `${name} ${a.name} ${b.name}`).toBeGreaterThan(1.2);
+  }));
 }
 
 /** The closest defender is exactly as far from the target as asked. */
@@ -157,25 +212,13 @@ it("stays inside when there is little field left on either side", () => {
   }
 });
 
-it("lines up as the rules and the formation ask", () => {
-  for (const { name, play: { formation }, picture } of GRID) {
-    const { attackers, defenders } = picture.at(0);
-    expect(attackers.filter((man) => man.x > -1.2).length, name).toBe(7);
-    expect(attackers[PLAY.passer]!.x, name).toBeCloseTo({ SHOTGUN: -5, PISTOL: -4, "UNDER CENTER": -1.25 }[formation], 1);
-    expect(Math.min(...defenders.map((man) => man.x)), name).toBeGreaterThan(0);
-    const line = attackers.map((man, i) => ({ y: man.y, pos: PLAY.attackers[i]!.pos })).filter(({ pos }) => pos === "T" || pos === "G").sort((a, b) => a.y - b.y);
-    expect([line[0]!.pos, line.at(-1)!.pos], name).toEqual(["T", "T"]);
-  }
-});
+it("lines everybody up where he played", () => GRID.forEach(checkLineUp));
 
 it("shows the coverage: who is deep before the snap, and who is when the ball is thrown", () => {
-  const shell: Record<Coverage, [before: number, deep: number]> = {
-    COVER_0: [0, 0], COVER_1: [1, 1], COVER_2: [2, 2], "2_MAN": [2, 2], COVER_3: [1, 3], COVER_4: [2, 4], COVER_6: [2, 3], COVER_9: [2, 3],
-  };
   for (const coverage of COVERAGES) {
     const picture = simulate(PLAY, change({ coverage, route: "HITCH/CURL", airYards: 6, rushers: 4, pressure: false, timeToThrow: 2.8 }), 2);
     const count = (time: number, yards: number) => picture.at(time).defenders.filter((man) => man.x > yards).length;
-    const [before, deep] = shell[coverage];
+    const [before, deep] = SHELL[coverage];
     expect(count(0, 10), coverage).toBe(before);
     expect(count(picture.release, 12), coverage).toBeGreaterThanOrEqual(deep);
   }
@@ -247,7 +290,7 @@ it("does all that for the real plays, as they were and with a change", async () 
     const setup = i % 8 ? changed(from, (i - 4) / 8) : from.setup;
     const separation = estimatedSeparation(from, setup);
     const one: Case = { name: `${from.id} ${JSON.stringify(setup)}`, play: from, setup, separation, picture: simulate(from, setup, separation) };
-    [checkBall, checkSeparation, checkMotion].forEach((check) => check(one));
+    [checkBall, checkSeparation, checkMotion, checkLineUp].forEach((check) => check(one));
     expect(new Set(one.picture.rushing).size, one.name).toBe(setup.rushers);
     if (i % 8 === 0) checkEnding(one);
   }

@@ -35,7 +35,7 @@ def throw(**more):
         "lateral_reception": 0.0, "receiver_player_id": "offense8", "receiver_player_name": "O.Mani", "passer_player_id": "offense3",
         "passer_player_name": "O.Mand", "offense_formation": "SHOTGUN", "number_of_pass_rushers": 4.0, "time_to_throw": 2.5, "was_pressure": 0.0, "route": "HITCH/CURL",
         "defense_coverage_type": "COVER_3", "is_play_action": False, "is_qb_out_of_pocket": False, "is_throw_away": False, "is_trick_play": False, "man": 0.0, "pressure": 0.0,
-        **TEAMS, **more}
+        "n_offense_backfield": 1.0, "defenders_in_box": 6.0, **TEAMS, **more}
 
 
 def throws(*changes):
@@ -47,8 +47,8 @@ def test_keeps_only_throws_with_everything_the_model_asks_for():
                {"defense_coverage_type": "BLOWN"}, {"time_to_throw": np.nan}, {"number_of_pass_rushers": 0.0}, {"route": "GO", "air_yards": -1.0},
                {"defense_coverage_type": "2_MAN"}, {}]
     all_of_it = throws(*changes)
-    seen = ["game_id", "play_id", "offense_formation", "number_of_pass_rushers", "time_to_throw", "was_pressure", "route", "defense_coverage_type", *TEAMS]
-    charted = ["is_play_action", "is_qb_out_of_pocket", "is_throw_away", "is_trick_play"]
+    seen = ["game_id", "play_id", "offense_formation", "number_of_pass_rushers", "time_to_throw", "was_pressure", "route", "defense_coverage_type", "defenders_in_box", *TEAMS]
+    charted = ["is_play_action", "is_qb_out_of_pocket", "is_throw_away", "is_trick_play", "n_offense_backfield"]
     chart = all_of_it[["game_id", "play_id", *charted]].rename(columns={"game_id": "nflverse_game_id", "play_id": "nflverse_play_id"}).astype({"nflverse_play_id": int})
     # The first is thrown away, and the one before the last isn't charted.
     chart.loc[0, "is_throw_away"] = True
@@ -57,6 +57,8 @@ def test_keeps_only_throws_with_everything_the_model_asks_for():
     assert joined.play_id.tolist() == [12.0, 13.0]
     assert joined.man.tolist() == [1.0, 0.0]
     assert not joined.is_play_action.any()
+    # Nobody counted the backfield of the one that isn't charted, which is not the same as an empty one.
+    assert joined.n_offense_backfield.isna().tolist() == [True, False]
 
 
 def test_depth_ends_at_the_goal_line_and_wild_numbers_are_pulled_in():
@@ -205,6 +207,110 @@ def test_knows_a_man_by_his_last_name():
     assert not simulator.same_man("Jahmyr Gibbs", "")
 
 
+def seen(ngs=None, left=0.0, **more):
+    """What is known about where a man lined up that day."""
+    return simulator.Known(**{"ngs": ngs, "left": left, "charted": {}, "inside": 0.0, "weight": 250.0, **more})
+
+
+ATTACK = ["C", "G", "G", "QB", "RB", "T", "T", "TE", "WR", "WR", "WR"]
+
+
+def attack(changes=None, backfield=1, positions=ATTACK, target=8):
+    usual = [seen("C"), seen("G", -1), seen("G", 1), seen("QB"), seen("RB"), seen("T", -1), seen("T", 1), seen("TE"), seen("WR"), seen("SLOT_WR"), seen("WR")]
+    return simulator.offense_roles(positions, [(changes or {}).get(i, one) for i, one in enumerate(usual)], 3, target, backfield)
+
+
+def test_linemen_stand_where_they_played_that_day():
+    assert attack() == ["C", "RG", "LG", "QB", "RB", "RT", "LT", "TE", "WR", "SL", "WR"]
+    # What they did that day counts more than the roster: here a guard filled in at left tackle, and a tackle at left guard.
+    assert attack({2: seen("T", 0.5), 6: seen("G", 1)})[:7] == ["C", "RG", "LT", "QB", "RB", "RT", "LG"]
+    # With three guards and no center, the one whom the depth chart has as the second center is it.
+    guards = {0: seen("G", 1, charted={"G": 1.0}), 1: seen("G", -1, charted={"G": 1.0, "C": 0.5}), 2: seen("G", charted={"G": 1.0})}
+    assert attack(guards, positions=["G", *ATTACK[1:]])[:3] == ["LG", "C", "RG"]
+    # Somebody whom Next Gen Stats didn't see plays what the roster says.
+    assert attack({i: seen() for i in (0, 1, 2, 5, 6, 7, 8)}) == ["C", "LG", "RG", "QB", "RB", "LT", "RT", "TE", "WR", "SL", "WR"]
+
+
+def test_a_sixth_lineman_stands_next_to_them():
+    positions = ["C", "G", "G", "QB", "RB", "T", "T", "T", "WR", "WR", "WR"]
+    assert attack({7: seen("TE")}, positions=positions)[5:8] == ["RT", "LT", "TE"]
+    assert attack(positions=["C", "G", "TE", "QB", "RB", "T", "T", "TE", "WR", "WR", "WR"]) is None
+
+
+def test_as_many_stand_in_the_backfield_as_were_counted():
+    assert attack(backfield=0)[4] == "SL"
+    # The tight end is the likeliest to join the back.
+    assert attack(backfield=2)[7:] == ["RB", "WR", "SL", "WR"]
+    assert attack(backfield=2, target=7)[7:] == ["TE", "WR", "RB", "WR"]
+    # Where nobody counted, or not well, the backs are the ones.
+    assert attack(backfield=None) == attack(backfield=5) == attack()
+    two = ["C", "G", "G", "QB", "FB", "T", "T", "RB", "WR", "WR", "WR"]
+    assert attack({4: seen("FB"), 7: seen("RB")}, positions=two)[4:8] == ["SL", "RT", "LT", "RB"]
+    # One of two backs who was thrown to is the one who had left the backfield.
+    assert attack({7: seen("RB")}, positions=[*ATTACK[:7], "RB", "WR", "WR", "WR"], target=4)[4] == "SL"
+
+
+def defend(*men):
+    return simulator.defense_roles([pos for pos, _ in men], [known for _, known in men])
+
+
+def test_edge_rushers_are_the_ends_of_the_line_on_the_side_the_chart_has_them():
+    line = [("DE", seen("EDGE", -1)), ("DT", seen("INTERIOR_LINE", 1)), ("NT", seen("INTERIOR_LINE")), ("OLB", seen("EDGE", 0.2))]
+    assert defend(*line) == ["RDE", "LDT", "RDT", "LDE"]
+    # Who usually plays inside is the one of three who does, and otherwise the heaviest.
+    assert defend(("DE", seen("EDGE", 1, weight=280)), ("DE", seen("EDGE", inside=0.2)), ("OLB", seen("EDGE", -1, weight=280)), ("DT", seen("INTERIOR_LINE", 1))) == ["LDE", "RDT", "RDE", "LDT"]
+    assert defend(("DE", seen("EDGE", 1, weight=280)), ("DE", seen("EDGE", 2)), ("OLB", seen("EDGE", -1))) == ["NT", "LDE", "RDE"]
+    # With only one of them, the lightest of the others is the second end. The heaviest of three inside is in the middle.
+    five = [("DT", seen("INTERIOR_LINE", 1, weight=330)), ("OLB", seen("EDGE", -1)), ("DE", seen("INTERIOR_LINE", 1, weight=275)), ("DT", seen("INTERIOR_LINE", weight=300)), ("DT", seen("INTERIOR_LINE", 1, weight=310))]
+    assert defend(*five) == ["NT", "RDE", "LDE", "RDT", "LDT"]
+
+
+def test_nobody_but_linemen_and_edge_rushers_is_on_the_line():
+    # A safety who lined up next to the line for a few plays, and a linebacker who did inside.
+    assert defend(("SS", seen("EDGE", weight=205)), ("ILB", seen("INTERIOR_LINE", weight=230)), ("ILB", seen("MLB")), ("FS", seen("SAFETY"))) == ["LB", "LB", "LB", "S"]
+    # If Next Gen Stats has nothing, the position on the roster decides.
+    assert defend(("NT", seen()), ("DE", seen(None, 1)), ("OLB", seen()), ("MLB", seen()), ("CB", seen()), ("CB", seen(None, 1)), ("SS", seen())) == ["NT", "LDE", "RDE", "LB", "RCB", "LCB", "S"]
+
+
+def test_two_corners_stand_outside_and_the_others_in_the_slot():
+    corner, slot = seen("CB", -1), seen("SLOT_CB")
+    assert defend(("CB", corner), ("CB", slot), ("CB", seen("CB", 1)), ("SS", slot)) == ["RCB", "NB", "LCB", "NB"]
+    # Of three who played outside that day, the one who does it least.
+    assert defend(("CB", corner), ("CB", seen("CB", inside=0.4)), ("CB", seen("CB", 1))) == ["RCB", "NB", "LCB"]
+    assert defend(("CB", corner), ("CB", seen("CB", 1)), ("CB", seen("CB", charted={"NB": 1.0}))) == ["RCB", "LCB", "NB"]
+    assert defend(("CB", seen("CB", -1, weight=200)), ("CB", seen("CB", weight=180)), ("CB", seen("CB", 1, weight=200))) == ["RCB", "NB", "LCB"]
+    # One who came up to the line for some plays was in the slot.
+    assert defend(("CB", corner), ("CB", seen("OLB")), ("CB", seen("CB", 1)), ("CB", seen("EDGE"))) == ["RCB", "NB", "LCB", "NB"]
+    # Without another corner, the slot corner moves outside, but no safety.
+    assert defend(("CB", corner), ("CB", slot), ("FS", seen("SAFETY")), ("SS", slot)) == ["RCB", "LCB", "S", "NB"]
+    assert defend(("CB", corner), ("FS", seen("SAFETY")), ("SS", slot)) == ["RCB", "S", "NB"]
+
+
+def test_the_chart_of_the_week_says_who_is_on_the_left_before_the_rest_of_the_season_does():
+    men = {"season": 2024, "ngs_position": "T", "weight": 310.0}
+    rosters = pd.DataFrame([{**men, "week": week, "gsis_id": who} for week in (1, 2, 3) for who in ("a", "b", "c")] + [
+        {**men, "week": 1, "gsis_id": "d", "ngs_position": "EDGE"}, {**men, "week": 2, "gsis_id": "d", "ngs_position": "INTERIOR_LINE"}, {**men, "week": 3, "gsis_id": "d", "ngs_position": None}])
+    charts = pd.DataFrame([
+        (2024, 1, "a", "LT", 1), (2024, 2, "a", "LT", 1), (2024, 3, "a", "RT", 1), (2024, 3, "a", "LG", 2),
+        (2024, 1, "b", "RT", 2), (2024, 1, "b", "LT", 3), (2023, 9, "c", "LOT", 1), (2024, 2, "c", "KR", 1)], columns=["season", "week", "gsis_id", "spot", "place"])
+    known = simulator.what_is_known(rosters, charts)
+    assert known[2024, 1, "a"].left > 0 > known[2024, 3, "a"].left
+    # Not on the chart of the second week, but on the right in the first. And only ever listed the year before.
+    assert known[2024, 2, "b"].left < 0 < known[2024, 1, "c"].left < known[2024, 1, "a"].left
+    assert known[2024, 3, "a"].charted == {"T": 1.0, "G": 0.5}
+    assert known[2024, 2, "c"].charted == {}
+    assert (known[2024, 1, "d"].ngs, known[2024, 3, "d"].ngs, known[2024, 3, "d"].inside, known[2024, 1, "d"].weight) == ("EDGE", None, 0.5, 310)
+
+
+def test_a_daily_chart_counts_from_the_game_after_it():
+    daily = pd.DataFrame([("2025-09-01T07:00:00Z", "AAA", "a", "LT", 1), ("2025-09-07T07:00:00Z", "AAA", "a", "RT", 2), ("2025-09-08T07:00:00Z", "AAA", "a", "LG", 1), ("2025-09-09T07:00:00Z", "BBB", "b", "RCB", 1)],
+                         columns=["dt", "team", "gsis_id", "pos_abb", "pos_rank"])
+    games = pd.DataFrame([(2025, 1, "2025-09-07", "AAA", "BBB"), (2025, 2, "2025-09-14", "CCC", "AAA")], columns=["season", "week", "game_date", "home_team", "away_team"])
+    charts = simulator.by_week(daily, games)
+    assert charts.to_dict("records") == [
+        {"season": 2025, "week": 1, "gsis_id": "a", "spot": "RT", "place": 2}, {"season": 2025, "week": 2, "gsis_id": "a", "spot": "LG", "place": 1}]
+
+
 def one(**more):
     return next(throws(more).itertuples())
 
@@ -212,9 +318,13 @@ def one(**more):
 def test_a_play_says_who_threw_to_whom_and_how_it_ended():
     receivers = pd.DataFrame({"separation": [2.849], "airYards": [11.24], "manShare": [0.314]}, index=pd.MultiIndex.from_tuples([(2025, "offense8")]))
     season = [[300, 210, 9, 2], [90, 50, 6, 3], [40, 15, 4, 1]]
-    play = simulator.as_play(one(), receivers, {(2025, "offense3"): season, (2024, "offense3"): None})
+    known = {(2025, 1, "offense9"): seen("SLOT_WR"), (2025, 1, "offense6"): seen("T", 1), (2025, 2, "offense5"): seen("T", 2), (2025, 1, "defense3"): seen("CB", 1)}
+    play = simulator.as_play(one(), receivers, {(2025, "offense3"): season, (2024, "offense3"): None}, known)
     assert play["id"] == "2025_01_AAA_BBB-1" and play["score"] == [7, 3] and play["clock"] == "05:56"
-    assert play["attackers"][play["passer"]] == {"name": "Offense Mand", "pos": "QB", "number": 13}
+    assert play["attackers"][play["passer"]] == {"name": "Offense Mand", "pos": "QB", "number": 13, "role": "QB"}
+    assert [man["role"] for man in play["attackers"]] == ["C", "LG", "RG", "QB", "RB", "RT", "LT", "TE", "WR", "SL", "WR"]
+    assert [man["role"] for man in play["defenders"]] == ["RCB", "NB", "NB", "LCB", "LDT", "RDT", "LDE", "RDE", "LB", "LB", "S"]
+    assert play["box"] == 6
     assert play["attackers"][play["target"]]["name"] == "Offense Mani"
     assert play["setup"] == {"route": "HITCH/CURL", "airYards": 6, "side": "left", "coverage": "COVER_3", "rushers": 4, "pressure": False, "timeToThrow": 2.5}
     assert play["result"] == {"complete": True, "yards": 9, "touchdown": False, "intercepted": False, "interceptor": None, "returned": False, "before": 62.5, "swing": 5.0}
@@ -223,32 +333,39 @@ def test_a_play_says_who_threw_to_whom_and_how_it_ended():
 
 
 def test_a_passer_without_a_regular_season_has_an_empty_one():
-    assert simulator.as_play(one(), NOBODY, {})["passing"] == [[0, 0, 0, 0]] * 3
+    assert simulator.as_play(one(), NOBODY, {}, {})["passing"] == [[0, 0, 0, 0]] * 3
+
+
+def test_nobody_counted_is_not_the_same_as_none():
+    play = simulator.as_play(one(n_offense_backfield=np.nan, defenders_in_box=np.nan), NOBODY, {}, {})
+    assert play["attackers"][4]["role"] == "RB" and play["box"] is None
+    assert simulator.as_play(one(n_offense_backfield=0.0), NOBODY, {}, {})["attackers"][4]["role"] == "SL"
 
 
 STOLEN = {"complete_pass": 0.0, "interception": 1.0, "interception_player_id": "defense10", "interception_player_name": "D.Mank", "yards_gained": 0.0, "wpa": -0.2}
 
 
 def test_an_interception_names_the_man_who_made_it():
-    play = simulator.as_play(one(**STOLEN), NOBODY, {})
+    play = simulator.as_play(one(**STOLEN), NOBODY, {}, {})
     assert play["result"] == {"complete": False, "yards": 0, "touchdown": False, "intercepted": True, "interceptor": 10, "returned": False, "before": 62.5, "swing": -20.0}
-    assert play["defenders"][10] == {"name": "Defense Mank", "pos": "FS", "number": 20}
+    assert play["defenders"][10] == {"name": "Defense Mank", "pos": "FS", "number": 20, "role": "S"}
     assert play["receiver"] is None
 
     # A touchdown by the defense isn't one for the offense. After an interception the offense can score too, by taking the ball back.
-    returned = simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="BBB"), NOBODY, {})["result"]
+    returned = simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="BBB"), NOBODY, {}, {})["result"]
     assert (returned["returned"], returned["touchdown"]) == (True, False)
-    assert not simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="AAA"), NOBODY, {})["result"]["returned"]
+    assert not simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="AAA"), NOBODY, {}, {})["result"]["returned"]
 
     for change in ({"interception_player_id": "someone else"}, {"interception_player_id": None}, {"interception_player_name": "D.Other"}):
-        assert simulator.as_play(one(**{**STOLEN, **change}), NOBODY, {}) is None
+        assert simulator.as_play(one(**{**STOLEN, **change}), NOBODY, {}, {}) is None
 
 
 def test_a_play_whose_lists_do_not_fit_is_left_out():
-    assert simulator.as_play(one(receiver_player_id="someone else"), NOBODY, {}) is None
-    assert simulator.as_play(one(receiver_player_name="O.Other"), NOBODY, {}) is None
-    assert simulator.as_play(one(passer_player_id="offense4", passer_player_name="O.Mane"), NOBODY, {}) is None
-    assert simulator.as_play(one(offense_names="Only;Three;Men"), NOBODY, {}) is None
+    assert simulator.as_play(one(receiver_player_id="someone else"), NOBODY, {}, {}) is None
+    assert simulator.as_play(one(receiver_player_name="O.Other"), NOBODY, {}, {}) is None
+    assert simulator.as_play(one(passer_player_id="offense4", passer_player_name="O.Mane"), NOBODY, {}, {}) is None
+    assert simulator.as_play(one(offense_names="Only;Three;Men"), NOBODY, {}, {}) is None
+    assert simulator.as_play(one(offense_positions=";".join(["C", "G", "TE", *ATTACK[3:]])), NOBODY, {}, {}) is None
 
 
 def test_picks_the_biggest_swings_with_some_that_went_wrong_and_nobody_too_often():
@@ -257,7 +374,7 @@ def test_picks_the_biggest_swings_with_some_that_went_wrong_and_nobody_too_often
         "game_id": f"2025_{i:02d}_AAA_BBB", "receiver_player_id": f"offense{7 + i % 4}", "receiver_player_name": f"O.Man{'hijk'[i % 4]}", "route": routes[i % 13],
         "wpa": 0.3 - i / 200, "complete_pass": float(i < 30), "yards_gained": 9.0 if i < 30 else 0.0,
     } for i in range(40)])
-    picked = simulator.pick_plays(season, DEPTHS, NOBODY, {})
+    picked = simulator.pick_plays(season, DEPTHS, NOBODY, {}, {})
     swings = [play["result"]["swing"] for play in picked]
     assert len(picked) == simulator.PLAYS and swings == sorted(swings, reverse=True)
     assert swings[0] == 30.0
@@ -267,7 +384,7 @@ def test_picks_the_biggest_swings_with_some_that_went_wrong_and_nobody_too_often
     odd = [{"penalty": 1.0}, {"fumble": 1.0}, {"lateral_reception": 1.0}, {"is_trick_play": True}, {"air_yards": 45.0}, {"time_to_throw": 12.0},
            {"number_of_pass_rushers": 8.0},
            {"offense_formation": None}, {"wp": np.nan}, {"wpa": np.nan}, {"yards_gained": 30.0, "wpa": -0.2}]
-    assert simulator.pick_plays(throws(*odd), DEPTHS, NOBODY, {}) == []
+    assert simulator.pick_plays(throws(*odd), DEPTHS, NOBODY, {}, {}) == []
 
 
 def test_files_are_small_but_have_a_line_for_each_entry(tmp_path):

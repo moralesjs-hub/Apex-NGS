@@ -659,8 +659,8 @@ function About() {
           zone are only compared with each other.
         </li>
         <li>
-          <strong>The picture</strong> shows the men who really played, but uses no player tracking data. Where they line up and run is made up to fit the route, the coverage and the timing. The separation is a rough estimate.
-          It starts from the receiver's season average, or the league's if he had too few targets, and plays no part in the chance.
+          <strong>The picture</strong> shows the men who really played, each in the position he had in that game, such as left tackle or slot corner. It uses no player tracking data: the exact spots and the runs are made up to
+          fit the route, the coverage and the timing. The separation is a rough estimate. It starts from the receiver's season average, or the league's if he had too few targets, and plays no part in the chance.
         </li>
         <li>
           <strong>The plays</strong> are from {first} to {last}. Each season has a dozen for each team, out of those that moved its chance to win the most, up or down. That chance is nflverse's estimate. The {last + 1} season
@@ -669,7 +669,7 @@ function About() {
         <li>
           <strong>The data</strong> is <a href="https://github.com/nflverse/nflverse-data">FTN Data via nflverse</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>)
           and <a href="https://github.com/nflverse/nflverse-data/releases">nflverse play-by-play</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), joined and shortened here. The receivers' averages
-          are the NFL's Next Gen Stats.
+          and the positions are the NFL's Next Gen Stats, and who plays on the left or the right is from depth charts.
         </li>
       </ul>
     </details>

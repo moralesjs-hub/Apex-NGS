@@ -1,15 +1,16 @@
 """Makes the data of the play simulator: python scripts/build_simulator.py [--cache FOLDER]
 
-It downloads play-by-play, participation, FTN charting and Next Gen Stats from nflverse, fits the chances of a catch and of a
-pick, tests them on seasons they haven't seen, and writes web/src/simulator/data. The same downloads always give the same files.
+It downloads play-by-play, participation, FTN charting, Next Gen Stats, rosters and depth charts from nflverse, fits the chances of a
+catch and of a pick, tests them on seasons they haven't seen, and writes web/src/simulator/data. The same downloads always give the same files.
 The rounds of the guessing game are dealt from the plays afterwards, by `npm run deal` in web/.
 """
 import argparse
 import json
 import re
 import unicodedata
+from itertools import combinations
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 import httpx
 import numpy as np
@@ -49,6 +50,34 @@ PASSER_BANDS = [10, 20]
 PLAYS = 12
 MISSES = 3
 
+# Where Next Gen Stats had a man for most of a game, by the names used here. SL is a receiver in the slot, NB a corner there, and I and E are inside and at the edge of the defensive line.
+NGS_UNITS = {"T": "T", "G": "G", "C": "C", "TE": "TE", "WR": "WR", "SLOT_WR": "SL", "RB": "RB", "FB": "RB",
+         "INTERIOR_LINE": "I", "EDGE": "E", "MLB": "LB", "OLB": "LB", "CB": "CB", "SLOT_CB": "NB", "SAFETY": "S", "HIGH_SAFETY": "S"}
+# The same for the positions of a roster, which only count where there is nothing better.
+ROSTER_UNITS = {"T": "T", "G": "G", "C": "C", "OL": "G", "LS": "C", "TE": "TE", "WR": "WR", "RB": "RB", "HB": "RB", "FB": "RB",
+             "DT": "I", "NT": "I", "DL": "I", "DE": "E", "OLB": "E", "ILB": "LB", "MLB": "LB", "LB": "LB", "CB": "CB", "FS": "S", "SS": "S", "S": "S", "DB": "S"}
+# What the names on depth charts stand for: the unit, and 1 for its left side as the team itself sees it, or -1 for the right.
+# In 2025 the charts are ESPN's, which name a line of three's outside linebackers after the weak and the strong side, and have the weak one on the left.
+CHART_UNITS = {"LT": ("T", 1), "LOT": ("T", 1), "LG": ("G", 1), "C": ("C", 0), "RG": ("G", -1), "RT": ("T", -1), "ROT": ("T", -1),
+          "LDE": ("E", 1), "LE": ("E", 1), "LOLB": ("E", 1), "WLB": ("E", 1), "RDE": ("E", -1), "RE": ("E", -1), "ROLB": ("E", -1), "SLB": ("E", -1),
+          "LDT": ("I", 1), "NT": ("I", 0), "RDT": ("I", -1), "LCB": ("CB", 1), "RCB": ("CB", -1), "NB": ("NB", 0), "NCB": ("NB", 0), "NKL": ("NB", 0), "N": ("NB", 0)}
+
+
+class Known(NamedTuple):
+    """What the sources say about where a man lined up in a game."""
+    # Where Next Gen Stats had him for most of it, by its own names.
+    ngs: Optional[str] = None
+    # Above 0 if the depth charts have him on the left, as his own team sees it, and below 0 if on the right.
+    left: float = 0.0
+    # The units they had him in that week: 1 for a starter, 1/2 for the second man, and so on.
+    charted: Dict[str, float] = {}
+    # In which share of all his games he played on the inside of a defensive line or in the slot.
+    inside: float = 0.0
+    weight: float = 0.0
+
+
+Line = Dict[Tuple[int, int, str], Known]
+
 
 def read(cache: Path, release: str, name: str) -> Path:
     path = cache / name
@@ -63,26 +92,30 @@ def read(cache: Path, release: str, name: str) -> Path:
     return path
 
 
-def load(cache: Path) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """The throws for the model, all passes of the regular season, and the Next Gen Stats averages."""
+def load(cache: Path) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, Line]:
+    """The throws for the model, all passes of the regular season, the Next Gen Stats averages, and where everyone lined up in each game."""
     played = [
         "game_id", "play_id", "season", "week", "home_team", "posteam", "defteam", "qtr", "time", "posteam_score", "defteam_score", "down", "ydstogo",
         "yardline_100", "play_type", "qb_dropback", "pass_attempt", "sack", "qb_spike", "two_point_attempt", "air_yards", "pass_location", "complete_pass",
         "interception", "pass_touchdown", "return_touchdown", "td_team", "yards_gained", "wp", "wpa", "cp", "penalty", "fumble", "lateral_reception",
         "receiver_player_id", "receiver_player_name", "passer_player_id", "passer_player_name", "interception_player_id", "interception_player_name"]
     men = [f"{side}_{what}" for side in ("offense", "defense") for what in ("players", "names", "positions", "numbers")]
-    seen = ["nflverse_game_id", "play_id", "offense_formation", "number_of_pass_rushers", "time_to_throw", "was_pressure", "route", "defense_coverage_type", *men]
-    charted = ["nflverse_game_id", "nflverse_play_id", "is_play_action", "is_qb_out_of_pocket", "is_throw_away", "is_trick_play"]
-    seasons, passes = [], []
+    seen = ["nflverse_game_id", "play_id", "offense_formation", "number_of_pass_rushers", "time_to_throw", "was_pressure", "route", "defense_coverage_type",
+            "defenders_in_box", *men]
+    charted = ["nflverse_game_id", "nflverse_play_id", "is_play_action", "is_qb_out_of_pocket", "is_throw_away", "is_trick_play", "n_offense_backfield"]
+    seasons, passes, rosters, charts = [], [], [], []
     for year in SEASONS:
-        plays = pd.read_parquet(read(cache, "pbp", f"play_by_play_{year}.parquet"), columns=played)
+        plays = pd.read_parquet(read(cache, "pbp", f"play_by_play_{year}.parquet"), columns=[*played, "game_date", "away_team"])
         part = pd.read_parquet(read(cache, "pbp_participation", f"pbp_participation_{year}.parquet"), columns=seen)
         chart = pd.read_parquet(read(cache, "ftn_charting", f"ftn_charting_{year}.parquet"), columns=charted)
         seasons.append(join(plays, part, chart))
         passes.append(regular_season(plays, part))
+        rosters.append(pd.read_parquet(read(cache, "weekly_rosters", f"roster_weekly_{year}.parquet"), columns=["season", "week", "gsis_id", "ngs_position", "weight"]))
+        chart = pd.read_parquet(read(cache, "depth_charts", f"depth_charts_{year}.parquet"))
+        charts.append(by_week(chart, plays) if "dt" in chart else chart.rename(columns={"depth_position": "spot", "depth_team": "place"}))
     ngs = pd.read_parquet(read(cache, "nextgen_stats", "ngs_receiving.parquet"))
     ngs = ngs[ngs.season.isin(SEASONS) & (ngs.season_type == "REG")]
-    return pd.concat(seasons, ignore_index=True), pd.concat(passes, ignore_index=True), ngs
+    return pd.concat(seasons, ignore_index=True), pd.concat(passes, ignore_index=True), ngs, what_is_known(pd.concat(rosters), pd.concat(charts))
 
 
 def join(plays: pd.DataFrame, part: pd.DataFrame, chart: pd.DataFrame) -> pd.DataFrame:
@@ -109,6 +142,106 @@ def regular_season(plays: pd.DataFrame, part: pd.DataFrame) -> pd.DataFrame:
     part = part.rename(columns={"nflverse_game_id": "game_id"}).astype({"play_id": float})[["game_id", "play_id", "defense_coverage_type"]]
     plays = plays[(plays.week <= 18) & (plays.qb_dropback == 1) & (plays.two_point_attempt == 0)]
     return plays.astype({"play_id": float}).merge(part, on=["game_id", "play_id"], how="left", validate="1:1")
+
+
+def by_week(daily: pd.DataFrame, plays: pd.DataFrame) -> pd.DataFrame:
+    """Depth charts that come out every day, as those of the weeks: for each game, the last one before it."""
+    games = plays[["season", "week", "game_date", "home_team", "away_team"]].drop_duplicates()
+    games = pd.concat([games.rename(columns={side: "team"})[["season", "week", "game_date", "team"]] for side in ("home_team", "away_team")])
+    daily = daily.assign(day=daily.dt.str[:10])
+    days = games.merge(daily[["team", "day"]].drop_duplicates(), on="team")
+    last = days[days.day <= days.game_date].groupby(["season", "week", "team"], as_index=False).day.max()
+    charts = last.merge(daily, on=["team", "day"]).rename(columns={"pos_abb": "spot", "pos_rank": "place"})
+    return charts[["season", "week", "gsis_id", "spot", "place"]]
+
+
+def what_is_known(rosters: pd.DataFrame, charts: pd.DataFrame) -> Line:
+    """By season, week and man, what the weekly rosters and the depth charts say about where he lined up."""
+    rosters = rosters.dropna(subset=["gsis_id"]).drop_duplicates(["season", "week", "gsis_id"])
+    seen = rosters.dropna(subset=["ngs_position"])
+    inside = seen.ngs_position.isin(["INTERIOR_LINE", "SLOT_CB"]).groupby(seen.gsis_id).mean().to_dict()
+
+    charts = charts[charts.spot.isin(list(CHART_UNITS))].dropna(subset=["gsis_id", "week"])
+    share = 1 / pd.to_numeric(charts.place, errors="coerce").clip(lower=1).fillna(9)
+    charts = charts.assign(unit=charts.spot.map(lambda spot: CHART_UNITS[spot][0]), share=share, left=share * charts.spot.map(lambda spot: CHART_UNITS[spot][1]))
+    weeks = charts.groupby(["season", "week", "gsis_id"]).left.sum()
+    seasons, ever = weeks.groupby(["season", "gsis_id"]).mean().to_dict(), weeks.groupby("gsis_id").mean().to_dict()
+    weeks = weeks.to_dict()
+    charted: Dict[tuple, Dict[str, float]] = {}
+    for (season, week, man, unit), value in charts.groupby(["season", "week", "gsis_id", "unit"]).share.max().items():
+        charted.setdefault((season, week, man), {})[unit] = value
+    out = {}
+    for season, week, man, ngs, weight in rosters[["season", "week", "gsis_id", "ngs_position", "weight"]].itertuples(index=False):
+        key = (season, week, man)
+        # The chart of the week decides. The rest of the season counts if it doesn't, and other seasons if that doesn't either.
+        left = 100 * weeks.get(key, 0) + 10 * seasons.get((season, man), 0) + ever.get(man, 0)
+        out[key] = Known(ngs if isinstance(ngs, str) else None, left, charted.get(key, {}), inside.get(man, 0.0), weight)
+    return out
+
+
+def unit_of(pos: str, known: Known, units: Tuple[str, ...]) -> Optional[str]:
+    """Which of these units he was in: by what he did that day, and otherwise by the roster. None if neither says."""
+    return next((unit for unit in (NGS_UNITS.get(known.ngs), ROSTER_UNITS.get(pos)) if unit in units), None)
+
+
+def by_side(men: Iterable[int], known: List[Known]) -> List[int]:
+    """From left to right, as their own team sees it."""
+    return sorted(men, key=lambda i: (-known[i].left, i))
+
+
+def offense_roles(positions: List[str], known: List[Known], passer: int, target: int, backfield: Optional[float]) -> Optional[List[str]]:
+    """Each man's role in the line-up: QB, the linemen from LT to RT, TE beside them, WR outside, SL in the slot, and RB in the backfield.
+
+    `backfield` is how many were counted there, without the passer. None if five of them can't be the line.
+    """
+    linemen = [i for i, pos in enumerate(positions) if ROSTER_UNITS.get(pos) in ("T", "G", "C") and i != passer]
+    if len(linemen) < 5:
+        return None
+
+    def fit(kind: str, men: Tuple[int, ...]) -> float:
+        return sum(4 * (NGS_UNITS.get(known[i].ngs) == kind) + 2 * known[i].charted.get(kind, 0) + (ROSTER_UNITS[positions[i]] == kind) for i in men)
+
+    lines = [((center,), guards, tackles) for center in linemen for guards in combinations([i for i in linemen if i != center], 2)
+             for tackles in combinations([i for i in linemen if i != center and i not in guards], 2)]
+    (center,), guards, tackles = max(lines, key=lambda line: sum(fit(kind, men) for kind, men in zip("CGT", line)))
+    roles = {passer: "QB", center: "C", **dict(zip(by_side(guards, known), ("LG", "RG"))), **dict(zip(by_side(tackles, known), ("LT", "RT")))}
+
+    others = [i for i in range(len(positions)) if i not in roles]
+    units = {i: unit_of(positions[i], known[i], ("TE", "WR", "SL", "RB")) or ("TE" if i in linemen else "SL") for i in others}
+    backs = sum(unit == "RB" for unit in units.values())
+    count = backs if backfield is None or not 0 <= backfield <= 3 else int(backfield)
+    # Backs first, and a halfback before a fullback. Then a tight end is the likeliest. The man thrown to is easier to have left it.
+    likely = sorted(others, key=lambda i: (units[i] != "RB", "FB" in (positions[i], known[i].ngs), i == target, ["RB", "TE", "SL", "WR"].index(units[i])))
+    roles.update({i: "RB" if i in likely[:count] else "SL" if units[i] == "RB" else units[i] for i in others})
+    return [roles[i] for i in range(len(positions))]
+
+
+def defense_roles(positions: List[str], known: List[Known]) -> List[str]:
+    """Each man's role in the line-up: the line from LDE to RDE, LB behind it, LCB and RCB outside, NB in the slot and S. Left and right are as the defense sees them."""
+    units = [unit_of(pos, man, ("I", "E", "LB", "CB", "NB", "S")) or "LB" for pos, man in zip(positions, known)]
+    # Whoever came up to the line for some plays doesn't make a bigger line of it. If he is a corner, he is the one in the slot.
+    trades = [ROSTER_UNITS.get(pos) for pos in positions]
+    units = ["NB" if trade == "CB" and unit in ("I", "E", "LB") else "LB" if (unit, trade) in (("I", "LB"), ("I", "S"), ("E", "S")) else unit for trade, unit in zip(trades, units)]
+    roles = dict(enumerate(units))
+
+    line = [i for i, unit in enumerate(units) if unit in ("I", "E")]
+    # Of too many edge rushers, the one who does it most plays inside, or the heaviest. Of too few, it is the other way round.
+    line.sort(key=lambda i: (units[i] != "E", known[i].inside, known[i].weight, -i))
+    ends, inner = (line[:2], line[2:]) if len(line) > 1 else ([], line)
+    roles.update(zip(by_side(ends, known), ("LDE", "RDE")))
+    nose = max(inner, key=lambda i: (positions[i] == "NT", known[i].weight)) if len(inner) % 2 else None
+    rest = by_side([i for i in inner if i != nose], known)
+    roles.update({man: "LDT" if i < len(rest) / 2 else "RDT" for i, man in enumerate(rest)})
+    if nose is not None:
+        roles[nose] = "NT"
+
+    # Two corners are outside. If too few were that day, the others who are corners by trade move there.
+    able = [i for i, unit in enumerate(units) if "CB" in (unit, trades[i])]
+    able.sort(key=lambda i: (["CB", "NB", "S"].index(units[i]), known[i].charted.get("NB", 0), known[i].inside, -known[i].weight))
+    outside = by_side(able[:2], known)
+    roles.update({i: "NB" for i in able[2:] if units[i] == "CB"})
+    roles.update(zip(outside, ("LCB", "RCB") if len(outside) == 2 or (outside and known[outside[0]].left > 0) else ("RCB",)))
+    return [roles[i] for i in range(len(positions))]
 
 
 def route_depths(throws: pd.DataFrame) -> Dict[str, dict]:
@@ -354,7 +487,7 @@ def as_situation(row) -> dict:
             "outOfPocket": bool(row.is_qb_out_of_pocket), "playAction": bool(row.is_play_action)}
 
 
-def as_play(row, receivers: pd.DataFrame, passers: Dict[tuple, list]) -> Optional[dict]:
+def as_play(row, receivers: pd.DataFrame, passers: Dict[tuple, list], line: Line) -> Optional[dict]:
     """A throw as the page wants it (Play in types.ts), or None if the lists of players don't fit it."""
     sides = {side: men(row, side) for side in ("offense", "defense")}
     ids, others = row.offense_players.split(";"), row.defense_players.split(";")
@@ -372,13 +505,22 @@ def as_play(row, receivers: pd.DataFrame, passers: Dict[tuple, list]) -> Optiona
     interceptor = others.index(row.interception_player_id) if intercepted and row.interception_player_id in others else None
     if intercepted and (interceptor is None or not same_man(sides["defense"][interceptor]["name"], row.interception_player_name)):
         return None
-    known = (row.season, row.receiver_player_id)
-    receiver = receivers.loc[known] if known in receivers.index else None
+    ours, theirs = ([line.get((row.season, row.week, man), Known()) for man in team] for team in (ids, others))
+    backfield, box = (None if pd.isna(counted) else int(counted) for counted in (row.n_offense_backfield, row.defenders_in_box))
+    roles = offense_roles([man["pos"] for man in sides["offense"]], ours, passer, target, backfield)
+    if not roles:
+        return None
+    roles += defense_roles([man["pos"] for man in sides["defense"]], theirs)
+    for man, role in zip([*sides["offense"], *sides["defense"]], roles):
+        man["role"] = role
+    season = (row.season, row.receiver_player_id)
+    receiver = receivers.loc[season] if season in receivers.index else None
     complete = bool(row.complete_pass)
     return {
         "id": f"{row.game_id}-{int(row.play_id)}", "season": int(row.season), "week": int(row.week), "offense": row.posteam, "defense": row.defteam,
         "home": row.home_team, "quarter": int(row.qtr), "clock": row.time, "score": [int(row.posteam_score), int(row.defteam_score)],
-        "formation": row.offense_formation, "attackers": sides["offense"], "defenders": sides["defense"], "passer": passer, "target": target,
+        "formation": row.offense_formation, "box": box, "attackers": sides["offense"], "defenders": sides["defense"],
+        "passer": passer, "target": target,
         "setup": as_setup(row), "situation": as_situation(row),
         "result": {"complete": complete, "yards": int(row.yards_gained) if complete else 0, "touchdown": complete and bool(row.pass_touchdown),
                    "intercepted": intercepted, "interceptor": interceptor, "returned": intercepted and row.return_touchdown == 1 and row.td_team == row.defteam,
@@ -390,7 +532,7 @@ def as_play(row, receivers: pd.DataFrame, passers: Dict[tuple, list]) -> Optiona
     }
 
 
-def pick_plays(throws: pd.DataFrame, depths: Dict[str, dict], receivers: pd.DataFrame, passers: Dict[tuple, list]) -> List[dict]:
+def pick_plays(throws: pd.DataFrame, depths: Dict[str, dict], receivers: pd.DataFrame, passers: Dict[tuple, list], line: Line) -> List[dict]:
     """Each offense's throws that moved its chance to win the most, up or down. Some always went wrong, and no man or game takes over the list."""
     low, high = (throws.route.map(lambda route: depths[route][end]) for end in ("from", "to"))
     plain = (throws.play_type == "pass") & (throws.penalty != 1) & (throws.fumble != 1) & (throws.lateral_reception != 1) & ~throws.is_trick_play
@@ -415,7 +557,7 @@ def pick_plays(throws: pd.DataFrame, depths: Dict[str, dict], receivers: pd.Data
                     continue
                 if sum(row.game_id == other.game_id for other in near) >= 2 or sum(row.route == other.route for other in near) >= 4:
                     continue
-                play = as_play(row, receivers, passers)
+                play = as_play(row, receivers, passers, line)
                 if play:
                     chosen.append((row, play))
 
@@ -463,7 +605,7 @@ def main() -> None:
     args = parser.parse_args()
     args.cache.mkdir(parents=True, exist_ok=True)
 
-    throws, passes, ngs = load(args.cache)
+    throws, passes, ngs, line = load(args.cache)
     depths = route_depths(throws)
     groups = features(throws, depths)
     x = table(groups)
@@ -488,7 +630,7 @@ def main() -> None:
     }, deep=3)
     write(OUT / "checks.json", checks(throws, (weights, pick_weights), depths))
     for season in SEASONS:
-        plays = pick_plays(throws[throws.season == season], depths, receivers, passers)
+        plays = pick_plays(throws[throws.season == season], depths, receivers, passers, line)
         write(OUT / f"plays-{season}.json", plays)
         print(f"{season}: {len(plays)} plays")
     print(json.dumps({"accuracy": tested, "separation": space}, indent=1))

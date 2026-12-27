@@ -108,7 +108,9 @@ How obvious a player is comes from an estimate in that script: what he produced,
 
 The page `/simulator` shows real passes on a 3D field, in two parts. In "Change a play" visitors change the throw or the defense and see the chance of a completion move. In "Caught or picked?" a play stops at the throw, and they guess how it ended. There are 12 plays for each offense and season from 2023 to 2025, the ones that changed the chance to win the most. Everything runs in the browser, without the API, the database or AI.
 
-**What is real.** Who was on the field, the formation, route, coverage, pass rush, situation and result. Where everyone runs is simulated, and the space around the receiver is an estimate from Next Gen Stats averages. The site has no player tracking data, and the page says so. NFL tracking data from the Big Data Bowl must not be added: its terms only allow using it for the contest.
+**What is real.** Who was on the field, everyone's position, the formation, route, coverage, pass rush, situation and result. The exact spots and the runs are simulated, and the space around the receiver is an estimate from Next Gen Stats averages. The site has no player tracking data, and the page says so. NFL tracking data from the Big Data Bowl must not be added: its terms only allow using it for the contest.
+
+**Where everyone lines up.** Next Gen Stats says for each game where a man mostly played, such as in the slot rather than outside, or at the edge of the line rather than inside. Depth charts say who of two tackles, guards, ends or corners was on the left. How many stood in the backfield and in the box was counted on the play itself. Everyone gets a `role` from this, and `web/src/simulator/motion.ts` lines the roles up as that formation and coverage usually do. Not in the sources, and so a guess: which side a receiver was on, unless the ball went to him, and how far apart they stood. The ball always starts in the middle of the field. If a defender intercepts the ball far from where a man like him would be, he trades places with another one.
 
 **How good the chance of a catch is.** It comes from a logistic regression on 50,750 throws. Each season below was predicted by a model that had not seen it. Log loss measures how far off the chances are, so lower is better.
 
@@ -138,7 +140,7 @@ The plays and the model are files in `web/src/simulator/data`. Routes and covera
 python scripts/build_simulator.py
 ```
 
-**The guessing game.** Everyone gets the same 60 rounds of five, half of them picked. Visitors play against the computer, which goes by the chances and is right on 67% of the plays. Scores and unfinished rounds are kept in the browser only.
+**The guessing game.** Everyone gets the same 60 rounds of five, half of them picked. Visitors play against the computer, which goes by the chances and is right on 70% of the plays. Scores and unfinished rounds are kept in the browser only.
 
 The rounds aren't random. The plays were chosen for how much they swung a game, which a deep throw mostly does when it is caught, so random rounds would teach that deep throws are safe. Instead a script trades plays until as many are picked as the chances say, whether you go by the depth, the down or the score. Deal the rounds again when the plays, the model or the movement have changed. It takes about 20 seconds, the same plays always give the same rounds, and visitors keep their totals:
 

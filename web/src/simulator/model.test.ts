@@ -6,7 +6,7 @@ import {
   realThrows, ROUTE_NAMES, SEASONS, similarPlays, zones,
 } from "./model";
 import { PLAY } from "./testing";
-import { COVERAGES, HALF_WIDTH, type Man, type Play, ROUTES, SIDES, type Situation, type ThrowSetup } from "./types";
+import { COVERAGES, HALF_WIDTH, type Man, type Play, type Role, ROLES, ROUTES, SIDES, type Situation, type ThrowSetup } from "./types";
 
 const PLAYS = (await Promise.all(SEASONS.map(loadPlays))).flat();
 const change = (setup: Partial<ThrowSetup>): ThrowSetup => ({ ...PLAY.setup, ...setup });
@@ -126,9 +126,12 @@ function by<T>(all: T[], key: (one: T) => string): Map<string, T[]> {
   return groups;
 }
 const whole = (value: number) => Number.isInteger(value);
+const OFFENSE: Role[] = ["QB", "LT", "LG", "C", "RG", "RT", "TE", "SL", "WR", "RB"];
+
 function problems(play: Play): string[] {
   const { setup, situation, result, passing, receiver } = play;
   const [passer, target] = [play.attackers[play.passer], play.attackers[play.target]];
+  const many = (men: Man[], role: Role) => men.filter((man) => man.role === role).length;
   const real = ({ name, pos, number }: Man) => name.length > 3 && /^[A-Z]{1,3}$/.test(pos) && (number === null || (whole(number) && number >= 0 && number < 100));
   const rules: [string, boolean][] = [
     ["id", new RegExp(`^${play.season}_\\d\\d_[A-Z]+_[A-Z]+-\\d+$`).test(play.id)],
@@ -138,7 +141,11 @@ function problems(play: Play): string[] {
     ["formation", ["SHOTGUN", "UNDER CENTER", "PISTOL"].includes(play.formation)],
     ["men", play.attackers.length === 11 && play.defenders.length === 11 && [...play.attackers, ...play.defenders].every(real)],
     ["nobody twice", new Set([...play.attackers, ...play.defenders].map((man) => `${man.name} ${man.number}`)).size === 22],
-    ["passer and target", passer?.pos === "QB" && ["WR", "TE", "RB", "FB"].includes(target?.pos ?? "")],
+    ["passer and target", passer?.pos === "QB" && passer.role === "QB" && ["WR", "TE", "RB", "FB"].includes(target?.pos ?? "") && ["WR", "SL", "TE", "RB"].includes(target?.role ?? "")],
+    ["one passer and a line of five", (["QB", "LT", "LG", "C", "RG", "RT"] as const).every((role) => many(play.attackers, role) === 1)],
+    ["one of each on the defense's edges", (["LDE", "NT", "RDE", "LCB", "RCB"] as const).every((role) => many(play.defenders, role) <= 1)],
+    ["everyone on his side of the ball", play.attackers.every((man) => OFFENSE.includes(man.role)) && play.defenders.every((man) => ROLES.includes(man.role) && !OFFENSE.includes(man.role))],
+    ["men in the box", play.box === null || (whole(play.box) && play.box >= 0 && play.box <= 11)],
     ["setup", ROUTES.includes(setup.route) && SIDES.includes(setup.side) && COVERAGES.includes(setup.coverage) && typeof setup.pressure === "boolean"],
     ["rushers", whole(setup.rushers) && setup.rushers >= 3 && setup.rushers <= 7],
     ["time", setup.timeToThrow >= 0.7 && setup.timeToThrow <= 8],

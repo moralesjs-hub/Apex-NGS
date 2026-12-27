@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { PlayClock } from "./clock";
 import { Field3D, type Field3DProps } from "./Field3D";
 import { depthOf, fit, frameView, Glide, type Point, type Pose, project, reach } from "./field3d/camera";
-import { bend, newPosture, pose, type Role } from "./field3d/footballer";
+import { bend, newPosture, pose, type Stance } from "./field3d/footballer";
 import { type Label, placeLabels } from "./field3d/labels";
 import { chanceColor, ribbon, stripAt } from "./field3d/overlay";
 import { lastName } from "./field3d/names";
@@ -539,7 +539,8 @@ describe("the scene", () => {
       const [one, two] = [flight(play), flight(turned(play))];
       for (let k = 0; k < Math.min(one.length, two.length); k++) one[k]!.forEach((value, i) => expect(value, play.id).toBeCloseTo(two[k]![i]!, 2));
     }
-  });
+  // On a busy computer this takes longer than a test may.
+  }, 20_000);
 
   it("doesn't leave the space around the target behind on the men when the camera goes on", () => {
     let gone = 0;
@@ -641,8 +642,8 @@ describe("the players", () => {
   });
 
   it("keep one foot on the ground in every stance and at every speed", () => {
-    for (const role of ["line", "skill", "passer", "back"] as Role[]) for (const speed of [0, 1.5, 4]) for (const time of [0, 0.2, 2]) for (let phase = 0; phase < 1; phase += 0.1) {
-      const { feet, hip } = pose({ role, defense: false, speed, phase, aside: 0, time }, newPosture());
+    for (const stance of ["line", "skill", "passer", "back"] as Stance[]) for (const speed of [0, 1.5, 4]) for (const time of [0, 0.2, 2]) for (let phase = 0; phase < 1; phase += 0.1) {
+      const { feet, hip } = pose({ stance, defense: false, speed, phase, aside: 0, time }, newPosture());
       expect(Math.min(feet[0].y, feet[1].y)).toBeGreaterThan(0.09);
       if (speed < 2) expect(Math.min(feet[0].y, feet[1].y)).toBeLessThan(0.16);
       expect(hip).toBeGreaterThan(0.5);

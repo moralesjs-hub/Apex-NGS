@@ -329,8 +329,9 @@ describe("before the ball lands", () => {
     // More than the question and the start of the flight.
     expect(Math.min(one.pages.length, two.pages.length)).toBeGreaterThan(14);
     for (let i = 0; i < Math.min(one.pages.length, two.pages.length); i++) expect(one.pages[i]).toBe(two.pages[i]);
-    const named = [passer(one.play), target(one.play)].map(surname);
-    for (const name of one.play.defenders.map((man) => surname(man.name))) expect(named.includes(name) || !one.pages.some((page) => page.includes(name)), name).toBe(true);
+    // Nobody of the defense. The names of the other two go first, as "Lockett" has a "Locke" in it.
+    const rest = one.pages.map((page) => page.replaceAll(surname(passer(one.play)), "").replaceAll(surname(target(one.play)), ""));
+    for (const name of one.play.defenders.map((man) => surname(man.name))) expect(rest.some((page) => page.includes(name)), name).toBe(false);
   });
 
   it("the picture gets no more than the question, and in the flight no lines", async () => {

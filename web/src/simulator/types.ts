@@ -41,11 +41,24 @@ export interface Situation {
   playAction: boolean;
 }
 
+/**
+ * Where a man lined up. TE is beside the line, SL in the slot, WR outside and RB in the backfield, whatever he is on the roster. NB is a corner in the slot. Left and right
+ * are as his own team sees it, so the left end is across from the right tackle.
+ */
+export const ROLES = ["QB", "LT", "LG", "C", "RG", "RT", "TE", "SL", "WR", "RB", "LDE", "LDT", "NT", "RDT", "RDE", "LB", "LCB", "RCB", "NB", "S"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** Men of a defense who do much the same, so that one could play where another of them does. */
+export type Unit = "corner" | "nickel" | "safety" | "backer" | "lineman";
+export const unitOf = (role: Role): Unit => (role === "LCB" || role === "RCB" ? "corner" : role === "NB" ? "nickel" : role === "S" ? "safety" : role === "LB" ? "backer" : "lineman");
+
 export interface Man {
   name: string;
-  /** As in the data: QB, RB, FB, WR, TE, T, G, C, and DE, DT, NT, OLB, ILB, MLB, LB, CB, FS, SS, S, DB. */
+  /** On the roster: QB, RB, FB, WR, TE, T, G, C, and DE, DT, NT, OLB, ILB, MLB, LB, CB, FS, SS, S, DB. */
   pos: string;
   number: number | null;
+  /** In this very game, as far as the sources say. */
+  role: Role;
 }
 
 /** How a passer's throws of one depth ended in a regular season. Incomplete ones are what is left. */
@@ -67,6 +80,8 @@ export interface Play {
   /** Before the play, the offense's first. */
   score: [number, number];
   formation: "SHOTGUN" | "UNDER CENTER" | "PISTOL";
+  /** How many defenders stood close in front of the offensive line, or null if nobody counted. */
+  box: number | null;
   /** Eleven each. */
   attackers: Man[];
   defenders: Man[];

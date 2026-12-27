@@ -4,7 +4,7 @@ import { guessing } from "./guess";
 import { estimatedSeparation, loadPlays, SEASONS } from "./model";
 import { simulate } from "./motion";
 import { turned } from "./testing";
-import type { Frame, Play, Spot } from "./types";
+import { type Frame, type Play, type Spot, type Unit, unitOf } from "./types";
 
 /** The first plays of all rounds, with what the game shows of them. */
 const some: { play: Play; made: ReturnType<typeof guessing> }[] = [];
@@ -34,6 +34,15 @@ describe("the question", () => {
     }
   });
 
+  it("has everyone where men like him line up", () => {
+    // Whoever intercepts it in the end trades places with one of them at most.
+    for (const { play, made: { asked, question } } of some) {
+      const blind = simulate(asked, play.setup, estimatedSeparation(play, play.setup)).at(0).defenders;
+      const places = (men: Spot[], unit: Unit) => men.filter((_, i) => unitOf(play.defenders[i]!.role) === unit).map(({ x, y }) => `${x} ${y}`).sort();
+      for (const unit of new Set(play.defenders.map(({ role }) => unitOf(role)))) expect(places(question.at(0).defenders, unit), `${play.id} ${unit}`).toEqual(places(blind, unit));
+    }
+  });
+
   it("stops at the throw, and knows nothing of what came then", () => {
     for (const { play, made: { asked, question } } of some) {
       expect(question.end, play.id).toBe(question.release);
@@ -54,6 +63,18 @@ describe("the answer", () => {
         // Nobody can run faster than about 11 yards a second.
         for (const [i, man] of now.entries()) expect(apart(man, before[i]!) / STEP, `${play.id} ${time}`).toBeLessThan(11);
         before = now;
+      }
+    }
+  });
+
+  it("has those who run fast look where they run", () => {
+    for (const { play, made: { answer } } of some) {
+      const middle = (answer.release + answer.arrival) / 2;
+      const [before, now] = [everyone(answer.at(middle - STEP)), everyone(answer.at(middle))];
+      for (const [i, man] of now.entries()) {
+        const [x, y] = [(man.x - before[i]!.x) / STEP, (man.y - before[i]!.y) / STEP];
+        // The cosine of the angle in between.
+        if (Math.hypot(x, y) > 7) expect((x * Math.cos(man.heading) + y * Math.sin(man.heading)) / Math.hypot(x, y), `${play.id} ${i}`).toBeGreaterThan(0.5);
       }
     }
   });
