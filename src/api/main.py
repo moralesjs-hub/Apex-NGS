@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from src.agents.gemini import FALLBACK_MODEL, PRIMARY_MODEL
-from src.agents.scouting_writer import ScoutingAgent, is_built_in
+from src.agents.scouting_writer import ScoutingAgent, is_built_in, is_receiver_template, without_archetype
 from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
@@ -92,6 +92,18 @@ def saved_report(db: Session, player_id: str, season: Optional[int]) -> Optional
     )
 
 
+def report_to_show(db: Session, saved: ScoutingDossier) -> str:
+    """The saved text, except that a receiver's built-in report is made again, so that it always fits the coverage table.
+
+    Older ones could contradict that table, and the numbers change every week. What is saved stays as it is.
+    """
+    if is_receiver_template(saved.dossier_text):
+        matched = receiver_numbers(db, saved.player_id, saved.season)
+        if matched:
+            return ScoutingAgent()._synthesize_analytical_receiver_dossier(matched["player_name"], matched)
+    return without_archetype(saved.dossier_text)
+
+
 def can_rewrite(saved: Optional[ScoutingDossier], agent: ScoutingAgent, request: Request) -> bool:
     """Only the owner may replace a report. Visitors may have a text that no AI wrote replaced by an AI report."""
     return saved is None or limits.is_owner(request) or (has_key(agent) and is_built_in(saved.dossier_text))
@@ -140,7 +152,7 @@ def write_report(
         player_id=player_id,
         player_name=matched["player_name"],
         position_type=position_type,
-        dossier=saved.dossier_text,
+        dossier=report_to_show(db, saved),
         indexed=saved.embedding is not None,
         can_rewrite=can_rewrite(saved, agent, request),
     )
@@ -301,7 +313,7 @@ def export_scouting_packet_pdf(player_id: str, request: Request, season: Optiona
 
     sim_res = simulate_coverage_matchups(player_id=player_id, db=db, season=season)
     saved = saved_report(db, player_id, matched["season"])
-    dossier_text = saved.dossier_text if saved else None
+    dossier_text = report_to_show(db, saved) if saved else None
 
     # A text that no AI wrote is only a stand-in, so each download tries again. An AI report is saved, and then free.
     if not dossier_text or (is_built_in(dossier_text) and has_key(get_agent())):
@@ -335,7 +347,7 @@ def get_saved_dossier(player_id: str, request: Request, season: Optional[int] = 
     return {
         "player_id": player_id,
         "season": season,
-        "dossier": saved.dossier_text if saved else None,
+        "dossier": report_to_show(db, saved) if saved else None,
         "indexed": saved is not None and saved.embedding is not None,
         "can_rewrite": can_rewrite(saved, get_agent(), request),
     }
@@ -489,7 +501,7 @@ def semantic_search(payload: SearchQuery, request: Request, db: Session = Depend
             "player_id": dossier.player_id,
             "player_name": dossier.player_name,
             "season": dossier.season,
-            "dossier": dossier.dossier_text,
+            "dossier": report_to_show(db, dossier),
             "similarity_score": round(similarity, 3),
         })
 

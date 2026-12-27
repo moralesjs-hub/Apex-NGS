@@ -121,3 +121,45 @@ def test_the_pdf_says_that_win_rates_are_estimates(db, add_receiver, monkeypatch
 
     assert ESTIMATE_NOTE in texts
     assert "Est. Win Rate" in texts and "Win Rate" not in texts
+
+
+@pytest.mark.parametrize("air_yards, word", [(5.7, "short"), (9.0, "gap"), (13.0, "deep")])
+def test_coaching_notes_fit_the_players_own_numbers(db, add_receiver, air_yards, word):
+    add_receiver("a", avg_separation=3.6, avg_cushion=5.0, avg_intended_air_yards=air_yards)
+    cover_3 = simulate_coverage_matchups("a", db)["schemes"][2]
+    assert (cover_3["leverage_rating"], cover_3["coaching_note_for"]) == ("OFFENSIVE ADVANTAGE", "offense")
+    assert word in cover_3["coaching_mandate"] and f"{air_yards:.1f} yards downfield" in cover_3["coaching_mandate"]
+
+
+def test_every_coaching_note_says_whom_it_is_for(db, add_receiver):
+    add_receiver("a", avg_separation=2.9, avg_cushion=7.0, avg_intended_air_yards=14.0)
+    schemes = simulate_coverage_matchups("a", db)["schemes"]
+    assert {(s["leverage_rating"] == "OFFENSIVE ADVANTAGE", s["coaching_note_for"]) for s in schemes} <= {
+        (True, "offense"), (False, "defense"),
+    }
+    assert schemes[0]["coaching_mandate"].startswith("Line up closer to him. Defenders start 7.0 yards away")
+
+
+def pdf_lines(monkeypatch, player, schemes, report):
+    texts, real = [], pdf_report.Paragraph
+    monkeypatch.setattr(pdf_report, "Paragraph", lambda text, *args, **more: texts.append(text) or real(text, *args, **more))
+    pdf_report.generate_scouting_pdf(player, schemes, report)
+    return texts
+
+
+def test_the_pdf_has_no_raw_formatting_marks(db, add_receiver, monkeypatch):
+    add_receiver("a")
+    report = (
+        "## Report\n*(Synthesized via rules)*\n---\n1. **Separation & Route Profile**\n* Use `Cover 2` & <wait>\n"
+        "  - ***Never*** \\*a\\* \\< or [link](https://example.com)\n- **a *b** c*\n5 * 3 = 15"
+    )
+    lines = pdf_lines(monkeypatch, {"player_name": "Ja'Marr Chase", "team": "CIN"}, simulate_coverage_matchups("a", db)["schemes"], report)
+
+    assert "Ja&#x27;Marr Chase, CIN" in lines
+    assert sum(line.startswith(("<b>For the offense:</b> ", "<b>For the defense:</b> ")) for line in lines) == 5
+    start = lines.index("Report")
+    assert lines[start:start + 5] == [
+        "Report", "<i>(Synthesized via rules)</i>", "1. <b>Separation &amp; Route Profile</b>",
+        "Use Cover 2 &amp; &lt;wait&gt;", "<b><i>Never</i></b> *a* &lt; or link",
+    ]
+    assert lines[-1] == "5 * 3 = 15"

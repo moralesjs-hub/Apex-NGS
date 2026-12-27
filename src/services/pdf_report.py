@@ -1,6 +1,7 @@
 import html
+import re
 from io import BytesIO
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -12,6 +13,57 @@ from reportlab.platypus import (
     TableStyle,
 )
 from src.analytics.matchups import ESTIMATE_NOTE
+
+
+# Characters that the PDF's built-in font can't draw.
+REPLACEMENTS = str.maketrans({
+    "\u2010": "-", "\u2011": "-", "\u2212": "-", "\u202f": " ", "\u2009": " ", "\u2264": "<=", "\u2265": ">=", "\u2192": "to",
+})
+
+# Markdown inside a line, and what it becomes here. The text is escaped before this.
+INLINE_MARKS = [
+    (r"!?\[([^\]]+)\]\([^)\s]*\)", r"\1"),
+    (r"`+([^`]+)`+", r"\1"),
+    (r"\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*", r"<b><i>\1</i></b>"),
+    (r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"<b>\1</b>"),
+    (r"\b__(?=\S)(.+?)(?<=\S)__\b", r"<b>\1</b>"),
+    (r"\*(?=\S)(.+?)(?<=\S)\*", r"<i>\1</i>"),
+    (r"\b_(?=\S)(.+?)(?<=\S)_\b", r"<i>\1</i>"),
+]
+
+
+def marked_up(text: str, style: ParagraphStyle, bullet: Optional[str] = None) -> Paragraph:
+    """One line of Markdown as a paragraph."""
+    # An escaped mark is moved to a private character, out of reach of the patterns, and back afterwards.
+    text = re.sub(r"\\([!-/:-@\[-`{-~])", lambda m: chr(0xE000 + ord(m[1])), text.translate(REPLACEMENTS))
+    text = html.escape(text, quote=False)
+    for pattern, replacement in INLINE_MARKS:
+        text = re.sub(pattern, replacement, text)
+    text = re.sub("[\ue021-\ue07e]", lambda m: html.escape(chr(ord(m[0]) - 0xE000), quote=False), text)
+    try:
+        return Paragraph(text, style, bulletText=bullet)
+    except ValueError:  # marks that overlap instead of nesting
+        return Paragraph(re.sub(r"</?[bi]>", "", text), style, bulletText=bullet)
+
+
+def report_paragraphs(report: str, body: ParagraphStyle, heading: ParagraphStyle) -> List[Any]:
+    """The report's Markdown, as far as reports use it: headings, lists, bold and italic text."""
+    parts = []
+    for raw in report.split("\n"):
+        line = raw.strip()
+        if not line:
+            parts.append(Spacer(1, 3))
+        elif re.fullmatch(r"([-*_])( ?\1){2,}", line):
+            continue  # a divider
+        elif match := re.match(r"#{1,6}\s+(.+?)\s*#*$", line):
+            parts.append(marked_up(match[1], heading))
+        elif match := re.match(r"[-*+]\s+(.+)", line):
+            indent = 10 + 5 * min(len(raw) - len(raw.lstrip()), 6)
+            item = ParagraphStyle(f"Item{indent}", parent=body, leftIndent=indent, bulletIndent=indent - 10)
+            parts.append(marked_up(match[1], item, "\u2022"))
+        else:
+            parts.append(marked_up(re.sub(r"^>\s*", "", line), body))
+    return parts
 
 
 def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[str, Any]], dossier_text: str) -> BytesIO:
@@ -84,9 +136,8 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
         banner += f" | {player_data['season']} SEASON"
     elements.append(Paragraph(banner, subtitle_style))
     elements.append(Spacer(1, 4))
-    player_name = player_data.get("player_name", "Target Player")
-    team = player_data.get("team", "NFL")
-    elements.append(Paragraph(f"{player_name} — #{team}", title_style))
+    title = ", ".join(filter(None, [player_data.get("player_name") or "Target Player", player_data.get("team")]))
+    elements.append(Paragraph(html.escape(title), title_style))
     elements.append(Spacer(1, 6))
 
     # Divider Line
@@ -147,7 +198,7 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
             Paragraph("Delta", table_header),
             Paragraph("Est. Win Rate", table_header),
             Paragraph("Leverage Rating", table_header),
-            Paragraph("Secondary Coaching Mandate", table_header),
+            Paragraph("Coaching Note", table_header),
         ]
     ]
 
@@ -158,10 +209,10 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
             Paragraph(f"{s['baseline_diff']:+.2f} yds", table_text),
             Paragraph(f"{s['win_rate']}%", table_text),
             Paragraph(s["leverage_rating"], table_text),
-            Paragraph(s["coaching_mandate"], table_text),
+            Paragraph(f"<b>For the {s['coaching_note_for']}:</b> {html.escape(s['coaching_mandate'])}", table_text),
         ])
 
-    t_schemes = Table(scheme_rows, colWidths=[105, 55, 45, 55, 105, 175])
+    t_schemes = Table(scheme_rows, colWidths=[105, 50, 50, 55, 105, 175])
     t_schemes.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
         ("ALIGN", (0, 0), (-1, -1), "LEFT"),
@@ -178,14 +229,7 @@ def generate_scouting_pdf(player_data: Dict[str, Any], schemes_data: List[Dict[s
     elements.append(Paragraph("TACTICAL GAME PLAN & COACHING MANDATES", section_heading))
     elements.append(Spacer(1, 6))
 
-    clean_dossier = dossier_text.replace("### ", "").replace("**", "")
-    for line in clean_dossier.split("\n"):
-        line = line.strip()
-        if not line:
-            elements.append(Spacer(1, 3))
-            continue
-        safe_line = html.escape(line)
-        elements.append(Paragraph(safe_line, body_style))
+    elements.extend(report_paragraphs(dossier_text, body_style, section_heading))
 
     doc.build(elements)
     buffer.seek(0)
