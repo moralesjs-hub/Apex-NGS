@@ -26,6 +26,9 @@ export function useAddressNow(): () => Location {
  *
  * After a menu click the address changes at once, but the old screen stays up until the next one has downloaded.
  * What it still writes must not undo the click: shared keys go to the next screen, and its own are dropped.
+ *
+ * A write replaces the current history step. With `push` it adds one, so Back undoes it. That is for a pick the visitor makes,
+ * never for typing, settings or automatic writes. On the way to another screen it still replaces: the click was the step.
  */
 export function useUrlState() {
   const [params] = useSearchParams();
@@ -33,7 +36,7 @@ export function useUrlState() {
   const navigate = useNavigate();
   const addressNow = useAddressNow();
   const set = useCallback(
-    (changes: Record<string, string | number | null>) => {
+    (changes: Record<string, string | number | null>, { push = false } = {}) => {
       const { pathname, search } = addressNow();
       const leaving = pathname !== location.pathname;
       const writes = Object.entries(changes).filter(([key]) => !leaving || CARRIED.includes(key));
@@ -43,7 +46,7 @@ export function useUrlState() {
         if (value === null || value === "") next.delete(key);
         else next.set(key, String(value));
       }
-      void navigate({ pathname, search: next.toString() }, { replace: true, preventScrollReset: true });
+      void navigate({ pathname, search: next.toString() }, { replace: !push || leaving, preventScrollReset: true });
     },
     // The whole location, so an effect that writes runs again when a visitor turns back to the screen they were leaving.
     [navigate, addressNow, location],

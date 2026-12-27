@@ -49,6 +49,16 @@ it("passes only the shared keys on to a screen that is still downloading", async
   expect(at).toBe("/next?wr=1&order=win&season=2025");
 });
 
+it("a pick made while another screen downloads doesn't add a step after the click", async () => {
+  const arrive = open();
+  await act(async () => navigate("/next?wr=1"));
+  act(() => url.set({ wr: 2 }, { push: true }));
+  await arrive();
+  expect(at).toBe("/next?wr=2");
+  await act(async () => navigate(-1));
+  expect(at).toBe("/old?wr=1");
+});
+
 it("ignores a write from a screen that is gone", async () => {
   const arrive = open();
   const { set } = url;
