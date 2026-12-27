@@ -388,6 +388,21 @@ it("brings back the saved roster, scoring and league when an import is undone", 
   await waitFor(() => expect([url.get("roster"), url.get("scoring")]).toEqual(["10008", "ppr"]));
 });
 
+it("opens a Sleeper team in its league's scoring, whatever was chosen on another page", async () => {
+  await withTeam();
+  cleanup();
+  window.localStorage.setItem("apex-ngs.scoring", "ppr");
+  open();
+  await title();
+  await waitFor(() => expect(url.get("scoring")).toBe("half"));
+  expect(sent().at(-1).scoring).toBe("half");
+  cleanup();
+  // A choice in the address still counts.
+  open("?scoring=standard");
+  await title();
+  expect(sent().at(-1).scoring).toBe("standard");
+});
+
 it("puts starters whose games have begun in the link", async () => {
   lineup = (body) => {
     const { starters } = makeLineup();
@@ -464,6 +479,28 @@ it("takes back a change that replaced the saved roster with someone else's", asy
   await user.click(screen.getByRole("button", { name: "Undo" }));
   expect(saved()).toEqual({ roster: "10003.10006", slots: "1-2-2-1-1-0" });
   expect(url.get("roster")).toBe("10001.10005");
+});
+
+it("remembers who started, by week, for the visitor's own roster", async () => {
+  store(FULL);
+  const user = open();
+  await user.click(await screen.findByRole("button", { name: "I started Ja'Marr Chase" }));
+  await waitFor(() => expect(url.get("started")).toBe("10004"));
+  const week = screen.getByRole("combobox", { name: "Week" });
+  await user.selectOptions(week, "5");
+  await waitFor(() => expect(url.get("week")).toBe("5"));
+  expect(url.get("started")).toBeNull();
+  await user.selectOptions(week, "16");
+  await waitFor(() => expect(url.get("started")).toBe("10004"));
+  cleanup();
+  open();
+  await waitFor(() => expect(url.get("started")).toBe("10004"));
+  await waitFor(() => expect(sent().at(-1).started).toEqual([id(10004)]));
+  await user.click(await screen.findByRole("button", { name: "I started Ja'Marr Chase", pressed: true }));
+  cleanup();
+  open();
+  await title();
+  expect(url.get("started")).toBeNull();
 });
 
 it("removes one player for a double tap, and brings back that he has started", async () => {

@@ -25,6 +25,7 @@ ANSWER = {"kind": "answer", "answer": "Start A.", "message": None, "sources": []
 def client(db, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "key")
     monkeypatch.setattr(picks, "current_week", lambda db, now: (2026, 16))
+    monkeypatch.setattr(picks, "examples", lambda db, now: [["a", "b"]])
     monkeypatch.setattr(picks, "weeks", lambda db, now: [{"week": w, "upcoming": w > 15} for w in (15, 16)])
     monkeypatch.setattr(picks, "make_pick", lambda db, ids, week, scoring, now: {**PICK, "week": week})
     monkeypatch.setattr(picks, "save_pick", lambda db, pick, now: True)
@@ -100,6 +101,7 @@ def test_players_of_this_season_and_last_by_name(client):
         {"player_id": "a", "player_name": "Al", "position": "WR", "team": "FA"},
         {"player_id": "b", "player_name": "Bo", "position": "WR", "team": "CIN"},
     ]
+    assert client.get("/api/fantasy/players").json()["examples"] == [["a", "b"]]
 
 
 @pytest.mark.parametrize("path, body, says", [

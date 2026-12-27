@@ -5,7 +5,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { Answer, FantasyStatus, Pick, PickPlayer, Question, TrackRecord } from "../fantasy";
-import { choose, findExamples, parseSlots } from "./StartSit";
+import { choose, parseSlots } from "./StartSit";
 import { suggestQuestions } from "./StartSitAsk";
 import { outcome, verdict } from "./StartSitPick";
 import { firstGrade } from "./StartSitRecord";
@@ -45,7 +45,7 @@ let seasons: () => Response;
 const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   const body = init.body ? JSON.parse(String(init.body)) : undefined;
   if (url === "/api/fantasy/status") return json(status);
-  if (url === "/api/fantasy/players") return json({ players: roster });
+  if (url === "/api/fantasy/players") return json({ players: roster, examples: [["j", "k"], ["c", "gone"]] });
   if (url.startsWith("/api/fantasy/track-record")) return json(record);
   if (url === "/api/fantasy/pick") return pick(body);
   if (url === "/api/fantasy/ask") return ask(body);
@@ -306,9 +306,12 @@ it("reads slots from any URL, and trades places instead of repeating a player", 
   expect(choose(["a", ""], 1, "b")).toEqual(["a", "b"]);
 });
 
-it("offers an example only when both names are in the list exactly once", () => {
-  expect(findExamples(roster).map((pair) => pair.map((p) => p.player_id))).toEqual([["c", "j"]]);
-  expect(findExamples([...roster, { ...roster[0]!, player_id: "c2" }])).toEqual([]);
+it("offers only examples whose players are both in the list", async () => {
+  const user = open();
+  const examples = await screen.findByRole("group", { name: "Examples" });
+  expect(within(examples).getAllByRole("button").map((b) => b.textContent)).toEqual(["Justin Jefferson or Travis Kelce"]);
+  await user.click(within(examples).getByRole("button"));
+  await waitFor(() => expect(sent("pick").at(-1).player_ids).toEqual(["j", "k"]));
 });
 
 it("shows the API's own reason for a missing percentage, with or without a label", async () => {

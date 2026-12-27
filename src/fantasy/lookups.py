@@ -599,7 +599,7 @@ def _projection(data: _Data, player_id: str, week: int, scoring: str) -> dict:
             teams = {entry.team, *(row.team for row in entry.season(season))} if entry.player.position == "QB" else set()
             picks._set_idle(entry, calendar, week, picks._passers(db, season, week, teams) if teams else {})
         if entry.status in ("ok", "started"):
-            entry.points = picks._projected(entry, entry.projection is not None and entry.projection.points is not None)
+            entry.points = picks._projected(entry)
     warning = None if replay else picks._data_warning(calendar, week, now, bool(able))
     return {"season": season, "week": week, "pick": None, "label": None, "headline": None,
             "notice": picks._notice(warning, able, None), "players": [picks._describe(entry, season, scoring)]}

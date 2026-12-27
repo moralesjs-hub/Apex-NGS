@@ -3,7 +3,7 @@ import { useLocation } from "react-router";
 import { ApiError } from "../api";
 import { readScoring, rememberScoring, useFantasyPlayers, useFantasyStatus, type Scoring } from "../fantasy";
 import {
-  countPlayers, describeSlots, exampleRoster, MAX_ROSTER, readRoster, readSaved, readSlots, readStored, sameRoster, save, slotInfo,
+  countPlayers, describeSlots, exampleRoster, MAX_ROSTER, readRoster, readSaved, readSlots, readStarted, readStored, sameRoster, save, saveStarted, slotInfo,
   slotsParam, spotsFilled, SLOTS, useLineup, useLineupHistory, USUAL_SLOTS, writeRoster, writeSlots, type Saved,
 } from "../lineup";
 import { changesFor, loadTeam, readSynced, saveSynced, storedSynced, type SleeperLeague, type SleeperTeam, type SleeperUser, type Synced } from "../sleeper";
@@ -60,11 +60,12 @@ export function Lineup() {
   const [team, setTeam] = useState(readSynced);
   // Last year's league has another id this year, so it has to be chosen again.
   const synced = team && (status.data?.season ?? team.season) === team.season ? team : null;
-  const scoring = readScoring(get("scoring"));
   const { week, askedWeek, unknown } = askedFor(get("week"), status.data);
 
   /** Once the visitor changes the roster or the spots here, it is no longer the team in Sleeper. */
   const inSync = synced !== null && isTeam({ roster, slots }, synced);
+  // A choice made for another league, on another page, isn't one for this league.
+  const scoring = readScoring(get("scoring") ?? (inSync ? synced.league.scoring : null));
   // Sleeper's starters are for its current week. Those whose games have begun are then locked without asking.
   const known = inSync && synced.week === (week ?? status.data?.week);
   const started = known ? synced.starters : marked;
@@ -84,11 +85,18 @@ export function Lineup() {
   const pinScoring = fresh !== null && get("scoring") !== scoring;
   const locked = known && fresh ? fresh.starters.flatMap((s) => (s.locked && s.player ? s.player.player_id : [])) : marked;
   const pinStarted = !sameRoster(locked, marked);
+  const season = status.data?.season;
+  const shownWeek = week ?? status.data?.week;
+  /** Whether this page opened with the visitor's own roster, so that who he started is still to be brought back. */
+  const recall = useRef(linked.length === 0 && get("started") === null);
   useEffect(() => {
     // A change is on its way to the screen, and this must not write over it.
     if (addressNow().search !== search) return;
     if (pinRoster) set({ roster: writeRoster(roster), slots: slotsParam(slots) });
-    else if (pinStarted) set({ started: writeRoster(locked) });
+    else if (recall.current && roster.length > 0 && season && shownWeek) {
+      recall.current = false;
+      if (!known) set({ started: writeRoster(readStarted(season, shownWeek).filter((id) => roster.includes(id))) });
+    } else if (pinStarted) set({ started: writeRoster(locked) });
     else if (roster.length > 0 && (pinWeek !== null || pinScoring)) set({ scoring, ...(pinWeek !== null && { week: pinWeek }) });
   });
 
@@ -250,9 +258,17 @@ export function Lineup() {
     setSaid(`Example roster of ${ids.length} players added.`);
   }
 
+  const isOwn = (state: State) => sameRoster(state.roster, savedNow.current.roster);
+  /** Who has started is about one week. For the visitor's own roster it is remembered on this device. */
+  const startedIn = (state: State, week: number) =>
+    season && isOwn(state) ? writeRoster(readStarted(season, week).filter((id) => state.roster.includes(id))) : null;
+  const changeWeek = (next: number) => set({ week: next, started: startedIn(now(), next) });
+
   function markStarted(id: string, on: boolean, name: string) {
     const current = now();
-    set({ started: writeRoster(on ? [...current.started, id] : current.started.filter((other) => other !== id)) });
+    const next = on ? [...current.started, id] : current.started.filter((other) => other !== id);
+    set({ started: writeRoster(next) });
+    if (season && shownWeek && isOwn(current)) saveStarted(season, shownWeek, next);
     setSaid(on ? `${name} is locked in.` : `${name} is no longer locked in.`);
   }
 
@@ -363,7 +379,6 @@ export function Lineup() {
   const isExample = players.data !== undefined && roster.length > 0 && sameRoster(roster, exampleRoster(players.data));
   const foreign = roster.length > 0 && saved.roster.length > 0 && !sameRoster(roster, saved.roster);
 
-  const season = status.data?.season;
   const sleeperForm = season ? <SleeperForm key={synced?.league.league_id} season={season} synced={synced} first={roster.length === 0} onImport={importTeam} /> : null;
 
   const spotsEditor = (
@@ -430,8 +445,7 @@ export function Lineup() {
             status={status.data}
             week={week}
             scoring={scoring}
-            // Who has started is about one week.
-            onWeek={(next) => set({ week: next, started: null })}
+            onWeek={changeWeek}
             onScoring={(next) => { rememberScoring(next); set({ scoring: next }); }}
           />
         ) : (
@@ -445,7 +459,7 @@ export function Lineup() {
         unknown={unknown ? askedWeek : null}
         shown={fresh?.week}
         subject="lineup"
-        onWeek={(next) => set({ week: next, started: null })}
+        onWeek={changeWeek}
       />
       {(foreign || isExample) && (
         <div className={css.foreign}>
@@ -458,7 +472,7 @@ export function Lineup() {
               type="button"
               className="button"
               onClick={() => {
-                show({ ...saved, started: [] });
+                show({ ...saved, started: season && shownWeek ? readStarted(season, shownWeek) : [] });
                 // The link brought its own.
                 set({ scoring: null });
                 setUndo(null);

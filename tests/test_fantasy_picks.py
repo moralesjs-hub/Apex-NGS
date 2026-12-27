@@ -227,19 +227,33 @@ def test_a_rest_day_is_not_an_injury(pair):
     assert pair.pick("chase", "higgins")["players"][0]["note"] is None
 
 
-def test_one_missing_line_means_nobody_is_compared_with_lines(pair):
-    # With lines 17.5 would lose to 18.0; without them it is 17.5 against 17.0.
+def test_a_line_counts_even_when_the_other_player_has_none_yet(pair):
+    # 18.0 with his line, against 17.5 without one. Leaving lines out for both would give 17.0 against 17.5.
     pair.player("late", "Late Line", 18.5, team="SF", lines=False, game=5.0)
     pair.db.get(FantasyGame, f"{WEEK}_KC").total_line = None
     pair.db.commit()
 
     pick = pair.pick("chase", "late")
 
-    assert [(p["player_id"], p["points"]) for p in pick["players"]] == [("late", 17.5), ("chase", 17.0)]
+    assert [(p["player_id"], p["points"]) for p in pick["players"]] == [("chase", 18.0), ("late", 17.5)]
     assert not any("betting line has" in sentence for sentence in pick["reasons"] + pick["other_side"])
     assert pick["would_change"][0] == (
-        "There is no betting line yet for the 49ers. "
-        "The projections leave lines out for now and can move once they are posted.")
+        "There is no betting line yet for the 49ers, so that projection can still move.")
+    assert pair.pick("chase", "higgins")["players"][0]["points"] == 18.0
+
+
+def test_examples_are_healthy_players_who_can_still_play(pair):
+    assert picks.examples(pair.db, NOW) == [["chase", "higgins"]]
+    pair.player("hurt", "Hurt Guy", 30.0, team="SF")
+    pair.add(FantasyInjury(player_id="hurt", season=SEASON, week=WEEK, game_status="Questionable", injury="Knee"))
+    pair.player("mate", "Team Mate", 17.0)
+    pair.player("idle", "Idle Guy", 29.0, team="SF", weeks=(1, 2))
+    pair.db.commit()
+    assert picks.examples(pair.db, NOW) == [["chase", "higgins"]]
+
+    pair.db.get(FantasyGame, f"{WEEK}_KC").kickoff = NOW
+    pair.db.commit()
+    assert picks.examples(pair.db, NOW) == []
 
 
 def test_a_player_out_without_a_line_does_not_drop_the_lines(pair):

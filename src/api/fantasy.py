@@ -224,7 +224,8 @@ def get_players(db: Session = Depends(get_db), now: datetime = Depends(get_now))
                 "team": player.team or "FA",
             }
             for player in players
-        ]
+        ],
+        "examples": picks.examples(db, now),
     }
 
 

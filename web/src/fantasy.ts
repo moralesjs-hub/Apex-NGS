@@ -121,11 +121,24 @@ const STATUS_KEY = ["fantasy-status"];
 export const useFantasyStatus = () =>
   useQuery({ queryKey: STATUS_KEY, queryFn: () => request<FantasyStatus>("/api/fantasy/status") });
 
-export const useFantasyPlayers = () =>
-  useQuery({
-    queryKey: ["fantasy-players"],
-    queryFn: async () => (await request<{ players: FantasyPlayer[] }>("/api/fantasy/players")).players,
+interface Players {
+  players: FantasyPlayer[];
+  /** Pairs of ids to try in Start/Sit. Both can still play this week. */
+  examples?: [string, string][];
+}
+const PLAYERS = {
+  queryKey: ["fantasy-players"],
+  queryFn: () => request<Players>("/api/fantasy/players"),
+};
+const listOf = (data: Players) => data.players;
+export const useFantasyPlayers = () => useQuery({ ...PLAYERS, select: listOf });
+
+const examplesOf = ({ players, examples = [] }: Players) =>
+  examples.flatMap((pair) => {
+    const [a, b] = pair.map((id) => players.find((p) => p.player_id === id));
+    return a && b ? [[a, b] as const] : [];
   });
+export const useExamples = () => useQuery({ ...PLAYERS, select: examplesOf }).data ?? [];
 
 export interface GameWeather {
   teams: string[];
