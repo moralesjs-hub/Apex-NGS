@@ -58,6 +58,7 @@ export function useUrlState() {
 /** Keys that only their own screen understands. Its menu link brings them back; links to other screens never hold them. */
 const OWN: Record<string, string[]> = {
   ...Object.fromEntries(POSITIONS.filter((p) => p.urlKey === "player").map((p) => [p.path, ["player"]])),
+  "/simulator": ["play", "route", "depth", "side", "cover", "rush", "pressure", "time"],
   "/start-sit": ["p", "week", "scoring"],
   "/lineup": ["roster", "slots", "started", "week", "scoring", "example"],
 };

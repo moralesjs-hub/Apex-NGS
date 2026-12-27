@@ -1,0 +1,56 @@
+{
+"seasons":[2025,2024,2023],
+"knots":[0,5,10,20,30,40],
+"routes":{
+"SCREEN":{"mean":-3.1,"far":-2,"from":-8,"to":2},
+"SWING":{"mean":-3.2,"far":-2,"from":-8,"to":5},
+"QUICK OUT":{"mean":2.7,"far":5,"from":-4,"to":9},
+"TEXAS/ANGLE":{"mean":3.4,"far":5,"from":-2,"to":11},
+"SHALLOW CROSS/DRAG":{"mean":4.1,"far":5,"from":-4,"to":18},
+"SLANT":{"mean":6.4,"far":8,"from":2,"to":15},
+"HITCH/CURL":{"mean":6.1,"far":8,"from":-2,"to":19},
+"IN/DIG":{"mean":12.8,"far":16,"from":3,"to":26},
+"DEEP OUT":{"mean":13.1,"far":16,"from":4,"to":25},
+"WHEEL":{"mean":15.3,"far":21,"from":-3,"to":35},
+"CORNER":{"mean":19.7,"far":25,"from":2,"to":44},
+"POST":{"mean":20.2,"far":26,"from":4,"to":50},
+"GO":{"mean":25.2,"far":32,"from":4,"to":49}
+},
+"constant":1.62468,
+"groups":{
+"depth":{"average":-0.68394,"weights":{"depth":0.15062,"depth>0":-0.18986,"depth>5":-0.06382,"depth>10":0.07384,"depth>20":-0.05313,"depth>30":0.0614,"depth>40":-0.05086,"SCREEN depth":-0.06334,"SWING depth":-0.11006,"QUICK OUT depth":-0.02976,"TEXAS/ANGLE depth":0.03673,"SHALLOW CROSS/DRAG depth":-0.03726,"SLANT depth":0.06427,"HITCH/CURL depth":0.01299,"IN/DIG depth":0.0077,"DEEP OUT depth":-0.00872,"WHEEL depth":-0.01671,"CORNER depth":0.00218,"POST depth":-0.00176,"GO depth":0.01935,"SCREEN far":-0.12367,"SWING far":-0.01427,"QUICK OUT far":-0.0904,"TEXAS/ANGLE far":-0.25036,"SHALLOW CROSS/DRAG far":-0.00411,"SLANT far":-0.13072,"HITCH/CURL far":-0.05538,"IN/DIG far":-0.05614,"DEEP OUT far":-0.05816,"WHEEL far":0.05192,"CORNER far":0.00903,"POST far":0.00127,"GO far":-0.02279,"past sticks":-0.09744,"near goal":-0.11842,"end zone":-0.56149}},
+"side":{"average":0.03913,"weights":{"middle":0.18494}},
+"route":{"average":0.00516,"weights":{"SCREEN":0.88795,"SWING":0.81927,"QUICK OUT":0.05675,"TEXAS/ANGLE":0.04485,"SHALLOW CROSS/DRAG":-0.13018,"SLANT":-0.29864,"HITCH/CURL":0.05959,"IN/DIG":-0.28485,"DEEP OUT":-0.32025,"WHEEL":-0.51375,"CORNER":-0.39615,"POST":-0.21643,"GO":-0.47062}},
+"coverage":{"average":-0.00764,"weights":{"COVER_0":-0.05713,"COVER_1":-0.18657,"COVER_2":0.11884,"2_MAN":-0.18344,"COVER_3":0.09861,"COVER_4":0.12815,"COVER_6":0.05803,"COVER_9":0.1202}},
+"rush":{"average":-0.12153,"weights":{"pressure":-0.7728,"pressure ahead":0.03054,"rushers":-0.02131}},
+"time":{"average":0.05041,"weights":{"time":-0.25488,"time>4":0.15537,"time ahead":0.21991,"time>4 ahead":-0.16565}},
+"situation":{"average":0.01977,"weights":{"out of pocket":0.11953,"play action":0.27569,"late down":-0.09095,"red zone":-0.02441}}
+},
+"bands":[0,5,10,15,20,30],
+"real":[
+[[[[2224,1990],[485,368]],[[1144,1012],[247,181]]],[[[288,244],[94,63]],[[143,121],[49,27]]],[[[2152,1929],[580,450]],[[1112,956],[301,223]]]],
+[[[[2447,2038],[515,366]],[[1652,1226],[398,228]]],[[[1593,1366],[414,316]],[[593,447],[213,118]]],[[[2635,2262],[664,470]],[[1749,1348],[479,299]]]],
+[[[[2090,1638],[318,195]],[[1543,1048],[298,146]]],[[[1566,1247],[276,181]],[[1021,708],[265,160]]],[[[2173,1719],[452,274]],[[1539,1034],[384,194]]]],
+[[[[762,476],[229,126]],[[747,408],[258,121]]],[[[958,652],[223,130]],[[659,434],[195,109]]],[[[819,513],[268,145]],[[673,355],[273,139]]]],
+[[[[693,414],[202,105]],[[552,267],[216,96]]],[[[643,420],[164,87]],[[266,151],[108,48]]],[[[671,401],[214,106]],[[575,288],[232,113]]]],
+[[[[572,282],[169,64]],[[600,209],[223,73]]],[[[323,191],[91,43]],[[119,48],[53,18]]],[[[522,249],[214,86]],[[610,235],[256,80]]]],
+[[[[346,115],[129,38]],[[355,95],[130,34]]],[[[218,69],[91,23]],[[75,29],[37,11]]],[[[336,96],[111,28]],[[351,113],[123,30]]]]
+],
+"separation":{
+"behind":-0.3018,
+"short":-0.1552,
+"deep":-0.0154,
+"man":-0.915,
+"usual":[-0.1928,-0.0785],
+"league":{"separation":3.02,"airYards":9.75,"manShare":0.44},
+"test":{"weeks":3747,"explained":19.8,"miss":0.7,"missWithout":0.78}
+},
+"accuracy":{
+"throws":50750,
+"right":73.2,
+"always":68.9,
+"widest":1.4,
+"tenths":[{"said":30.3,"caught":31.7},{"said":47.3,"caught":46.7},{"said":57.6,"caught":56.9},{"said":64.8,"caught":64.2},{"said":70.8,"caught":70.6},{"said":76.1,"caught":74.8},{"said":80.5,"caught":81.1},{"said":83.9,"caught":84.9},{"said":86.8,"caught":86.8},{"said":91.1,"caught":91.1}],
+"seasons":[{"season":2023,"throws":16896,"ranked":0.737,"logLoss":0.5425,"plain":0.6212,"nflverse":0.5516},{"season":2024,"throws":16783,"ranked":0.745,"logLoss":0.5319,"plain":0.6132,"nflverse":0.5412},{"season":2025,"throws":17069,"ranked":0.735,"logLoss":0.5494,"plain":0.6261,"nflverse":0.5579}]
+}
+}

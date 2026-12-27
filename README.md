@@ -104,6 +104,30 @@ python scripts/build_go_long.py
 
 How obvious a player is comes from an estimate in that script: what he produced, with the last two seasons counting most, and a list of household names. Only players who are out of the league can be a Hail Mary.
 
+## Play Simulator
+
+The page `/simulator` shows real passes on a 3D field. Visitors can change the throw or the defense and see the chance of a completion move. It has 12 plays for each offense and season from 2023 to 2025, the ones that changed the chance to win the most. Everything runs in the browser, without the API, the database or AI.
+
+**What is real.** Who was on the field, the formation, route, coverage, pass rush, situation and result. Where everyone runs is simulated, and the space around the receiver is an estimate from Next Gen Stats averages. The site has no player tracking data, and the page says so. NFL tracking data from the Big Data Bowl must not be added: its terms only allow using it for the contest.
+
+**How good the chance is.** It comes from a logistic regression on 50,750 throws. Each season below was predicted by a model that had not seen it. Log loss measures how far off the chances are, so lower is better.
+
+| Season | This model | Completion rate alone | nflverse's own catch model |
+| --- | --- | --- | --- |
+| 2023 | 0.542 | 0.621 | 0.552 |
+| 2024 | 0.532 | 0.613 | 0.541 |
+| 2025 | 0.549 | 0.626 | 0.558 |
+
+The nflverse model doesn't know the route or the coverage. The features were chosen with these tests in view, so expect new seasons to come out slightly worse. The chance says what happened on throws like this one, not that a change would cause it, and it doesn't know how good the players are.
+
+The plays and the model are files in `web/src/simulator/data`. Routes and coverages are charted, and published after a season ends. To add one, put the year in `SEASONS` in the script and run:
+
+```bash
+python scripts/build_simulator.py
+```
+
+Data: FTN Data via [nflverse](https://github.com/nflverse/nflverse-data), CC BY-SA 4.0. The files in that folder have the [same licence](web/src/simulator/data/LICENSE.md), which the code does not.
+
 ## Fantasy Start/Sit
 
 Pick two to four quarterbacks, running backs, receivers or tight ends, and the page says who to start and why. A formula makes the pick. With a Gemini key, visitors can also ask questions; the AI chooses from ten fixed lookups, and its numbers are checked against the results before an answer is shown.
