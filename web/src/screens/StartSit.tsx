@@ -157,7 +157,10 @@ export function StartSit() {
   return (
     <>
       <header className={css.top}>
-        <h1>Who should I start?</h1>
+        <div>
+          <h1>Who should I start?</h1>
+          <p className="lede">Fantasy start or sit answers, your best lineup, and NFL player stats.</p>
+        </div>
         <Settings
           status={status.data}
           week={week}

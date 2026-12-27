@@ -26,6 +26,7 @@ beforeEach(() => {
     if (url.endsWith("/seasons")) return Response.json({ seasons: [2026, 2025], default: 2026 });
     if (url.includes("/analytics/receivers"))
       return Response.json({ data: PLAYERS.map((p) => ({ ...p, season: 2026, targets: 50, receptions: 30, cushion: 6, separation: 3, catch_pct: 60, air_yards: 9, route_separation_index: 1, cushion_delta: 0 })) });
+    if (url.endsWith("/fantasy/players")) return Response.json({ players: PLAYERS.map((p) => ({ ...p, position: "WR" })) });
     if (url.includes("/player-trend/")) return Response.json({ weeks: [] });
     return Response.json({ detail: "Not in this test" }, { status: 404 });
   });
@@ -49,7 +50,7 @@ const address = () => window.location.pathname + window.location.search;
 const pause = (ms: number) => act(() => new Promise((resolve) => { setTimeout(resolve, ms); }));
 
 it("keeps a menu click while the next screen downloads, whatever the old screen still writes", async () => {
-  open("/");
+  open("/receivers");
   await userEvent.type(await screen.findByRole("searchbox"), "ch");
   await userEvent.click(menu("Compare"));
   await pause(400);
@@ -58,7 +59,7 @@ it("keeps a menu click while the next screen downloads, whatever the old screen 
 
   // Turning back saves the filter that was dropped on the way out.
   await userEvent.click(menu("Receivers"));
-  await waitFor(() => expect(address()).toBe("/?q=ch"));
+  await waitFor(() => expect(address()).toBe("/receivers?q=ch"));
   await userEvent.click(menu("Compare"));
 
   // The season belongs to every screen, so the one on its way opens with it.
@@ -81,7 +82,7 @@ it("groups the screens under two sections and reopens each where it was left", a
   expect(tabs()).toEqual(["Start/Sit", "Lineup"]);
 
   await userEvent.click(section("Stats"));
-  expect(address()).toBe("/");
+  expect(address()).toBe("/receivers");
   expect(tabs()).toEqual(["Receivers", "Quarterbacks", "Compare", "Coverage", "Search"]);
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
@@ -97,10 +98,10 @@ it("groups the screens under two sections and reopens each where it was left", a
 });
 
 it("says when a season in the link isn't there, and puts the one it shows in the address", async () => {
-  open("/?season=2019&wr=2");
+  open("/receivers?season=2019&wr=2");
   const note = "The 2019 season isn't available, so this shows 2026.";
   expect(await screen.findByText(note)).toBeTruthy();
-  await waitFor(() => expect(address()).toBe("/?season=2026&wr=2"));
+  await waitFor(() => expect(address()).toBe("/receivers?season=2026&wr=2"));
   expect(screen.getByText(note)).toBeTruthy();
   const season = screen.getByRole("combobox", { name: "Season" });
   await userEvent.selectOptions(season, "2025");
@@ -109,25 +110,62 @@ it("says when a season in the link isn't there, and puts the one it shows in the
   expect(screen.queryByText(note)).toBeNull();
   cleanup();
 
-  open("/?season=last");
+  open("/receivers?season=last");
   expect(await screen.findByText("That season isn't available, so this shows 2026.")).toBeTruthy();
   cleanup();
-  open("/?season=2025");
+  open("/receivers?season=2025");
   await screen.findByRole("searchbox");
   expect(screen.queryByText(/isn't available/)).toBeNull();
 });
 
 it("tells visitors that the stats didn't load, and only a developer how to start the API", async () => {
   broken = true;
-  open("/");
+  open("/receivers");
   expect(await screen.findByText(/uvicorn/)).toBeTruthy();
   cleanup();
 
   vi.stubEnv("DEV", false);
-  open("/");
+  open("/receivers");
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toBe("The stats didn't loadTry again in a minute.Try again");
   broken = false;
   await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("searchbox")).toBeTruthy();
+});
+
+it("opens on Start/Sit, and takes older links to Receivers, without another step in the history", async () => {
+  const steps = window.history.length;
+  open("/");
+  expect(await screen.findByRole("heading", { name: "Who should I start?" })).toBeTruthy();
+  expect(address()).toBe("/start-sit");
+  expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/start-sit");
+  cleanup();
+
+  // Facebook adds this to every link.
+  open("/?fbclid=abc");
+  await waitFor(() => expect(address()).toBe("/start-sit"));
+  cleanup();
+
+  open("/?season=2025&wr=2&q=jeff");
+  expect(await screen.findByRole("heading", { name: "Receivers" })).toBeTruthy();
+  expect(address()).toBe("/receivers?season=2025&wr=2&q=jeff");
+  expect(window.history.length).toBe(steps);
+});
+
+it("names the players of the page in the browser's title", async () => {
+  open("/start-sit?p=1,2");
+  await waitFor(() => expect(document.title).toBe("Ja'Marr Chase or Justin Jefferson | Apex-NGS"));
+  cleanup();
+  open("/start-sit?p=1,nobody");
+  await screen.findByRole("heading", { name: "Who should I start?" });
+  await pause(50);
+  expect(document.title).toBe("Start/Sit | Apex-NGS");
+  cleanup();
+  open("/receivers?wr=2");
+  await waitFor(() => expect(document.title).toBe("Justin Jefferson | Apex-NGS"));
+  await userEvent.click(menu("Compare"));
+  await waitFor(() => expect(document.title).toBe("Compare | Apex-NGS"));
+  cleanup();
+  open("/compare?a=2&b=1");
+  await waitFor(() => expect(document.title).toBe("Justin Jefferson and Ja'Marr Chase compared | Apex-NGS"));
 });

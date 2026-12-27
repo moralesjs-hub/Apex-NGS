@@ -10,8 +10,7 @@
 .index p { font-size: 13px; max-width: 68ch; }
 .index button { flex: none; }
 /* Unavailable is not the same as busy. */
-.controls :is(button, input):disabled:not([data-busy]) { cursor: not-allowed; }
-.controls input:disabled { opacity: 0.55; }
+.controls button:disabled:not([data-busy]) { cursor: not-allowed; }
 .outcome:empty { display: none; }
 .error { border-left: 3px solid var(--bad); padding-left: 10px; }
 

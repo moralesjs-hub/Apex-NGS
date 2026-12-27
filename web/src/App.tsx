@@ -1,6 +1,7 @@
 import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Route, Routes, useLocation, useNavigationType } from "react-router";
+import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
 import { ApiError, useSeasons } from "./api";
+import { PageTitle } from "./PageTitle";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
 import { StartSit } from "./screens/StartSit";
 import { DevHint, Message } from "./ui/Message";
@@ -36,7 +37,7 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
   {
     label: "Stats",
     screens: [
-      { path: "/", label: "Receivers", element: <Receivers /> },
+      { path: "/receivers", label: "Receivers", element: <Receivers /> },
       { path: "/quarterbacks", label: "Quarterbacks", element: <Quarterbacks /> },
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage /> },
@@ -45,13 +46,17 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
   },
 ];
 /** Linked from the foot of every page instead of the menu. */
-const STATUS: Screen = { path: "/status", label: "Status", element: <Status /> };
+const STATUS: Screen = { path: "/status", label: "Data status", element: <Status /> };
 const SCREENS = [...SECTIONS.flatMap((s) => s.screens), STATUS];
+/** Where the site opens. */
+const FIRST = "/start-sit";
+/** Receivers used to be at "/", so an address there with any of these is an older link to it. Others, such as the ones social sites add to links, are not. */
+const OLD_KEYS = ["season", "wr", "qb", "q", "team", "min", "sort", "dir"];
 
 export function App() {
   const seasons = useSeasons();
   const { get, set } = useUrlState();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const nav = useRef<HTMLElement>(null);
   // The router ignores capitals and a slash at the end, so the menu does too.
   const path = pathname.replace(/\/+$/, "").toLowerCase() || "/";
@@ -60,7 +65,6 @@ export function App() {
   const section = SECTIONS.find((s) => s.screens.some((screen) => screen.path === path));
   const [last, setLast] = useState<Record<string, string>>({});
   if (section && last[section.label] !== path) setLast({ ...last, [section.label]: path });
-  const title = current?.label ?? "Not found";
 
   // On a very narrow screen the second row scrolls sideways, so bring the current screen's tab into view.
   useEffect(() => {
@@ -68,8 +72,7 @@ export function App() {
     if (tab && nav.current) {
       nav.current.scrollLeft = tab.offsetLeft - nav.current.offsetLeft - (nav.current.clientWidth - tab.offsetWidth) / 2;
     }
-    document.title = `${title} | Apex-NGS`;
-  }, [pathname, title]);
+  }, [pathname]);
 
   // Another page starts at its top. Back and forward keep the place the browser remembers.
   const type = useNavigationType();
@@ -93,10 +96,16 @@ export function App() {
     if (missing) set({ season });
   }, [missing, season, set]);
 
+  if (path === "/") {
+    const query = new URLSearchParams(search);
+    return <Navigate replace to={OLD_KEYS.some((key) => query.has(key)) ? `/receivers${search}` : FIRST} />;
+  }
+
   return (
     <>
+      <PageTitle path={path} label={current?.label ?? "Not found"} season={season} />
       <header className="topbar">
-        <ScreenLink path="/" className="brand" aria-label="Apex-NGS home">Apex-NGS</ScreenLink>
+        <ScreenLink path={FIRST} className="brand" aria-label="Apex-NGS home">Apex-NGS</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? s.screens[0]!.path;

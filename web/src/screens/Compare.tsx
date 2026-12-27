@@ -33,7 +33,7 @@ const METRICS: Record<string, Metric> = {
 };
 
 const POSITIONS = {
-  wr: { label: "Receivers", plural: "receivers", screen: "/" },
+  wr: { label: "Receivers", plural: "receivers", screen: "/receivers" },
   qb: { label: "Quarterbacks", plural: "quarterbacks", screen: "/quarterbacks" },
 } as const;
 
