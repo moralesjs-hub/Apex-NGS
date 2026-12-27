@@ -43,6 +43,7 @@ let lineup: (body: Record<string, unknown>) => Response;
 let history: () => Response;
 let loaded: boolean;
 let sleeper: (path: string) => Response;
+let weather: () => Response;
 const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/status") {
     return json({
@@ -54,6 +55,7 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/sleeper-ids") return json({ players: Object.fromEntries(all.map((p, i) => [String(i + 1), p.player_id])), others: { 50: "K", 51: "WR" } });
   if (url.startsWith("https://api.sleeper.app/v1")) return sleeper(url.slice(26));
   if (url === "/api/fantasy/lineup") return lineup(JSON.parse(String(init.body)));
+  if (url === "/api/fantasy/weather?week=16") return weather();
   if (url === "/api/fantasy/lineup/history") return history();
   return json({ detail: "Not in this test" }, 404);
 });
@@ -64,6 +66,7 @@ beforeEach(() => {
   loaded = true;
   lineup = (body) => json(makeLineup({ week: (body.week as number | null) ?? 16 }));
   history = () => json(makeHistory());
+  weather = () => json({ games: [], checked: [] });
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
   window.localStorage.clear();
@@ -637,4 +640,30 @@ it("explains an empty spot, a total and a call without a percentage", () => {
   expect(totalLabel(makeLineup({ total: 34.3, starters: [starters[0]!, { slot: "WR", player: player(10004, { actual: 12 }), locked: true, absent: false }] }))).toBe("points, scored so far and projected");
   expect(totalLabel(makeLineup({ total: 12, starters: [{ slot: "WR", player: player(10004, { actual: 12 }), locked: true, absent: false }] }))).toBe("points scored");
   expect(sureness({ label: null, chance: null, gap: 0.4 })).toBe("0.4 points apart.");
+});
+
+it("warns about the weather of games still to come, and says what wind does", async () => {
+  weather = () => json({ games: [{ teams: ["DET", "MIN"], text: "Wind about 18 mph, snow likely", windy: true }, { teams: ["CIN", "ATL"], text: "Rain likely", windy: false }], checked: ["ATL", "CIN", "DET", "MIN"] });
+  open(`?roster=${FULL}&week=16`);
+  await title();
+  const list = screen.getByRole("list", { name: "Starters" });
+  await waitFor(() => expect(within(list).getByText("Wind about 18 mph, snow likely").closest("li")!.textContent).toContain("Justin Jefferson"));
+  // Chase has started already and Robinson is out.
+  expect(screen.queryByText("Rain likely")).toBeNull();
+  expect(screen.getByText("The projections don't include the weather.")).toBeTruthy();
+  expect(screen.getByText("What wind does to scoring")).toBeTruthy();
+});
+
+it("says when the weather is no worry", async () => {
+  weather = () => json({ games: [], checked: ["MIN"] });
+  open(`?roster=${FULL}&week=16`);
+  expect(await screen.findByText(/^No strong wind, rain, snow or deep cold/)).toBeTruthy();
+});
+
+it("says nothing about the weather without a forecast", async () => {
+  weather = () => json({ detail: "no" }, 500);
+  open(`?roster=${FULL}&week=16`);
+  await title();
+  expect(screen.queryByText(/include the weather/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });

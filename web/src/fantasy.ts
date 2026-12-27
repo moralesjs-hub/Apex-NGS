@@ -127,6 +127,28 @@ export const useFantasyPlayers = () =>
     queryFn: async () => (await request<{ players: FantasyPlayer[] }>("/api/fantasy/players")).players,
   });
 
+export interface GameWeather { teams: string[]; text: string; windy: boolean }
+
+export interface Weather {
+  /** What to expect at the player's game. Null when it is nothing to warn about, undefined when it isn't known or he won't play. */
+  of: (p: PickPlayer) => GameWeather | null | undefined;
+}
+
+/** Only an extra, so the page works without any answer. */
+export function useWeather(week: number, upcoming: boolean): Weather {
+  const { data } = useQuery({
+    queryKey: ["fantasy-weather", week],
+    queryFn: () => request<{ games?: GameWeather[]; checked?: string[] }>(`/api/fantasy/weather?week=${week}`),
+    enabled: upcoming,
+    staleTime: 30 * 60_000,
+    retry: false,
+  });
+  return {
+    of: ({ team, status }) =>
+      upcoming && team && status === "ok" && data?.checked?.includes(team) ? data.games?.find((game) => game.teams.includes(team)) ?? null : undefined,
+  };
+}
+
 export const useTrackRecord = (scoring: Scoring) =>
   useQuery({
     queryKey: ["fantasy-record", scoring],

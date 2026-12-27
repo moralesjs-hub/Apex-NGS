@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.api import limits
 from src.db.models import FantasyFormula, FantasyPlayer
 from src.db.session import get_db
-from src.fantasy import chat, lineup, lookups, picks, sleeper
+from src.fantasy import chat, lineup, lookups, picks, sleeper, weather
 from src.fantasy.scoring import Scoring
 
 logger = logging.getLogger(__name__)
@@ -243,6 +243,22 @@ def get_sleeper_ids(response: Response, db: Session = Depends(get_db), now: date
         "season": season,
         "players": {number: who["player_id"] for number, who in people.items() if who["player_id"] in covered},
         "others": {number: who["position"] for number, who in people.items() if who["player_id"] not in covered},
+    }
+
+
+@router.get("/weather")
+def get_weather(response: Response, week: Annotated[int, Query(ge=1, le=18)], db: Session = Depends(get_db),
+                now: datetime = Depends(get_now)):
+    """Games of the week with wind, rain, snow or cold ahead. Only an extra, so a failure is no error."""
+    season, _ = picks.current_week(db, now)
+    games = weather.outside(db, season, week, now)
+    db.rollback()  # gives the connection back, because the forecast can take seconds
+    warnings = weather.warnings(games)
+    response.headers["Cache-Control"] = f"public, max-age=600, s-maxage={300 if warnings is None else 1800}"
+    return {
+        "week": week, "games": warnings or [],
+        # Teams with a forecast, to tell calm weather from none known.
+        "checked": [] if warnings is None else sorted({team for game in games for team in game.teams}),
     }
 
 

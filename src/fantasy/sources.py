@@ -7,7 +7,7 @@ import io
 import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import product
 from typing import List, Optional, Sequence
@@ -65,6 +65,7 @@ class Sources:
     games: pd.DataFrame
     players: pd.DataFrame
     injuries: pd.DataFrame
+    venues: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["game_id", "season", "stadium_id"]))
 
 
 def plain_name(name: str) -> str:
@@ -122,6 +123,14 @@ def tidy_games(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
         "game_id", "season", "week", "kickoff", "home_team", "away_team",
         "home_score", "away_score", "total_line", "spread_line",
     ]].reset_index(drop=True)
+
+
+def tidy_venues(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
+    """Games in the open air. A roof that can open is only known shortly before the game. Neutral games are left out,
+    because the source has listed some of them under the home team's own stadium."""
+    outside = games.roof.isin(["outdoors", "open"]) & (games.location == "Home") & games.stadium_id.notna()
+    games = games[games.season.isin(seasons) & (games.game_type == "REG") & outside]
+    return games[["game_id", "season", "stadium_id"]].reset_index(drop=True)
 
 
 def tidy_injuries(injuries: pd.DataFrame) -> pd.DataFrame:
@@ -200,4 +209,5 @@ def load(seasons: Sequence[int], now: datetime, transport: Optional[httpx.BaseTr
         games=games[games.season.isin(seasons)].reset_index(drop=True),
         players=tidy_players(players, weeks),
         injuries=tidy_injuries(every("injuries")),
+        venues=tidy_venues(schedule, seasons),
     )
