@@ -1,6 +1,6 @@
 import model from "./data/model.json";
 import {
-  type Coverage, type Driver, HALF_WIDTH, type Play, type Route, SIDES, type Side, type Situation, type ThrowSetup, type Zone,
+  type Coverage, type Driver, HALF_WIDTH, MOST_SPACE, type Play, type Route, SIDES, type Side, type Situation, type ThrowSetup, type Zone,
 } from "./types";
 
 /**
@@ -117,11 +117,16 @@ export const similarPlays = (play: Play, setup: ThrowSetup, plays: Play[], count
 
 /** Below this a share says more about luck than about the throw. */
 const ENOUGH = 25;
-/** Real throws of about the same depth to the same side, against man or zone alike, and with or without pressure alike. Null if there are too few. */
-export function realThrows(setup: ThrowSetup): { throws: number; completed: number } | null {
-  const band = model.bands.filter((edge) => setup.airYards >= edge).length;
-  const [throws, completed] = model.real[band]![SIDES.indexOf(setup.side)]![Number(isMan(setup.coverage))]![Number(setup.pressure)]! as [number, number];
-  return throws < ENOUGH ? null : { throws, completed };
+/**
+ * Real throws of about the same depth to the same side, against man or zone alike, and with or without pressure alike. Those into the end zone are
+ * only compared with each other. `gain` is the yards each catch gained on average. Null if there are too few.
+ */
+export function realThrows({ airYards, side, coverage, pressure }: ThrowSetup, situation: Situation): { throws: number; completed: number; gain: number } | null {
+  const { bands, endZoneBands, throws: table } = model.real;
+  const past = (edges: number[]) => edges.filter((edge) => airYards >= edge).length;
+  const band = airYards >= situation.yardsToEndZone ? bands.length + 1 + past(endZoneBands) : past(bands);
+  const [throws, completed, gain] = table[band]![SIDES.indexOf(side)]![Number(isMan(coverage))]![Number(pressure)]! as [number, number, number];
+  return throws < ENOUGH ? null : { throws, completed, gain };
 }
 
 /**
@@ -134,5 +139,5 @@ export function estimatedSeparation(play: Play, setup: ThrowSetup): number {
   const yards = setup.airYards;
   const depth = behind * Math.min(yards, 0) + short * clamp(yards, 0, 10) + deep * over(yards, 10);
   const change = depth - (usual[0]! + usual[1]! * his.airYards) + man * (Number(isMan(setup.coverage)) - his.manShare);
-  return clamp(his.separation + change, 0.5, 5);
+  return clamp(his.separation + change, 0.5, MOST_SPACE);
 }

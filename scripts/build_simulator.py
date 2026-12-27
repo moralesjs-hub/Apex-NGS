@@ -36,8 +36,9 @@ RIDGE = 3.0
 # How the depth works for one route rather than for all. Held back more, so that what all routes share ends up in the shared curve.
 ROUTE_RIDGE = 1000.0
 
-# Upper ends of the depths that count as alike when real throws are looked up.
+# Where the next depth begins that no longer counts as alike when real throws are looked up. Throws into the end zone are apart, and fewer.
 BANDS = [0, 5, 10, 15, 20, 30]
+END_ZONE_BANDS = [10, 20]
 
 PLAYS = 12
 MISSES = 3
@@ -60,8 +61,8 @@ def load(cache: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
     played = [
         "game_id", "play_id", "season", "week", "home_team", "posteam", "defteam", "qtr", "time", "posteam_score", "defteam_score", "down", "ydstogo",
         "yardline_100", "play_type", "pass_attempt", "sack", "qb_spike", "two_point_attempt", "air_yards", "pass_location", "complete_pass",
-        "interception", "pass_touchdown", "yards_gained", "wpa", "cp", "penalty", "fumble", "lateral_reception", "receiver_player_id",
-        "receiver_player_name", "passer_player_id", "passer_player_name"]
+        "interception", "pass_touchdown", "return_touchdown", "td_team", "yards_gained", "wpa", "cp", "penalty", "fumble", "lateral_reception",
+        "receiver_player_id", "receiver_player_name", "passer_player_id", "passer_player_name", "interception_player_id", "interception_player_name"]
     men = [f"{side}_{what}" for side in ("offense", "defense") for what in ("players", "names", "positions", "numbers")]
     seen = ["nflverse_game_id", "play_id", "offense_formation", "number_of_pass_rushers", "time_to_throw", "was_pressure", "route", "defense_coverage_type", *men]
     charted = ["nflverse_game_id", "nflverse_play_id", "is_play_action", "is_qb_out_of_pocket", "is_throw_away", "is_trick_play"]
@@ -199,15 +200,19 @@ def accuracy(throws: pd.DataFrame, chance: np.ndarray, plain: np.ndarray) -> dic
             "widest": max(round(abs(t["said"] - t["caught"]), 1) for t in tenths), "tenths": tenths, "seasons": seasons}
 
 
-def real_throws(t: pd.DataFrame) -> List[list]:
-    """How many throws there were and how many were caught, by depth band, side, zone or man, and without or with pressure."""
-    band = np.searchsorted(BANDS, t.air_yards.to_numpy(), side="right")
-    side = t.pass_location.map(SIDES.index).to_numpy()
-    out = np.zeros((len(BANDS) + 1, len(SIDES), 2, 2, 2), dtype=int)
-    where = (band, side, t.man.astype(int).to_numpy(), t.pressure.astype(int).to_numpy())
-    np.add.at(out, (*where, 0), 1)
-    np.add.at(out, (*where, 1), t.complete_pass.astype(int).to_numpy())
-    return out.tolist()
+def real_throws(t: pd.DataFrame) -> dict:
+    """How many throws there were, how many were caught, and the yards each catch gained: by depth, side, zone or man, and without or with pressure."""
+    yards, caught = t.air_yards.to_numpy(), t.complete_pass.astype(int).to_numpy()
+    band = np.where(t.air_yards >= t.yardline_100, len(BANDS) + 1 + np.searchsorted(END_ZONE_BANDS, yards, side="right"), np.searchsorted(BANDS, yards, side="right"))
+    where = (band, t.pass_location.map(SIDES.index).to_numpy(), t.man.astype(int).to_numpy(), t.pressure.astype(int).to_numpy())
+    out = np.zeros((len(BANDS) + len(END_ZONE_BANDS) + 2, len(SIDES), 2, 2, 3), dtype=int)
+    for i, value in enumerate((1, caught, caught * t.yards_gained.fillna(0).astype(int).to_numpy())):
+        np.add.at(out, (*where, i), value)
+
+    def cell(counts):
+        return [cell(inner) for inner in counts] if isinstance(counts[0], list) else [*counts[:2], round(counts[2] / max(counts[1], 1), 1)]
+
+    return {"bands": BANDS, "endZoneBands": END_ZONE_BANDS, "throws": cell(out.tolist())}
 
 
 def averages(throws: pd.DataFrame, ngs: pd.DataFrame) -> pd.DataFrame:
@@ -282,8 +287,8 @@ def as_situation(row) -> dict:
 def as_play(row, receivers: pd.DataFrame) -> Optional[dict]:
     """A throw as the page wants it (Play in types.ts), or None if the lists of players don't fit it."""
     sides = {side: men(row, side) for side in ("offense", "defense")}
-    ids = row.offense_players.split(";")
-    if any(len(side) != 11 or not all(man["name"] and man["pos"] for man in side) for side in sides.values()) or len(set(ids)) != 11:
+    ids, others = row.offense_players.split(";"), row.defense_players.split(";")
+    if any(len(side) != 11 or not all(man["name"] and man["pos"] for man in side) for side in sides.values()) or not len(set(ids)) == len(set(others)) == 11:
         return None
     if row.passer_player_id not in ids or row.receiver_player_id not in ids:
         return None
@@ -292,6 +297,10 @@ def as_play(row, receivers: pd.DataFrame) -> Optional[dict]:
     if thrower["pos"] != "QB" or catcher["pos"] not in ("WR", "TE", "RB", "FB"):
         return None
     if not same_man(thrower["name"], row.passer_player_name) or not same_man(catcher["name"], row.receiver_player_name):
+        return None
+    intercepted = bool(row.interception)
+    interceptor = others.index(row.interception_player_id) if intercepted and row.interception_player_id in others else None
+    if intercepted and (interceptor is None or not same_man(sides["defense"][interceptor]["name"], row.interception_player_name)):
         return None
     known = (row.season, row.receiver_player_id)
     receiver = receivers.loc[known] if known in receivers.index else None
@@ -302,7 +311,8 @@ def as_play(row, receivers: pd.DataFrame) -> Optional[dict]:
         "formation": row.offense_formation, "attackers": sides["offense"], "defenders": sides["defense"], "passer": passer, "target": target,
         "setup": as_setup(row), "situation": as_situation(row),
         "result": {"complete": complete, "yards": int(row.yards_gained) if complete else 0, "touchdown": complete and bool(row.pass_touchdown),
-                   "intercepted": bool(row.interception), "swing": round(100 * float(row.wpa), 1)},
+                   "intercepted": intercepted, "interceptor": interceptor, "returned": intercepted and row.return_touchdown == 1 and row.td_team == row.defteam,
+                   "swing": round(100 * float(row.wpa), 1)},
         "receiver": None if receiver is None else {
             "separation": round(float(receiver.separation), 1), "airYards": round(float(receiver.airYards), 1), "manShare": round(float(receiver.manShare), 2)},
     }
@@ -314,7 +324,7 @@ def pick_plays(throws: pd.DataFrame, depths: Dict[str, dict], receivers: pd.Data
     plain = (throws.play_type == "pass") & (throws.penalty != 1) & (throws.fumble != 1) & (throws.lateral_reception != 1) & ~throws.is_trick_play
     fits = throws.offense_formation.isin(FORMATIONS) & throws.number_of_pass_rushers.between(3, 7) & throws.time_to_throw.between(0.7, 8)
     fits &= throws.air_yards.between(low, high)
-    lists = ["offense_players", "offense_names", "offense_positions", "offense_numbers", "defense_names", "defense_positions", "defense_numbers"]
+    lists = [f"{side}_{what}" for side in ("offense", "defense") for what in ("players", "names", "positions", "numbers")]
     whole = throws[["wpa", "time", "posteam_score", "defteam_score", "yards_gained", "passer_player_name", "receiver_player_name", *lists]].notna().all(axis=1)
     # A first down that still cost the offense was about the clock or something else that the page can't explain.
     whole &= ~((throws.complete_pass == 1) & (throws.yards_gained >= throws.ydstogo) & (throws.wpa < 0))
@@ -344,10 +354,16 @@ def pick_plays(throws: pd.DataFrame, depths: Dict[str, dict], receivers: pd.Data
 
 
 def checks(throws: pd.DataFrame, weights: pd.Series, depths: Dict[str, dict]) -> List[dict]:
-    """Throws from all over with the chance worked out here, to test that the page works it out the same way."""
-    some = throws.iloc[np.linspace(0, len(throws) - 1, 14).astype(int)]
-    ends = [throws.sort_values([column, "game_id", "play_id"], kind="stable").iloc[[0, -1]] for column in ("air_yards", "time_to_throw", "yardline_100")]
-    rows = pd.concat([some, *ends])
+    """Setups with the chance worked out here, to test that the page works it out the same way: real ones, and made up ones at every edge."""
+    real = throws.iloc[np.linspace(0, len(throws) - 1, 21).astype(int)]
+    # The lists have different lengths, so that everything meets everything else.
+    goals, times, downs = [99, 1, 40, 3, 20, 7, 60, 21, 4, 12, 90], [0.7, 8, 2.6, 4, 1, 4.1, 6, 3.3], [(1, 10), (2, 3), (3, 15), (4, 1), (2, 30)]
+    rows = [{
+        "route": route, "air_yards": min(depths[route][end], goals[i % 11]), "pass_location": SIDES[i % 3], "defense_coverage_type": COVERAGES[(i + i // 8) % 8],
+        "number_of_pass_rushers": 3 + i % 5, "pressure": float(i // 2 % 2), "time_to_throw": times[(i + i // 8) % 8], "yardline_100": goals[i % 11],
+        "down": downs[i % 5][0], "ydstogo": min(downs[i % 5][1], goals[i % 11]), "is_qb_out_of_pocket": i % 3 == 0, "is_play_action": i % 4 == 0,
+    } for i, (end, route) in enumerate((end, route) for end in ("from", "far", "to") for route in ROUTES)]
+    rows = pd.concat([real, pd.DataFrame(rows)], ignore_index=True)
     # As the page has them, which is rounded.
     rows = rows.assign(time_to_throw=rows.time_to_throw.round(1), number_of_pass_rushers=rows.number_of_pass_rushers.clip(3, 7))
     chance = predict(weights, table(features(rows, depths)))
@@ -389,8 +405,8 @@ def main() -> None:
         # `average` is what the group adds to the average throw.
         "groups": {name: {"average": round(float((group @ weights[group.columns]).mean()), 5), "weights": weights[group.columns].to_dict()}
                    for name, group in groups.items()},
-        "bands": BANDS, "real": real_throws(throws), "separation": space, "accuracy": tested,
-    }, deep=2)
+        "real": real_throws(throws), "separation": space, "accuracy": tested,
+    }, deep=3)
     write(OUT / "checks.json", checks(throws, weights, depths))
     for season in SEASONS:
         plays = pick_plays(throws[throws.season == season], depths, receivers)

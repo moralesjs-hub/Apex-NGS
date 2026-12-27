@@ -152,6 +152,8 @@ export const PLAY: Play = {
     "yards": 33,
     "touchdown": false,
     "intercepted": false,
+    "interceptor": null,
+    "returned": false,
     "swing": 21.6
   },
   "receiver": {

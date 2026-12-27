@@ -78,6 +78,10 @@ export interface Play {
     yards: number;
     touchdown: boolean;
     intercepted: boolean;
+    /** Place in `defenders` of the man who intercepted it, or null. */
+    interceptor: number | null;
+    /** Whether an interception was run back for a touchdown. */
+    returned: boolean;
     /** Change in the offense's chance to win, in points of a hundred. */
     swing: number;
   };
@@ -98,14 +102,21 @@ export interface Pose extends Spot { heading: number; /** Yards per second. */ s
 export interface BallPose extends Spot { height: number }
 export interface Frame { attackers: Pose[]; defenders: Pose[]; ball: BallPose }
 
+/** The most that the estimate of the space around the target can be. Beyond that it says little. */
+export const MOST_SPACE = 5;
+/** The estimate in words. It is a rough one, so in whole yards. */
+export const spaceText = (yards: number) => (yards >= MOST_SPACE - 0.05 ? `${MOST_SPACE} yd or more` : yards < 0.75 ? "under 1 yd" : `about ${Math.round(yards)} yd`);
+
 /** The whole simulated play. It doesn't change: other settings make a new one. */
 export interface Simulation {
   /** When the ball leaves the hand, when it arrives, and when the picture ends. */
   release: number;
   arrival: number;
   end: number;
-  /** Where the ball comes down. */
+  /** Where the ball comes down. The target is there, except on a real interception: then the man who made it is. */
   spot: Spot;
+  /** Whether the setup is that of the real play, which then ends as it really did. Otherwise the picture stops when the ball arrives, and `end` is `arrival`. */
+  real: boolean;
   /** Place in `defenders` of the man closest to the target when the ball arrives. */
   nearest: number;
   /** Places in `defenders` of those who rush the passer. */

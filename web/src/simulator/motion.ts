@@ -10,12 +10,15 @@ import { type BallPose, type Coverage, type Frame, HALF_WIDTH, type Play, type P
 
 /** Yards per second. The fastest the league has measured is a little over 10. */
 const TOP = 9.9;
-/** Yards per second each second, when slowing down. */
+/** Yards per second each second, when slowing down, and the most when he has to. */
 const BRAKE = 8;
+const HARD_BRAKE = 12;
 /** Yards between the points of a path. */
 const GAP = 0.2;
 /** Seconds between the steps, give or take what makes the arrival fall on one. */
 const STEP = 0.05;
+/** Steps past the end, so that everyone is still running there. */
+const SPARE = 3;
 /** Nobody comes closer to the edge of the field than this. */
 const EDGE = HALF_WIDTH - 0.4;
 /** Yards per second squared. It decides how high a throw goes to stay in the air as long as it does. */
@@ -106,13 +109,13 @@ function timing(path: Path, { cruise, from = 0, to = Infinity, creep = 0 }: Pace
   const times = [0];
   for (let i = 1; i <= last; i++) {
     const before = speeds[i - 1]!;
-    speeds[i] = Math.min(speeds[i]!, Math.sqrt(before ** 2 + 2 * push(before) * path.gap));
+    speeds[i] = clamp(speeds[i]!, Math.sqrt(Math.max(0, before ** 2 - 2 * HARD_BRAKE * path.gap)), Math.sqrt(before ** 2 + 2 * push(before) * path.gap));
     times.push(times[i - 1]! + (2 * path.gap) / Math.max(before + speeds[i]!, 0.05));
   }
   return times;
 }
 /** What a man can add to his speed gets less the faster he already is. */
-const push = (speed: number) => 9 * Math.max(0.05, 1 - speed / 11.5);
+const push = (speed: number) => 11 * Math.max(0.05, 1 - speed / 11.5);
 
 /** Where he is on the path at each step. He stays at the end once he is there. */
 function walk(path: Path, times: number[], step: number, count: number): Spot[] {
@@ -161,60 +164,68 @@ const LANDING: Record<Route, Record<Build | "middle", number>> = {
   "GO": { wide: 21, tight: 13.5, back: 20, middle: 5.2 },
 };
 
-/** How far from the middle a receiver lines up to run this route to `spot`, on the side of the result's sign. */
-function lineUpFor(route: Route, spot: Spot, tight: boolean, time: number): number {
+/**
+ * How far from the middle a receiver lines up to run this route to `spot`, on the side of the result's sign. `width` is how much of the
+ * route's usual width there is time for, up to 1.
+ */
+function lineUpFor(route: Route, spot: Spot, tight: boolean, time: number, width: number): number {
   const out = Math.sign(spot.y);
   const wide = Math.abs(spot.y);
-  const most = tight ? 14 : 23.8;
-  const from = (yards: number) => out * clamp(yards, 5.7, most);
+  const from = (yards: number) => out * clamp(yards, 5.7, tight ? 14 : 23.8);
+  /** Inside of the spot, with room to break out. */
+  const inside = (yards: number) => from(wide - Math.max(3.6, yards * width));
   switch (route) {
-    case "SCREEN": return from(wide + (tight ? -4.5 : 4));
-    case "SWING": return from(wide - 8);
-    case "QUICK OUT": return from(wide - 7);
-    case "TEXAS/ANGLE": return from(wide + 3);
+    case "SCREEN": return from(wide + (tight ? -4.5 : 4) * width);
+    case "SWING": return inside(8);
+    case "QUICK OUT": return inside(7);
+    case "TEXAS/ANGLE": return from(wide + 3 * width);
     // With enough time he comes from the other side of the field, else from the outside in.
     case "SHALLOW CROSS/DRAG": {
-      const across = (time - 1) * 6.3 - wide;
-      return wide < 8 ? from(clamp((time - 0.9) * 5, 6, 17)) : across > 5.5 ? -out * clamp(across, 5.5, tight ? 7 : 12) : from(wide + 8);
+      const across = (time * width - 1) * 6.3 - wide;
+      return wide < 8 ? from(clamp((time * width - 0.9) * 5, 6, 17)) : across > 5.7 ? -out * clamp(across, 5.7, tight ? 7 : 12) : from(wide + 8 * width);
     }
-    case "SLANT": return from(wide + clamp((spot.x - 2) * 1.15 + 1.5, 4.5, 11));
+    case "SLANT": return from(wide + clamp((spot.x - 2) * 1.15 + 1.5, 4.5, 11) * width);
     case "HITCH/CURL": return from(wide + 0.9);
-    case "IN/DIG": return from(wide + 9.5);
-    case "DEEP OUT": return from(wide - 9);
-    case "WHEEL": return from(wide - 9.5);
-    case "CORNER": return from(wide - clamp(spot.x * 0.4, 3, 9.5));
-    case "POST": return from(wide + clamp(spot.x * 0.4, 3, 10));
+    case "IN/DIG": return from(wide + 9.5 * width);
+    case "DEEP OUT": return inside(9);
+    case "WHEEL": return inside(9.5);
+    case "CORNER": return inside(clamp(spot.x * 0.4, 3, 9.5));
+    case "POST": return from(wide + clamp(spot.x * 0.4, 3, 10) * width);
     case "GO": return from(wide - 0.8);
   }
 }
 
-/** The shape of the route from where he lines up to `to`. Nobody runs deeper than `far`. */
-function shape(route: Route, from: Spot, to: Spot, far: number): Corner[] {
+/** The shape of the route from where he lines up to `to`. Nobody runs deeper than `far`. A back leaves on the side `out`. With less `width` he cuts corners. */
+function shape(route: Route, from: Spot, to: Spot, far: number, width = 1, out = Math.sign(from.y) || Math.sign(to.y) || 1): Corner[] {
   const start: Corner = [from.x, from.y];
   const end: Corner = [to.x, to.y];
   const back = from.x < -3;
-  const out = Math.sign(from.y) || Math.sign(to.y) || 1;
   const { x, y } = to;
   // Out-breaking routes to the middle start next to the line, and go inside first.
-  const stem = out * (y - from.y) > 3.5 ? from.y : y - out * 5.5;
+  const stem = width < 0.6 || out * (y - from.y) > 3.5 ? from.y : y - out * 5.5;
   // A back leaves around the tackle and whoever he blocks.
   const corner: Corner = [Math.max(from.x, -4) + 0.3, out * 7.2, 2.2];
   // Or, when he stays in the middle, between the guard and the tackle.
   const through: Corner[] = [[-2.8, out * 2.6, 1], [0.8, out * 3.1, 1.5]];
+  /** To a place behind the line he doesn't go in front of it first. */
+  const flat: Corner = [mix(from.x, x, 0.35), out * Math.min(5.5, Math.abs(y) * 0.6), 2];
   switch (route) {
     case "SCREEN":
-      if (back) return [start, [from.x + 0.9, out * 2.6, 0.5], [Math.min(x, -3) - 2, out * 6, 2], end];
+      if (back) return width < 0.6 ? [start, flat, end] : [start, [from.x + 0.9, out * 2.6, 0.5], [Math.min(x, -3) - 2, out * 6, 2], end];
       return Math.abs(y) > Math.abs(from.y) ? [start, [Math.min(x, -1.5), from.y + out * 1.5, 1], end] : [start, [from.x + 1.4, from.y, 0.5], end];
     case "SWING":
-      return back ? [start, [Math.min(from.x, x) - 0.3, out * 6, 2.5], [mix(from.x, x, 0.5), y - out * 4, 3], end] : [start, [Math.min(-2.5, x), from.y + out * 2.5, 2], end];
+      if (back) return width < 0.6 ? [start, flat, end] : [start, [Math.min(from.x, x) - 0.3, out * 6, 2.5], [mix(from.x, x, 0.5), y - out * 4, 3], end];
+      return [start, [Math.min(-2.5, x), from.y + out * 2.5, 2], end];
     case "QUICK OUT":
       if (back) return Math.abs(y) < 9 ? [start, [corner[0], out * 6, 2], end] : [start, [corner[0], out * 6.4, 2], [x, y - out * 4, 2], end];
-      return [start, [Math.max(Math.min(x + 0.4, far), from.x + 0.8), stem, 0.9], end];
+      return [start, [Math.max(Math.min(x + 0.4, far), from.x + 0.8), stem, mix(2.6, 0.9, width)], end];
     case "TEXAS/ANGLE": {
       const deep = clamp(x * 0.5, 0.6, 3.5);
-      return back ? [start, corner, [deep, out * 9.6, 0.7], end] : [start, [deep, from.y + out * 2.5, 0.7], end];
+      if (back) return x < 1 && width < 0.6 ? [start, flat, end] : [start, corner, [deep, out * 9.6, 0.7], end];
+      return [start, [deep, from.y + out * 2.5, 0.7], end];
     }
     case "SHALLOW CROSS/DRAG": {
+      if (back && x < 1) return [start, flat, end];
       // Behind the line is no way through, so he crosses in front of it first.
       const deep = Math.max(1.8, x * 0.75);
       const crosses = out * y < 0;
@@ -223,11 +234,12 @@ function shape(route: Route, from: Spot, to: Spot, far: number): Corner[] {
     }
     case "SLANT": return [start, [clamp(x * 0.4, from.x + 0.8, 3.5), from.y, 0.7], end];
     case "HITCH/CURL": {
-      const deep = Math.min(far, Math.max(x + 2.4, from.x + 2.2));
-      return back ? [start, ...through, [Math.max(deep, 1.6), y - out * 0.3, 0.6], end] : [start, [deep, y + out * 0.9, 0.5], end];
+      const deep = Math.min(far, Math.max(x + mix(0.8, 2.4, width), from.x + 2.2));
+      if (back) return x < 1 ? [start, flat, [Math.min(x + 1.2, deep), y - out * 0.6, 0.5], end] : [start, ...(Math.abs(y) < 9 ? through : [corner]), [Math.max(deep, 1.6), y - out * 0.3, 0.6], end];
+      return [start, [deep, y + out * 0.9, 0.5], end];
     }
-    case "IN/DIG": return [start, [Math.min(far, Math.max(x + 0.5, from.x + 1.2)), from.y, 1.1], end];
-    case "DEEP OUT": return [start, [x * 0.5, mix(from.y, stem, 0.4), 3], [Math.min(far, Math.max(x + 1, from.x + 1.2)), stem, 1], end];
+    case "IN/DIG": return [start, [Math.min(far, Math.max(x + 0.5, from.x + 1.2)), from.y, mix(3, 1.1, width)], end];
+    case "DEEP OUT": return [start, [x * 0.5, mix(from.y, stem, 0.4), 3], [Math.min(far, Math.max(x + 1, from.x + 1.2)), stem, mix(2.6, 1, width)], end];
     case "WHEEL": {
       if (x < 2.5) return [start, back ? [corner[0], out * 6.4, 2] : [from.x + 0.6, from.y + out * 2, 1], end];
       return [start, back ? [corner[0], out * 6.4, 2] : [0.4, from.y + out, 1], [1.6, y - out * 1.2, 3], end];
@@ -317,6 +329,10 @@ const OUTSIDE = ["CB", "WR", "DB", "FS", "S", "SS", "OLB", "LB", "ILB", "MLB", "
 const rank = (pos: string) => { const place = OUTSIDE.indexOf(pos); return place < 0 ? 5 : place; };
 const isLineman = (pos: string) => rank(pos) >= OUTSIDE.indexOf("DE");
 const isSafety = (pos: string) => pos === "FS" || pos === "SS" || pos === "S" || pos === "DB";
+/** Corners, safeties, linebackers or linemen. */
+const rankOf = (pos: string): 0 | 1 | 2 | 3 => (isLineman(pos) ? 3 : rank(pos) >= OUTSIDE.indexOf("OLB") ? 2 : isSafety(pos) ? 1 : 0);
+/** How far from the middle each of them may intercept a ball that was thrown to a side. */
+const RANGE = [Infinity, 17, 12.5, 9.6] as const;
 
 /** Deep zones: middle, half of the width, depth. The safeties take those marked, corners the others. */
 const DEEP: Record<Coverage, [y: number, reach: number, depth: number, safety: boolean][]> = {
@@ -347,19 +363,21 @@ function shortZones(coverage: Coverage, men: number): Spot[] {
 
 interface Defense { starts: Spot[]; jobs: Job[]; rushing: number[] }
 
-/** Who does what against this offense, and where he lines up for it. `staying` are the eligible men who block. */
-function lineUpDefense(play: Play, setup: ThrowSetup, offense: Offense, staying: number[], far: number): Defense {
+/** Who does what against this offense, and where he lines up for it. `staying` are the eligible men who block, and `scripts` where the others run. */
+function lineUpDefense({ play, setup, thief, far }: Scene, { offense, spot }: Plan, staying: number[], scripts: Tracks): Defense {
   const { defenders } = play;
   const pos = (i: number) => defenders[i]!.pos;
   const all = defenders.map((_, i) => i);
   const jobs: Job[] = defenders.map(() => ({ kind: "rush" }));
   const starts: Spot[] = defenders.map(() => ({ x: 1, y: 0 }));
 
-  // The line rushes first and corners last. Of a line that is too many, an end drops out.
+  // The line rushes first and corners last. Of a line that is too many, an end drops out. Who intercepts the ball covers, unless he is
+  // a lineman and it comes down behind the line.
   const order = ["DT", "NT", "DL", "DE", "OLB", "LB", "ILB", "MLB", "SS", "S", "DB", "CB", "FS"];
-  const willing = (i: number) => { const place = order.indexOf(pos(i)); return place < 0 ? 9 : place; };
+  const willing = (i: number) => { const place = order.indexOf(pos(i)); return i === thief ? (isLineman(pos(i)) && spot.x < 1 ? -1 : 99) : place < 0 ? 9 : place; };
   const rushing = [...all].sort((a, b) => willing(a) - willing(b) || a - b).slice(0, clamp(setup.rushers, 1, 11));
   const free = all.filter((i) => !rushing.includes(i)).sort((a, b) => rank(pos(a)) - rank(pos(b)) || a - b);
+  const covering = [...free];
 
   const zones = DEEP[setup.coverage];
   const picked = zones.map(() => -1);
@@ -396,6 +414,21 @@ function lineUpDefense(play: Play, setup: ThrowSetup, offense: Offense, staying:
     free.forEach((man, i) => { jobs[man] = { kind: "under", spot: { x: i ? 5 : 8, y: i ? (i % 2 ? 5 : -5) : 0 }, reach: 7 }; });
   } else shortZones(setup.coverage, free.length).forEach((spot, i) => { jobs[free[i]!] = { kind: "under", spot, reach: Math.abs(spot.y) > 11 ? 8 : 6 }; });
 
+  if (covering.includes(thief)) {
+    // Of the jobs that men like him have, or that are like his on the other side, he gets the one that has him closest to the ball.
+    const off = (i: number) => {
+      const job = jobs[i]!;
+      if (job.kind === "rush") return Infinity;
+      if (job.kind === "man") return gap(job.man === play.target ? spot : scripts[job.man]?.at(-1) ?? offense.starts[job.man]!, spot);
+      return gap({ x: job.kind === "deep" ? Math.max(job.spot.x, spot.x) : job.spot.x, y: job.spot.y }, spot);
+    };
+    const depth = (i: number) => { const job = jobs[i]!; return job.kind === "man" ? 0 : job.kind === "rush" ? -1 : job.spot.x; };
+    const alike = (i: number) => rankOf(pos(i)) === rankOf(pos(thief)) || (Math.max(rankOf(pos(i)), rankOf(pos(thief))) < 2 && jobs[i]!.kind === jobs[thief]!.kind && depth(i) === depth(thief));
+    const other = covering.filter(alike).reduce((best, i) => (off(i) < off(best) ? i : best), thief);
+    for (const list of [jobs, starts]) [list[thief], list[other]] = [list[other]!, list[thief]!];
+    picked.forEach((man, i) => { if (man === thief) picked[i] = other; else if (man === other) picked[i] = thief; });
+  }
+
   // Those who rush from the line, and the linemen who fake it.
   const front = all.filter((i) => isLineman(pos(i)) || (pos(i) === "OLB" && rushing.includes(i)));
   const inside = front.filter((i) => pos(i) === "DT" || pos(i) === "NT" || pos(i) === "DL");
@@ -409,6 +442,12 @@ function lineUpDefense(play: Play, setup: ThrowSetup, offense: Offense, staying:
     // Inside of a tight end, who has to get past him.
     if (Math.abs(y) > 4.3 && offense.eligible.some((other) => Math.abs(offense.starts[other]!.y - y) < 1.8 && offense.starts[other]!.x > -3)) starts[man]!.y = Math.sign(y) * 4.2;
   });
+
+  // A lineman who intercepts it comes from the side it goes to.
+  if (rushing.includes(thief)) {
+    const other = front.filter((i) => isLineman(pos(i))).reduce((best, i) => (gap(starts[i]!, spot) < gap(starts[best]!, spot) ? i : best), thief);
+    [starts[thief], starts[other]] = [starts[other]!, starts[thief]!];
+  }
 
   const box = (i: number) => !front.includes(i) && !isSafety(pos(i)) && rank(pos(i)) >= OUTSIDE.indexOf("OLB");
   let blitzers = 0;
@@ -547,6 +586,8 @@ interface Scene {
   real: boolean;
   caught: boolean;
   stolen: boolean;
+  /** Who intercepted it, or -1 for nobody or if that isn't known. */
+  thief: number;
   /** Seconds. */
   release: number;
   /** How far upfield and downfield anyone may be. */
@@ -566,9 +607,10 @@ function readScene(play: Play, setup: ThrowSetup, separation: number): Scene {
   const near = situation.yardsToEndZone - 110 + 0.4;
   const far = situation.yardsToEndZone + 9.6;
   const body = build(play.attackers[play.target]!.pos);
+  const stolen = real && !caught && result.intercepted;
   return {
-    play, setup, separation, real, caught, near, far,
-    stolen: real && !caught && result.intercepted,
+    play, setup, separation, real, caught, stolen, near, far,
+    thief: stolen ? result.interceptor ?? -1 : -1,
     // The snap has to reach him first.
     release: Math.max(setup.timeToThrow, 0.7),
     side: setup.side === "left" ? -1 : setup.side === "right" ? 1 : luck(play, 5) < 0.5 ? -1 : 1,
@@ -577,10 +619,23 @@ function readScene(play: Play, setup: ThrowSetup, separation: number): Scene {
   };
 }
 
+/** What can be given up to have the target there when the ball is. */
+interface Way {
+  /** Whether he takes the play-action fake himself. */
+  fakes: boolean;
+  /** Whether a back lines up as a receiver. */
+  flexed: boolean;
+  /** How much of the route's usual width there is time for, up to 1. */
+  width: number;
+}
+
 /** The offense's part up to the catch. */
 interface Plan {
   /** Where the ball comes down. */
   spot: Spot;
+  /** Where the target is by then. The same, unless somebody else has the ball. */
+  place: Spot;
+  kind: Build;
   offense: Offense;
   corners: Corner[];
   path: Path;
@@ -595,36 +650,64 @@ interface Plan {
   passer(step: number, count: number): Spot[];
 }
 
-/** `width` is how much of the route's usual width there is time for, up to 1. */
-function planThrow(scene: Scene, width: number): Plan {
-  const { play, setup, release, near, far, side, kind, inside } = scene;
+function planThrow(scene: Scene, { fakes, flexed, width }: Way): Plan {
+  const { play, setup, separation, release, stolen, thief, near, far, side, inside } = scene;
   const { situation, formation, passer, target, result } = play;
   const { route } = setup;
   const middle = setup.side === "middle";
+  const kind = flexed ? "tight" : scene.kind;
   const back = kind === "back";
   const under = formation === "UNDER CENTER";
   /** The back stands behind the passer, not beside him. */
   const behind = under || formation === "PISTOL";
-  const wantsFake = situation.playAction && release >= 1.7;
   /** The side of the passer a back leaves on. A short cross to a side comes from the other one, if there is time. */
-  const leaves = route === "SHALLOW CROSS/DRAG" && !middle && release > 2.4 ? -side : side;
+  const leaves = route === "SHALLOW CROSS/DRAG" && !middle && setup.airYards >= 1 && release > 2.4 ? -side : side;
   /** To get past the passer for the fake, he starts on the other side, if there is time for the detour. */
-  const starting = wantsFake && release > 2.6 ? -leaves : leaves;
+  const starting = fakes && release > 2.6 ? -leaves : leaves;
 
   const x = clamp(setup.airYards, near, far);
-  // Among the linemen is no place to catch a ball.
-  const usual = middle ? (x < 1.5 ? 7 : LANDING[route].middle) : Math.max(10, LANDING[route][kind] + (luck(play, 6) - 0.5) * 2);
   // Routes that break in, and backs, come down nearer to where they start. The others start nearer to where they come down.
   const inward = route === "SLANT" || route === "IN/DIG" || route === "POST";
-  const spot: Spot = { x, y: side * (middle && (inward || back) ? mix(6.8, usual, width) : !middle && back ? mix(10, usual, width) : usual) };
-  const start = lineUpFor(route, spot, kind === "tight", release + 1);
-  const y = Math.sign(start) * Math.max(5.7, Math.abs(Math.sign(start) === side ? mix(spot.y, start, width) : start));
-  const offense = lineUpOffense(play, back ? null : { x: -1.9, y }, starting);
+  // Among the linemen is no place to catch a ball.
+  const usual = middle ? (x < 1.5 ? 7 : LANDING[route].middle) : Math.max(10, LANDING[route][kind] + (luck(play, 6) - 0.5) * 2);
+  const wide = middle && (inward || back) ? mix(6.8, usual, width) : !middle && back ? mix(10, usual, width) : usual;
+  // Linebackers and safeties don't get to the sideline, and linemen not that far.
+  const spot: Spot = { x, y: side * Math.min(wide, middle || thief < 0 ? Infinity : RANGE[rankOf(play.defenders[thief]!.pos)]) };
+
+  const run = (to: Spot) => {
+    const y = lineUpFor(route, to, kind === "tight", release + 1, width);
+    const offense = lineUpOffense(play, back ? null : { x: -1.9, y }, starting);
+    const mate = fakes ? target : offense.backfield.filter((man) => man !== target).at(-1);
+    const mateSide = mate === undefined ? 0 : Math.sign(offense.starts[mate]!.y) || 1;
+    const fake: Plan["fake"] = situation.playAction && release >= 1.7 && mate !== undefined ? { man: mate, time: behind ? 1 : 0.75, pass: [-4, mateSide * (behind ? 0.85 : 0.1), 0.8] } : null;
+    const corners = shape(route, offense.starts[target]!, to, far, width, back ? leaves : undefined);
+    if (fakes && fake) {
+      // From there through the line, or around it.
+      if (corners[1]![0] > -3 && Math.abs(corners[1]![1]) < 3) corners.splice(1, 0, fake.pass); else corners.splice(1, route === "SCREEN" ? corners.length - 2 : 1, fake.pass, [-3.4, leaves * 5.6, 2]);
+    }
+    return { offense, corners, fake, mateSide };
+  };
+  let place = spot;
+  let way = run(spot);
+  if (stolen) {
+    const [turnX, turnY] = way.corners.at(-2)!;
+    const turned = { x: turnX, y: turnY };
+    const first = thief < 0 ? x >= 15 : rankOf(play.defenders[thief]!.pos) < 2;
+    if (first && route !== "HITCH/CURL" && gap(turned, spot) >= separation + 0.5) {
+      // A corner or safety is there first, and the target still on his way.
+      place = towards(spot, turned, separation);
+      way.corners[way.corners.length - 1] = [place.x, place.y];
+    } else {
+      // Anyone else steps in front of him, as the passer sees it.
+      const angle = Math.atan2(spot.y - (situation.outOfPocket ? side * 7 : 0), x + 7);
+      const places = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.7, -1.7, 2.3, -2.3].map((by) => ({ x: x + Math.cos(angle + by) * separation, y: spot.y + Math.sin(angle + by) * separation }));
+      place = places.find((at) => gap(at, inside(at)) < 1e-9 && (at.x > 1.5 || Math.abs(at.y) > 6.5)) ?? places[0]!;
+      way = run(place);
+    }
+  }
+  const { offense, corners, fake, mateSide } = way;
 
   const from = offense.starts[passer]!;
-  const mate = offense.backfield.includes(target) ? target : offense.backfield.at(-1);
-  const mateSide = mate === undefined ? 0 : Math.sign(offense.starts[mate]!.y) || 1;
-  const fake: Plan["fake"] = wantsFake && mate !== undefined ? { man: mate, time: behind ? 1 : 0.75, pass: [-4, mateSide * (behind ? 0.85 : 0.1), 0.8] } : null;
   const drop = (under ? clamp(release * 2.9, 0.8, 6.6) : clamp((release - 0.7) * 1.5, 0.3, 2.6)) + (route === "SCREEN" && release > 1.4 ? 1.2 : 0);
   const deepest = Math.max(near + 1, from.x - drop);
   const rollSide = middle ? (luck(play, 7) < 0.5 ? -1 : 1) : side;
@@ -646,33 +729,51 @@ function planThrow(scene: Scene, width: number): Plan {
     return body.track;
   };
 
-  const corners = shape(route, offense.starts[target]!, spot, far);
-  if (back && fake && starting !== leaves) corners.splice(1, 1, fake.pass, [-3.4, leaves * 5.6, 2]);
   const before = corners.at(-2)!;
-  const heading = Math.atan2(spot.y - before[1], spot.x - before[0]);
+  const heading = Math.atan2(place.y - before[1], place.x - before[0]);
   const [along, across] = [Math.cos(heading), Math.sin(heading)];
   /** The most speed he can still get rid of in this many yards, of which he runs only a share in that direction. */
   const stop = (room: number, share: number, brake = BRAKE) => (share <= 0.05 ? Infinity : Math.sqrt(2 * brake * Math.max(room, 0.05)) / share);
   const gained = result.yards - x;
   const endSpeed = Math.min(
-    stop(far - x, along), stop(x - near, -along), stop(EDGE - Math.sign(across) * spot.y, Math.abs(across)),
+    stop(far - place.x, along), stop(place.x - near, -along), stop(EDGE - Math.sign(across) * place.y, Math.abs(across)),
     // Coming back to the ball he may drift a little before he goes on.
     scene.caught && !result.touchdown ? stop(gained * along < 0 ? 0.7 : Math.abs(gained), Math.abs(along), 11) : Infinity,
+    // Not into the man who has the ball.
+    stolen ? stop(separation + 1, ((spot.x - place.x) * along + (spot.y - place.y) * across) / Math.max(separation, 0.1), HARD_BRAKE) : Infinity,
   );
   const path = trace(corners);
   const reach = gap(passerTrack(release / 40, 40).at(-1)!, spot);
   return {
-    spot, offense, corners, path, heading, endSpeed, fake,
+    spot, place, kind, offense, corners, path, heading, endSpeed, fake,
     ball: release + Math.max(0.35, reach / (16.5 + Math.min(3, reach / 14))),
     soonest: timing(path, { cruise: TOP, to: endSpeed }).at(-1)! + 0.02,
     passer: passerTrack,
   };
 }
 
+/** The usual way if the target is there when the ball is. Otherwise as little as possible is given up: some width, then the fake, then a back's place in the backfield. */
+function planInTime(scene: Scene): Plan {
+  const { play: { situation }, release, kind } = scene;
+  const ways = kind !== "back" ? [{ fakes: false, flexed: false }] : [...(situation.playAction && release >= 1.7 ? [{ fakes: true, flexed: false }] : []), { fakes: false, flexed: false }, { fakes: false, flexed: true }];
+  /** How many times longer than usual the ball has to stay in the air. */
+  const late = ({ ball, soonest }: Plan) => Math.max(1, (soonest - release) / (ball - release));
+  let best: Plan | undefined;
+  for (const way of ways) {
+    for (const width of [1, 0.8, 0.6, 0.4, 0.2]) {
+      const plan = planThrow(scene, { ...way, width });
+      if (!best || late(plan) < late(best) - 0.02) best = plan;
+      if (late(best) < 1.02) return best;
+    }
+    if (late(best!) < 1.2) break;
+  }
+  return best!;
+}
+
 /** How the target runs his route to be there at `arrival`, and not before. */
 function pickPace(scene: Scene, plan: Plan, arrival: number): { path: Path; times: number[] } {
-  const { setup: { route }, kind, far, inside } = scene;
-  const { path, spot, heading, corners } = plan;
+  const { setup: { route }, far, inside } = scene;
+  const { path, place, kind, heading, corners } = plan;
   const needed = (pace: Pace, way = path) => timing(way, pace).at(-1)!;
   const slower = (pace: Pace, fastest: number, slowest: number) => -solve((cruise) => needed({ ...pace, cruise: -cruise }), arrival, -fastest, -slowest);
   const deep = route === "GO" || route === "POST" || route === "CORNER" || route === "WHEEL";
@@ -689,28 +790,29 @@ function pickPace(scene: Scene, plan: Plan, arrival: number): { path: Path; time
   if (needed(slowest) > arrival) return { path, times: timing(path, { ...pace, cruise: slower(pace, pace.cruise, slowest.cruise) }) };
   // What is left he spends beyond the spot and coming back to the ball, or he waits there.
   const beyond = (yards: number): Path => {
-    const over = route === "HITCH/CURL" ? { x: spot.x + yards * 0.2, y: spot.y + Math.sign(spot.y) * yards } : { x: spot.x + Math.cos(heading) * yards, y: spot.y + Math.sin(heading) * yards };
+    const over = route === "HITCH/CURL" ? { x: place.x + yards * 0.2, y: place.y + Math.sign(place.y) * yards } : { x: place.x + Math.cos(heading) * yards, y: place.y + Math.sin(heading) * yards };
     const kept = inside({ x: Math.min(over.x, far - 0.3), y: clamp(over.y, -24.5, 24.5) });
-    return trace([...corners.slice(0, -1), [kept.x, kept.y, 0.8], [spot.x, spot.y]]);
+    return trace([...corners.slice(0, -1), [kept.x, kept.y, 0.8], [place.x, place.y]]);
   };
-  const waits = route === "SCREEN" || route === "SWING" || arrival - needed(slowest) <= 0.5 || needed(slowest, beyond(0.8)) >= arrival;
+  const waits = scene.stolen || route === "SCREEN" || route === "SWING" || arrival - needed(slowest) <= 0.5 || needed(slowest, beyond(0.8)) >= arrival;
   const way = waits ? path : beyond(solve((yards) => needed(slowest, beyond(yards)), arrival, 0.8, 7));
   return { path: way, times: timing(way, slowest) };
 }
 
-/** What the target does once the ball is there: `leaving` is how he runs then. */
+/** What the target does once the ball is there: `leaving` is how he runs then. If it went to somebody else, that depends on him. */
 function carryOn(scene: Scene, spot: Spot, leaving: Spot, step: number): { track: Spot[]; finish: Spot; seconds: number } {
-  const { play: { result, situation }, real, near, far, inside } = scene;
+  const { play: { result, situation }, real, caught, stolen, near, far, inside } = scene;
   const fast = Math.hypot(leaving.x, leaving.y);
-  if (!scene.caught) {
-    const seconds = real ? (scene.stolen ? 1.6 : 1.3) : 0.4;
-    const track = Array.from({ length: Math.ceil(seconds / step) }, (_, k) => {
+  if (!caught) {
+    const seconds = stolen ? 1.6 : real ? 1.3 : 0;
+    const track = stolen ? [] : Array.from({ length: Math.max(SPARE, Math.ceil(seconds / step)) }, (_, k) => {
       const rolled = 0.45 * (1 - Math.exp((-(k + 1) * step) / 0.45));
       return inside({ x: spot.x + leaving.x * rolled, y: spot.y + leaving.y * rolled });
     });
-    return { track, finish: track.at(-1)!, seconds };
+    return { track, finish: track.at(-1) ?? spot, seconds };
   }
-  const x = clamp(result.touchdown ? Math.max(situation.yardsToEndZone + 3, spot.x) : result.yards, near, far - 0.2);
+  // In the end zone he has the room he needs to slow down.
+  const x = clamp(result.touchdown ? Math.max(situation.yardsToEndZone + 3, spot.x + (Math.max(0, leaving.x) * fast) / (2 * BRAKE)) : result.yards, near, far - 0.2);
   const run = Math.abs(x - spot.x);
   const [along, across] = [leaving.x / (fast || 1), leaving.y / (fast || 1)];
   // Running across the field, he needs some of it to stop.
@@ -795,6 +897,8 @@ interface Rush {
   blocks: Map<number, number>;
   /** The rusher who gets to the passer, or -1. */
   winner: number;
+  /** How near he gets: about a yard, or as near as he can run before a very quick throw. */
+  close: number;
   aim(man: number, time: number): Spot;
 }
 
@@ -808,7 +912,8 @@ function planRush({ scene, plan, defense, scripts, staying }: Stage): Rush {
   const matched = matchUp(rushers.map((i) => from[i]!), blockers.map((i) => starts[i]!));
   const isFree = (man: number) => matched[rushers.indexOf(man)]! < 0;
   const effort = (man: number) => gap(from[man]!, passer) - luck(play, 50 + man) * 3 - (isFree(man) ? 3 : 0);
-  const winner = setup.pressure ? rushers.reduce((best, man) => (effort(man) < effort(best) ? man : best)) : -1;
+  const winner = setup.pressure ? rushers.filter((man) => man !== scene.thief).sort((a, b) => effort(a) - effort(b))[0] ?? -1 : -1;
+  const close = winner < 0 ? 0 : Math.max(1.05, gap(from[winner]!, passer) - 7 * release + 0.8);
 
   // They come from around the passer, from where the line was if he has left the pocket.
   const middle = Math.atan2(-passer.y * 0.75, 7);
@@ -816,7 +921,7 @@ function planRush({ scene, plan, defense, scripts, staying }: Stage): Rush {
     const start = from[man]!;
     const share = rushers.length > 1 ? (i / (rushers.length - 1)) * 2 - 1 : 0;
     const angle = middle + share * (1.05 + rushers.length * 0.055);
-    const short = man === winner ? 1.05 : setup.pressure ? 2.7 + luck(play, 60 + man) * 0.9 : 3.9 + luck(play, 60 + man) * 0.5;
+    const short = man === winner ? close : setup.pressure ? 2.7 + luck(play, 60 + man) * 0.9 : 3.9 + luck(play, 60 + man) * 0.5;
     const end = inside({ x: passer.x + Math.cos(angle) * short, y: passer.y + Math.sin(angle) * short });
     // With too little time to get there, he is as far as he can be.
     const most = 5.5 * release - 2;
@@ -824,7 +929,7 @@ function planRush({ scene, plan, defense, scripts, staying }: Stage): Rush {
     return [man, { start, hold, round: { x: Math.min(0, mix(start.x, hold.x, 0.45)), y: mix(start.y, hold.y, 0.25) + share * 0.8 } }];
   }));
   return {
-    rushers, blockers, winner, blocks: new Map(rushers.flatMap((man, i) => (matched[i]! < 0 ? [] : [[blockers[matched[i]!]!, man] as const]))),
+    rushers, blockers, winner, close, blocks: new Map(rushers.flatMap((man, i) => (matched[i]! < 0 ? [] : [[blockers[matched[i]!]!, man] as const]))),
     aim: (man, time) => {
       const { start, hold, round } = ways.get(man)!;
       const u = clamp((time + 0.12) / release, 0, 1);
@@ -836,10 +941,10 @@ function planRush({ scene, plan, defense, scripts, staying }: Stage): Rush {
 }
 
 /**
- * How hard each body is pushed off the others. They see each other coming and step aside. Those who are `set` on a path don't, so the
- * other does it for both.
+ * How hard each body is pushed off the others, who all want so many yards of `room`. They see each other coming and step aside. Those who
+ * are `set` on a path don't, so the other does it for both.
  */
-function keepApart(bodies: Body[], set: boolean[], engaged: (a: number, b: number) => boolean, shoves: Spot[]) {
+function keepApart(bodies: Body[], set: boolean[], engaged: (a: number, b: number) => boolean, room: number, shoves: Spot[]) {
   for (const shove of shoves) shove.x = shove.y = 0;
   for (let i = 0; i < bodies.length; i++) {
     const a = bodies[i]!;
@@ -852,8 +957,8 @@ function keepApart(bodies: Body[], set: boolean[], engaged: (a: number, b: numbe
       const fighting = engaged(i, j);
       let x = 0;
       let y = 0;
-      if (apart < 1.3) {
-        const strength = ((1.3 - apart) * (fighting ? 8 : 16) + Math.max(0, 0.9 - apart) * 120) / Math.max(apart, 0.05);
+      if (apart < room) {
+        const strength = ((room - apart) * (fighting ? 8 : 16) + Math.max(0, 0.9 - apart) * 120) / Math.max(apart, 0.05);
         x = dx * strength; y = dy * strength;
       }
       const ux = a.vx - b.vx;
@@ -888,18 +993,16 @@ const coast = (body: Body, top: number): Aim => ({ x: body.x + body.vx * 0.1, y:
  */
 function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps: number): Spot[][] {
   const { scene, plan, defense, arrival, step, frames, total, scripts, cuts, staying, finish } = stage;
-  const { play, setup, separation, release, near, far, inside, side } = scene;
-  const { attackers, defenders, passer, target } = play;
-  const { spot, offense, fake } = plan;
+  const { play, setup, separation, release, caught, stolen, near, far, inside, side } = scene;
+  const { attackers, defenders, passer, target, result, situation: { yardsToEndZone } } = play;
+  const { spot, place: catcher, offense, fake } = plan;
   const { rushers, blockers, blocks, winner } = rush;
   const ours = offense.starts.map(stand);
   const theirs = defense.starts.map(stand);
   const everyone = [...ours, ...theirs];
   const quarterback = ours[passer]!;
   const carrier = scripts[target]!;
-  const leads = setup.route === "SCREEN" && scene.kind === "back" ? offense.line.slice(1, 4) : [];
-  /** By man, how many of the others are closer to where the play ends. Known from the arrival on. */
-  let order: number[] = [];
+  const leads = setup.route === "SCREEN" && plan.kind === "back" ? offense.line.slice(1, 4) : [];
 
   /** The ball is gone, and they look after it. */
   const drift = (body: Body): Aim => ({ ...towards(body, spot, 2), top: 1.8 });
@@ -911,7 +1014,8 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
       const place = leads.indexOf(man) - 1;
       return { x: spot.x + 5 + place * side, y: spot.y + place * 2 - side * 2, top: 6.2 };
     }
-    if (time > release + 0.25) return drift(body);
+    // He lets go of a rusher who goes for the ball.
+    if (time > release + 0.25 || (blocks.get(man) === closest && time > arrival - 1.1)) return drift(body);
     /** How far he has set back by now. */
     const set = start.x - 0.4 - Math.min(1.1, time * 0.8);
     const across = blocks.get(man);
@@ -979,27 +1083,58 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
     return { x: Math.max(x, 2), y, top: 6 };
   };
 
-  const chase = (man: number, body: Body, time: number, k: number): Aim => {
-    const { pos } = defenders[man]!;
-    const top = quickness(pos);
-    // The picture stops before anyone could react.
-    if (!scene.real) return { x: body.x + body.vx * 0.22, y: body.y + body.vy * 0.22, top };
-    if (scene.stolen && man === closest) return { x: spot.x - (time - arrival) * 5, y: spot.y + (body.y - spot.y) * 0.2, top: 7 };
-    if (!scene.caught) return coast(body, 4);
-    // One makes the tackle, the first few are close, and the rest look on. On a touchdown they are all behind him.
-    const away = 1.8 + order[ours.length + man]! * 0.45;
-    if (play.result.touchdown) {
-      const { x, y } = carrier[Math.min(total, k + 4)]!;
-      return man === closest ? { ...towards({ x, y }, body, 1.6), top: Math.min(top, 8.4) } : { x: x - away, y: y + clamp(body.y - y, -away, away), top: Math.min(top, 7.6) };
+  /** By place among everyone: the few who go for the man with the ball, and where around him each of them ends up. The rest pull up. Known from the arrival on. */
+  const chasers = new Map<number, Spot>();
+  const gather = () => {
+    if (!caught && !stolen) return;
+    const [team, first, run, last] = caught ? [theirs, ours.length, carrier.slice(frames), finish] : [ours, 0, [spot], spot];
+    /** How close he gets to the run if he goes for it now. */
+    const off = (man: number) => Math.min(...run.map((at, k) => gap(at, team[man]!) - 6 * k * step));
+    const others = team.map((_, i) => i).filter((i) => i !== (caught ? closest : passer)).sort((a, b) => off(a) - off(b)).slice(0, caught && !result.touchdown ? 4 : 3);
+    const taken: Spot[] = [];
+    for (const man of caught ? [closest, ...others] : others) {
+      let own = Math.atan2(team[man]!.y - last.y, team[man]!.x - last.x);
+      // Whoever scores leaves them all behind.
+      if (result.touchdown && Math.abs(own) < 1.9) own = own < 0 ? -1.9 : 1.9;
+      // Each stops on his own side, or behind whoever is there already.
+      const tackles = caught && !result.touchdown && man === closest;
+      const places = (tackles ? [1.2] : [2.2, 4.2, 6.2]).flatMap((away) => [0, 0.45, -0.45, 0.9, -0.9, 1.3, -1.3].map((by) => ({ x: Math.cos(own + by) * away, y: Math.sin(own + by) * away })));
+      const place = places.find((at) => {
+        const there = { x: last.x + at.x, y: last.y + at.y };
+        return gap(there, inside(there)) < 1e-9 && (!result.touchdown || at.x < 0) && taken.every((other) => gap(at, other) > 1.9);
+      });
+      if (!place) continue;
+      taken.push(place);
+      chasers.set(first + man, place);
     }
-    if (man === closest) return { ...towards(gap(finish, body) < 9 ? carrier[k]! : finish, body, 0.95), top };
-    return { ...towards(finish, body, away), top: isLineman(pos) ? 4.5 : top };
   };
 
-  const attack = (man: number, body: Body, time: number): Aim => {
+  const chase = (man: number, body: Body, k: number): Aim => {
+    const top = quickness(defenders[man]!.pos);
+    // The picture stops before anyone could react.
+    if (!scene.real) return { x: body.x + body.vx * 0.22, y: body.y + body.vy * 0.22, top };
+    if (stolen && man === closest) {
+      // In the end zone he stays, unless he went all the way. Elsewhere he starts back around the target, or away from the crowd in the middle.
+      if (spot.x >= yardsToEndZone && !result.returned) return coast(body, 3);
+      const [dx, dy] = [spot.x - catcher.x, spot.y - catcher.y];
+      const aside = dx > 1 && Math.abs(dy) > 0.8 ? Math.sign(dy) : Math.abs(spot.y) < 18 ? Math.sign(spot.y) : 0;
+      return { x: Math.max(yardsToEndZone - (result.returned ? 105 : 98), body.x - 3), y: body.y + aside * 2, top: result.returned ? 7.5 : 5 };
+    }
+    const beside = chasers.get(ours.length + man);
+    if (!beside) return coast(body, 3);
+    const chased = result.touchdown || (man === closest && gap(finish, body) < 9) ? carrier[Math.min(total, k + (result.touchdown ? 4 : 0))]! : finish;
+    const aim = { x: chased.x + beside.x, y: chased.y + beside.y };
+    // Whoever is ahead of the run meets it, and doesn't wait where it ends.
+    const left = Math.max(0.3, (total - k) * step - 0.4);
+    return { ...aim, top: Math.min(top, result.touchdown ? (man === closest ? 8.4 : 7.6) : man === closest ? top : Math.max(2, (gap(aim, body) / left) * 1.3)) };
+  };
+
+  const attack = (man: number, body: Body, time: number, k: number): Aim => {
     if (man === passer) return coast(body, 2);
-    if (time <= arrival && blockers.includes(man)) return block(man, body, time);
-    return scene.caught ? { ...towards(finish, body, 3 + order[man]! * 0.4), top: 4 } : coast(body, 3);
+    if (k <= frames && blockers.includes(man)) return block(man, body, time);
+    const beside = chasers.get(man);
+    if (beside) return { x: theirs[closest]!.x + beside.x, y: theirs[closest]!.y + beside.y, top: 6 };
+    return caught && leads.includes(man) && body.x < finish.x - 5 ? { x: body.x + 3, y: body.y, top: 5.5 } : coast(body, 3);
   };
 
   const shoves: Spot[] = everyone.map(() => ({ x: 0, y: 0 }));
@@ -1007,9 +1142,10 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
   const guarded = separation + 0.5;
   for (let k = 1; k <= steps; k++) {
     const time = k * step;
-    if (k === frames + 1) order = everyone.map((body) => everyone.filter((other) => gap(other, finish) < gap(body, finish)).length);
+    if (k === frames + 1) gather();
     const set = everyone.map((_, i) => (i < ours.length ? scripts[i] : paths[i - ours.length])?.[k]);
-    keepApart(everyone, set.map(Boolean), engaged, shoves);
+    // They are drawn larger than life, so in the last picture they need more room.
+    keepApart(everyone, set.map(Boolean), engaged, 1.3 + 0.5 * ease(time - arrival), shoves);
     everyone.forEach((body, i) => {
       const next = set[i];
       if (next) {
@@ -1018,12 +1154,12 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
       } else {
         const man = i - ours.length;
         const shove = shoves[i]!;
-        let aim = man < 0 ? attack(i, body, time) : time > arrival ? chase(man, body, time, k) : cover(man, body, time, k);
+        let aim = man < 0 ? attack(i, body, time, k) : k > frames ? chase(man, body, k) : cover(man, body, time, k);
         // The others leave the target to the closest.
-        if (man >= 0 && closest >= 0 && closest !== man && time > arrival - 1.4 && time <= arrival + 0.1) {
-          if (gap(aim, spot) < guarded) aim = { ...towards(spot, body, guarded), top: aim.top };
-          const away = gap(body, spot) || 1;
-          if (away < guarded) { shove.x += ((body.x - spot.x) / away) * 8; shove.y += ((body.y - spot.y) / away) * 8; }
+        if (man >= 0 && closest >= 0 && closest !== man && time > arrival - 1.4 && k <= frames) {
+          if (gap(aim, catcher) < guarded) aim = { ...towards(catcher, body, guarded), top: aim.top };
+          const away = gap(body, catcher) || 1;
+          if (away < guarded) { shove.x += ((body.x - catcher.x) / away) * 8; shove.y += ((body.y - catcher.y) / away) * 8; }
         }
         steer(body, { ...aim, ...inside(aim) }, shove, step);
         // Slowing down in time for the edge of the field.
@@ -1039,9 +1175,9 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
   return everyone.map((body) => body.track);
 }
 
-/** Puts the closest defender where the separation has him, and the rushers where the pressure has them. */
+/** Puts the closest defender where the separation has him, or the one who intercepts the ball where it comes down, and the rushers where the pressure has them. */
 function setPaths(stage: Stage, rush: Rush, alone: Spot[][], nearest: number, leaving: Spot): Tracks {
-  const { scene: { play, setup, separation, release, inside }, plan: { spot }, defense, step, frames, scripts } = stage;
+  const { scene: { play, setup, separation, release, stolen, inside }, plan: { spot, place }, defense, step, frames, scripts } = stage;
   const track = (man: number) => alone[play.attackers.length + man]!;
   /** Places around a man, the first in the direction of `from` and the others more and more to its sides. */
   const around = (center: Spot, from: Spot, yards: number, turns: number[]): Spot[] => {
@@ -1052,9 +1188,13 @@ function setPaths(stage: Stage, rush: Rush, alone: Spot[][], nearest: number, le
   };
   const others = scripts.filter((other): other is Spot[] => !!other);
   const paths: Tracks = play.defenders.map(() => undefined);
+  const running = [0.9, 0.5, 0.1].map((share) => ({ x: leaving.x * share, y: leaving.y * share }));
+  /** From where he would be a second before, at some speeds. */
+  const from = track(nearest)[Math.max(0, frames - Math.round(1 / step))]!;
+  const through = [5, 3, 7, 1].map((speed) => { const { x, y } = towards(spot, from, speed); return { x: spot.x - x, y: spot.y - y }; });
   paths[nearest] = meet(track(nearest), {
-    places: around(spot, track(nearest)[frames]!, separation, [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5, 2.2, -2.2, Math.PI]),
-    speeds: [0.9, 0.5, 0.1].map((share) => ({ x: leaving.x * share, y: leaving.y * share })), last: frames, top: 9.3, others,
+    places: stolen ? [spot] : around(place, track(nearest)[frames]!, separation, [0, 0.3, -0.3, 0.6, -0.6, 1, -1, 1.5, -1.5, 2.2, -2.2, Math.PI]),
+    speeds: stolen ? [...through, ...running] : running, last: frames, top: 9.3, others,
   }, step);
   const last = Math.floor(release / step);
   const passer = scripts[play.passer]![last]!;
@@ -1062,14 +1202,15 @@ function setPaths(stage: Stage, rush: Rush, alone: Spot[][], nearest: number, le
     const wins = man === rush.winner;
     const here = track(man)[last]!;
     if (man === nearest || (!wins && gap(here, passer) >= (setup.pressure ? 1.6 : 3.2))) continue;
-    paths[man] = meet(track(man), { places: around(passer, here, wins ? 1.05 : setup.pressure ? 2 : 3.6, [0, 0.3, -0.3, 0.7, -0.7]), speeds: [{ x: 0, y: 0 }], last, top: 8.2, others }, step);
+    paths[man] = meet(track(man), { places: around(passer, here, wins ? rush.close : setup.pressure ? 2 : 3.6, [0, 0.3, -0.3, 0.7, -0.7]), speeds: [{ x: 0, y: 0 }], last, top: 8.2, others }, step);
   }
   return paths.map((path) => path?.map(inside));
 }
 
 /** Which way everyone faces at each step: where he runs, or what he watches while he is slow. */
-function face({ scene, plan, scripts, step, arrival, total }: Stage, { blockers, blocks }: Rush, tracks: Spot[][]): number[][] {
-  const { play: { attackers, passer, target }, release } = scene;
+function face({ scene, plan, step, arrival, total }: Stage, { blockers, blocks }: Rush, tracks: Spot[][], nearest: number): number[][] {
+  const { play: { attackers, passer, target }, release, stolen } = scene;
+  const closest = attackers.length + nearest;
   return tracks.map((track, i) => {
     const mine = i < attackers.length;
     const isBlocker = mine && blockers.includes(i);
@@ -1081,7 +1222,9 @@ function face({ scene, plan, scripts, step, arrival, total }: Stage, { blockers,
       if (i === passer) return time < release ? { x: here.x + 12, y: mix(here.y, plan.spot.y, 0.5 * ease(time / release)) } : plan.spot;
       if (isBlocker && time < release + 0.3) return tracks[attackers.length + (blocks.get(i) ?? NaN)]?.[k] ?? ahead;
       if (mine && time < 0.3) return ahead;
-      return time < release ? tracks[passer]![k]! : time < arrival ? plan.spot : scripts[target]![k]!;
+      // The two who go for the ball look where it comes from.
+      if (time < release || (time <= arrival && (i === target || i === closest))) return tracks[passer]![k]!;
+      return time <= arrival ? plan.spot : tracks[stolen ? closest : target]![k]!;
     };
     const angles = [mine ? 0 : Math.PI];
     for (let k = 1; k <= total; k++) {
@@ -1115,7 +1258,9 @@ function poseAt(track: Spot[], angles: number[], step: number, time: number): Po
 
 /** Where the ball is at any time, from where the men are. */
 function followBall({ scene, plan: { spot, fake }, arrival }: Stage, nearest: number, pose: (man: number, time: number) => Pose): (time: number) => BallPose {
-  const { play: { attackers, formation, passer, target }, release, real, caught, stolen, separation, inside } = scene;
+  const { play: { attackers, formation, passer, target }, release, real, caught, stolen, inside } = scene;
+  /** Who has it in the end. */
+  const holder = stolen ? attackers.length + nearest : target;
   const snap = formation === "UNDER CENTER" ? 0.12 : formation === "PISTOL" ? 0.32 : 0.4;
   const blend = (a: BallPose, b: BallPose, share: number): BallPose => ({ ...between(a, b, share), height: mix(a.height, b.height, share) });
   /** Before his chest, unless told otherwise. */
@@ -1128,6 +1273,8 @@ function followBall({ scene, plan: { spot, fake }, arrival }: Stage, nearest: nu
   const thrown = ready(release);
   const landed: BallPose = { ...spot, height: CATCH_HEIGHT };
   const flight = arrival - release;
+  /** How far it goes up. One that has to hang longer than throws do would leave the picture, so it flies flatter than it would. */
+  const rise = Math.min(12, (GRAVITY * flight * flight) / 8);
   const reach = gap(thrown, spot);
   const fallen = inside(towards(thrown, spot, reach + Math.min(3.2, 1.2 + (reach / flight) * 0.12)));
   return (time) => {
@@ -1142,27 +1289,25 @@ function followBall({ scene, plan: { spot, fake }, arrival }: Stage, nearest: nu
     if (time <= arrival) {
       const u = (time - release) / flight;
       const ball = blend(thrown, landed, u);
-      return { ...ball, height: ball.height + (GRAVITY * flight * flight * u * (1 - u)) / 2 };
+      return { ...ball, height: ball.height + rise * 4 * u * (1 - u) };
     }
     const since = time - arrival;
-    if (stolen) return blend(landed, held(attackers.length + nearest, time), ease(since / (0.15 + separation / 13)));
-    if (real && !caught) {
+    if (real && !caught && !stolen) {
       const dropped = Math.min(1, since / 0.45);
       const bounce = clamp((since - 0.45) / 0.4, 0, 1);
       return { ...between(spot, fallen, 1 - (1 - Math.min(1, since / 0.9)) ** 2), height: mix(CATCH_HEIGHT, 0.12, dropped * dropped) + 0.35 * Math.sin(bounce * Math.PI) };
     }
-    return blend(held(target, time, 0, CATCH_HEIGHT), held(target, time, 0.3, real ? 1.15 : CATCH_HEIGHT), ease(since / 0.3));
+    return blend(held(holder, time, 0, CATCH_HEIGHT), held(holder, time, 0.3, 1.15), ease(since / 0.3));
   };
 }
 
 export function simulate(play: Play, setup: ThrowSetup, separation: number): Simulation {
   const { attackers, defenders, passer, target } = play;
   const scene = readScene(play, setup, separation);
-  const { release, real, far } = scene;
+  const { release, real } = scene;
 
-  let plan = planThrow(scene, 1);
-  if (plan.soonest > plan.ball) plan = planThrow(scene, -solve((narrower) => { const { ball, soonest } = planThrow(scene, -narrower); return ball - soonest; }, 0, -1, -0.15, 8));
-  const { spot, offense } = plan;
+  const plan = planInTime(scene);
+  const { spot, place, offense } = plan;
   // If the target is still late, the ball stays up longer.
   const arrival = Math.max(plan.ball, plan.soonest);
   const frames = Math.max(8, Math.round(arrival / STEP));
@@ -1172,9 +1317,9 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   // Exactly on time, whatever the search left over. If he is far too early, he waits.
   const late = arrival / times.at(-1)!;
   const route = walk(path, times.map((time) => (late < 1.04 ? time * late : time)), step, frames);
-  route[frames] = { ...spot };
-  const leaving = { x: (spot.x - route[frames - 1]!.x) / step, y: (spot.y - route[frames - 1]!.y) / step };
-  const { track, finish, seconds } = carryOn(scene, spot, leaving, step);
+  route[frames] = { ...place };
+  const leaving = { x: (place.x - route[frames - 1]!.x) / step, y: (place.y - route[frames - 1]!.y) / step };
+  const { track, finish, seconds } = carryOn(scene, place, leaving, step);
 
   // More rushers keep more men in to block: backs first, then tight ends.
   const { rushers } = setup;
@@ -1187,18 +1332,19 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   cuts[target] = cutTime(path, times);
   runRoutes({ scene, plan, frames, step, scripts, cuts, staying });
 
-  const defense = lineUpDefense(play, setup, offense, staying, far);
-  const stage: Stage = { scene, plan, defense, arrival, step, frames, total: frames + track.length, scripts, cuts, staying, finish };
+  const defense = lineUpDefense(scene, plan, staying, scripts);
+  const total = frames + Math.max(SPARE, Math.ceil(seconds / step));
+  const stage: Stage = { scene, plan, defense, arrival, step, frames, total, scripts, cuts, staying, finish };
   const rush = planRush(stage);
 
   // Once to see who is closest to the ball by himself. Then he and the rushers who matter run set paths, and the others make room.
   const alone = runPlay(stage, rush, [], -1, frames);
   const covering = defenders.map((_, i) => i).filter((i) => !defense.rushing.includes(i));
   const missing = (man: number) => gap(alone[attackers.length + man]![frames]!, spot);
-  const nearest = (covering.length ? covering : defense.rushing).reduce((best, i) => (missing(i) < missing(best) ? i : best));
+  const nearest = scene.thief >= 0 ? scene.thief : (covering.length ? covering : defense.rushing).reduce((best, i) => (missing(i) < missing(best) ? i : best));
   const paths = setPaths(stage, rush, alone, nearest, leaving);
   paths.forEach((way, i) => { if (way) defense.starts[i] = way[0]!; });
-  const tracks = runPlay(stage, rush, paths, nearest, stage.total);
+  const tracks = runPlay(stage, rush, paths, nearest, total);
 
   // Whoever is still too close is moved a little, spread over the time before and after: unblocked rushers at the release, and everyone
   // but the closest at the arrival.
@@ -1214,26 +1360,26 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   };
   const thrower = scripts[passer]![Math.round(release / step)]!;
   if (!setup.pressure) for (const man of defense.rushing) {
-    if (gap(tracks[attackers.length + man]![Math.round(release / step)]!, thrower) < 3.1) move(man, release, thrower, 3.1, Math.min(1, release), 0.8);
+    if (man !== nearest && gap(tracks[attackers.length + man]![Math.round(release / step)]!, thrower) < 3.1) move(man, release, thrower, 3.1, Math.min(1, release), 0.8);
   }
   defenders.forEach((_, man) => {
-    const here = gap(tracks[attackers.length + man]![frames]!, spot);
-    if (man === nearest || here < separation + 0.2) move(man, arrival, spot, man === nearest ? separation : separation + 0.2, Math.min(1.2, arrival * 0.6), 0.8);
+    const here = gap(tracks[attackers.length + man]![frames]!, place);
+    if (man === nearest || here < separation + 0.2) move(man, arrival, place, man === nearest ? separation : separation + 0.2, Math.min(1.2, arrival * 0.6), 0.8);
   });
 
-  const headings = face(stage, rush, tracks);
+  const headings = face(stage, rush, tracks, nearest);
   const pose = (man: number, time: number) => poseAt(tracks[man]!, headings[man]!, step, time);
   const ball = followBall(stage, nearest, pose);
-  // The last moments slow down to a still picture.
-  const slow = real ? 0.8 : 0.4;
-  const end = arrival + seconds + (real ? slow / 2 : 0);
+  // The last moments of a real play slow down to a still picture. Of any other nobody knows how it goes on, so it stops when the ball is there.
+  const slow = real ? 0.8 : 0;
+  const end = arrival + seconds + slow / 2;
   return {
-    release, arrival, end, spot, nearest, rushing: defense.rushing,
+    release, arrival, end, spot, real, nearest, rushing: defense.rushing,
     at(time: number): Frame {
       const shown = clamp(time, 0, end);
       const into = Math.max(0, shown - (end - slow));
-      const now = shown - (into * into) / (2 * slow);
-      const men = tracks.map((_, i) => { const man = pose(i, now); man.speed *= 1 - into / slow; return man; });
+      const now = into ? shown - (into * into) / (2 * slow) : shown;
+      const men = tracks.map((_, i) => { const man = pose(i, now); if (into) man.speed *= 1 - into / slow; return man; });
       return { attackers: men.slice(0, attackers.length), defenders: men.slice(attackers.length), ball: ball(now) };
     },
   };

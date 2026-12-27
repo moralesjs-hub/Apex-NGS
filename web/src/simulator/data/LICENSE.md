@@ -12,4 +12,7 @@ What was changed: the sources were joined play by play. Throws without a target 
 `plays-*.json` holds a selection of about a dozen throws for each offense and season. `model.json` holds the weights of a model that was fitted to all throws, counts of similar throws, and how the model did in its tests.
 `checks.json` holds a few throws to test the model with.
 
-Because the FTN data is shared alike, the files in this folder are too: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), with credit to **FTN Data via nflverse**. This does not extend to the code of the app.
+Because the FTN data is shared alike, the files in this folder are too: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), with credit to **FTN Data via nflverse**.
+
+That does not cover the Next Gen Stats averages, which belong to the NFL and are not ours to license: `receiver.separation` and `receiver.airYards` in `plays-*.json`,
+and `separation` in `model.json`, which was worked out from them. It does not extend to the code of the app either.

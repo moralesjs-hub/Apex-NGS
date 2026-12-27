@@ -15,7 +15,9 @@ const chance = (setup: Partial<ThrowSetup>, situation = PLAIN) =>
 
 describe("the chance", () => {
   it("is the same as in the script that fitted it", () => {
-    expect(checks.length).toBeGreaterThanOrEqual(20);
+    expect(checks.length).toBeGreaterThanOrEqual(60);
+    const covered = new Set(checks.flatMap(({ setup }) => [setup.route, setup.coverage, setup.side]));
+    expect([...ROUTES, ...COVERAGES, ...SIDES].filter((one) => !covered.has(one))).toEqual([]);
     for (const { setup, situation, chance: known } of checks) {
       expect(completionChance(setup as ThrowSetup, situation), JSON.stringify(setup)).toBeCloseTo(known, 5);
     }
@@ -102,6 +104,7 @@ function problems(play: Play): string[] {
     ["situation", situation.down >= 1 && situation.down <= 4 && situation.toGo >= 1 && situation.toGo <= situation.yardsToEndZone && situation.yardsToEndZone < 100],
     ["result", whole(result.yards) && result.yards <= situation.yardsToEndZone && Math.abs(result.swing) <= 100 && !(result.complete && result.intercepted)],
     ["nothing gained if incomplete", result.complete || (result.yards === 0 && !result.touchdown)],
+    ["interceptor", result.intercepted ? !!play.defenders[result.interceptor ?? -1] : result.interceptor === null && !result.returned],
     ["touchdown", !result.touchdown || result.yards === situation.yardsToEndZone],
     ["receiver", !receiver || (receiver.separation > 1 && receiver.separation < 7 && receiver.airYards > -8 && receiver.airYards < 30 && receiver.manShare >= 0 && receiver.manShare <= 1)],
   ];
@@ -175,13 +178,34 @@ describe("a changed setup", () => {
   });
 
   it("is compared with real throws, if there are enough", () => {
-    const short = realThrows(change({ route: "HITCH/CURL", airYards: 3, side: "right", coverage: "COVER_3", pressure: false }))!;
+    const short = realThrows(change({ route: "HITCH/CURL", airYards: 3, side: "right", coverage: "COVER_3", pressure: false }), PLAIN)!;
     expect(short.throws).toBeGreaterThan(1000);
     expect(short.completed / short.throws).toBeGreaterThan(0.75);
+    expect(short.gain).toBeGreaterThan(3);
+    expect(short.gain).toBeLessThan(10);
     for (const airYards of [-5, 0, 5, 10, 15, 20, 30, 60]) for (const side of SIDES) for (const coverage of COVERAGES) for (const pressure of [true, false]) {
-      const real = realThrows(change({ airYards, side, coverage, pressure }));
-      if (real) expect(real.completed).toBeLessThanOrEqual(real.throws);
+      for (const yardsToEndZone of [airYards, 75]) {
+        const real = realThrows(change({ airYards, side, coverage, pressure }), { ...PLAIN, yardsToEndZone });
+        if (real) expect(real.completed).toBeLessThanOrEqual(real.throws);
+      }
     }
+  });
+
+  it("compares a throw into the end zone with others into the end zone only", () => {
+    const setup = change({ route: "SLANT", airYards: 7, side: "right", coverage: "COVER_1", pressure: false });
+    const [field, near] = [PLAIN, { ...PLAIN, yardsToEndZone: 7 }].map((situation) => realThrows(setup, situation)!);
+    expect(near!.completed / near!.throws).toBeLessThan(field!.completed / field!.throws - 0.1);
+    // A catch there gains what was left, which is less than 10 yards in this band.
+    expect(near!.gain).toBeLessThan(10);
+  });
+
+  it("is seldom far from what the real throws say", () => {
+    // They are alike in depth, side, coverage and pressure, but not in route, so some always are.
+    const far = PLAYS.filter(({ setup, situation }) => {
+      const real = realThrows(setup, situation);
+      return real && Math.abs(real.completed / real.throws - completionChance(setup, situation)) >= 0.15;
+    });
+    expect(far.length / PLAYS.length).toBeLessThan(0.06);
   });
 
   it("changes the estimated space the way it should, within what a simulation can show", () => {

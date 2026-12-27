@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
+import { depthRange, estimatedSeparation, fitSetup, loadPlays, SEASONS } from "./model";
 import { simulate } from "./motion";
 import { PLAY } from "./testing";
 import { COVERAGES, HALF_WIDTH, ROUTES, SIDES, type Coverage, type Frame, type Play, type Route, type Simulation, type Spot, type ThrowSetup } from "./types";
 
 const STEP = 0.05;
-const TARGET = PLAY.target;
 const gap = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
 const everyone = (frame: Frame) => [...frame.attackers, ...frame.defenders];
 const change = (setup: Partial<ThrowSetup>): ThrowSetup => ({ ...PLAY.setup, ...setup });
@@ -47,27 +47,74 @@ function* frames(picture: Simulation) {
   }
 }
 
-it("has the ball and the target in the right place at the same time", () => {
-  for (const { name, setup, picture } of GRID) {
-    const { ball, attackers } = picture.at(picture.arrival);
-    expect(gap(attackers[TARGET]!, picture.spot), name).toBeLessThan(0.01);
-    expect(gap(ball, picture.spot), name).toBeLessThan(0.01);
-    expect(picture.spot.x, name).toBeCloseTo(setup.airYards);
-    if (setup.side === "middle") expect(Math.abs(picture.spot.y), name).toBeLessThanOrEqual(7);
-    else expect(picture.spot.y * (setup.side === "left" ? -1 : 1), name).toBeGreaterThanOrEqual(10);
-    expect(picture.release, name).toBeCloseTo(setup.timeToThrow);
-    expect(picture.arrival - picture.release, name).toBeGreaterThan(0.34);
-  }
-});
+interface Case { name: string; play: Play; setup: ThrowSetup; separation: number; picture: Simulation }
 
-it("leaves the target exactly the asked separation", () => {
-  for (const { name, separation, picture } of GRID) {
-    const { attackers, defenders } = picture.at(picture.arrival);
-    const gaps = defenders.map((man) => gap(man, attackers[TARGET]!));
-    expect(gaps[picture.nearest], name).toBeCloseTo(separation, 2);
-    expect(Math.min(...gaps), name).toBe(gaps[picture.nearest]);
+/** The ball comes down where it should, in about the time it needs, and whoever gets it is there with it. */
+function checkBall({ name, play: { target, result }, setup, picture }: Case) {
+  const { ball, attackers, defenders } = picture.at(picture.arrival);
+  const stolen = picture.real && result.intercepted;
+  expect(gap(stolen ? defenders[picture.nearest]! : attackers[target]!, picture.spot), name).toBeLessThan(0.01);
+  if (stolen && result.interceptor !== null) expect(picture.nearest, name).toBe(result.interceptor);
+  expect(gap(ball, picture.spot), name).toBeLessThan(0.01);
+  expect(picture.spot.x, name).toBeCloseTo(setup.airYards);
+  // In the third of the field it was thrown to.
+  expect(SIDES[Math.floor((picture.spot.y / HALF_WIDTH + 1) * 1.5)], name).toBe(setup.side);
+  expect(picture.release, name).toBeCloseTo(setup.timeToThrow);
+  const flight = picture.arrival - picture.release;
+  expect(flight, name).toBeGreaterThan(0.34);
+  expect(flight, name).toBeLessThan(2 * Math.max(0.35, gap(picture.at(picture.release).ball, picture.spot) / 16.5));
+}
+
+/** The closest defender is exactly as far from the target as asked. */
+function checkSeparation({ name, play: { target }, separation, picture }: Case) {
+  const { attackers, defenders } = picture.at(picture.arrival);
+  const gaps = defenders.map((man) => gap(man, attackers[target]!));
+  expect(gaps[picture.nearest], name).toBeCloseTo(separation, 2);
+  expect(Math.min(...gaps), name).toBe(gaps[picture.nearest]);
+}
+
+/** Above these limits a man or the ball would have jumped, or left the field. A place that isn't a number fails them too. */
+function checkMotion({ name, play: { situation }, picture }: Case) {
+  let [fastest, widest, deepest, hardest, spin, thrown, highest] = [0, 0, 0, 0, 0, 0, 0];
+  for (const { before, frame } of frames(picture)) {
+    const was = everyone(before);
+    everyone(frame).forEach((man, i) => {
+      fastest = Math.max(fastest, gap(man, was[i]!) / STEP);
+      widest = Math.max(widest, Math.abs(man.y));
+      deepest = Math.max(deepest, man.x);
+      hardest = Math.max(hardest, Math.abs(man.speed - was[i]!.speed) / STEP);
+      spin = Math.max(spin, Math.abs(man.heading - was[i]!.heading) / STEP);
+    });
+    thrown = Math.max(thrown, gap(frame.ball, before.ball) / STEP);
+    highest = Math.max(highest, frame.ball.height);
   }
-});
+  expect(fastest, name).toBeLessThan(10.2);
+  expect(hardest, name).toBeLessThan(50);
+  expect(spin, name).toBeLessThan(9);
+  expect(thrown, name).toBeLessThan(35);
+  expect(highest, name).toBeLessThan(15);
+  expect(widest, name).toBeLessThan(HALF_WIDTH);
+  expect(deepest, name).toBeLessThan(situation.yardsToEndZone + 10);
+}
+
+/** The picture ends as the play did, and with nobody in a pile. */
+function checkEnding({ name, play: { target, situation, result }, picture }: Case) {
+  expect(picture.real, name).toBe(true);
+  expect(picture.end, name).toBeGreaterThan(picture.arrival + 1);
+  const last = picture.at(picture.end);
+  const his = last.attackers[target]!;
+  if (result.touchdown) expect(his.x, name).toBeGreaterThan(situation.yardsToEndZone);
+  else if (result.complete) expect(his.x, name).toBeCloseTo(result.yards, 1);
+  if (result.complete || result.intercepted) expect(gap(last.ball, result.complete ? his : last.defenders[picture.nearest]!), name).toBeLessThan(0.6);
+  else expect(last.ball.height, name).toBeLessThan(0.3);
+  // They are drawn larger than life, so any closer than this overlap.
+  const men = everyone(last);
+  expect(men.flatMap((a, i) => men.slice(i + 1).filter((b) => gap(a, b) < 1.5)).length, name).toBeLessThan(5);
+}
+
+it("has the ball and the target in the right place at the same time", () => GRID.forEach(checkBall));
+
+it("leaves the target exactly the asked separation", () => GRID.forEach(checkSeparation));
 
 it("rushes the asked number, and lets them close only with pressure", () => {
   for (const { name, setup, picture } of GRID) {
@@ -77,35 +124,16 @@ it("rushes the asked number, and lets them close only with pressure", () => {
     if (!setup.pressure) expect(closest, name).toBeGreaterThan(2.9);
     else if (setup.timeToThrow > 2) expect(closest, name).toBeLessThan(1.6);
   }
+  // Before a very quick throw he can't, and doesn't run faster than people do to try.
+  const quick = change({ route: "SLANT", airYards: 4, pressure: true, timeToThrow: 0.8 });
+  checkMotion({ name: "quick", play: PLAY, setup: quick, separation: 2, picture: simulate(PLAY, quick, 2) });
   // The line comes first, and drops when fewer come than there are linemen.
   const rushers = (count: number) => simulate(PLAY, change({ rushers: count }), 2).rushing.map((man) => PLAY.defenders[man]!.pos).sort();
   expect(rushers(3)).toEqual(["DT", "NT", "OLB"]);
   expect(rushers(6)).toEqual(["DT", "ILB", "ILB", "NT", "OLB", "OLB"]);
 });
 
-it("moves everybody like a person, inside the field", () => {
-  for (const { name, play: { situation }, picture } of GRID) {
-    let [fastest, widest, deepest, hardest, spin, thrown] = [0, 0, 0, 0, 0, 0];
-    for (const { before, frame } of frames(picture)) {
-      const was = everyone(before);
-      everyone(frame).forEach((man, i) => {
-        fastest = Math.max(fastest, gap(man, was[i]!) / STEP);
-        widest = Math.max(widest, Math.abs(man.y));
-        deepest = Math.max(deepest, man.x);
-        hardest = Math.max(hardest, Math.abs(man.speed - was[i]!.speed) / STEP);
-        spin = Math.max(spin, Math.abs(man.heading - was[i]!.heading) / STEP);
-      });
-      thrown = Math.max(thrown, gap(frame.ball, before.ball) / STEP);
-    }
-    // Above the limits a man or the ball would have jumped.
-    expect(fastest, name).toBeLessThan(10.2);
-    expect(hardest, name).toBeLessThan(50);
-    expect(spin, name).toBeLessThan(9);
-    expect(thrown, name).toBeLessThan(35);
-    expect(widest, name).toBeLessThan(HALF_WIDTH);
-    expect(deepest, name).toBeLessThan(situation.yardsToEndZone + 10);
-  }
-});
+it("moves everybody like a person, inside the field", () => GRID.forEach(checkMotion));
 
 it("is smooth between the steps it is made of", () => {
   const picture = simulate(PLAY, PLAY.setup, 2.8);
@@ -154,32 +182,75 @@ it("shows the coverage: who is deep before the snap, and who is when the ball is
 
 it("stops when the ball arrives if the setup was changed", () => {
   for (const { name, picture } of GRID) {
-    expect(picture.end - picture.arrival, name).toBeCloseTo(0.4);
-    const { ball, attackers } = picture.at(picture.end);
-    expect(gap(ball, attackers[TARGET]!), name).toBeLessThan(1.5);
+    expect(picture.real, name).toBe(false);
+    expect(picture.end, name).toBe(picture.arrival);
+  }
+  const single: Partial<ThrowSetup>[] = [{ route: "POST" }, { airYards: 32 }, { side: "right" }, { coverage: "COVER_2" }, { rushers: 4 }, { pressure: false }, { timeToThrow: 5.5 }];
+  for (const one of single) expect(simulate(PLAY, change(one), 2).real, JSON.stringify(one)).toBe(false);
+});
+
+/** A play with its own setup, which ends as it did. */
+const really = (name: string, from: Play, separation = 2): Case => ({ name, play: from, setup: from.setup, separation, picture: simulate(from, { ...from.setup }, separation) });
+
+it("shows what really happened if it wasn't", () => {
+  const MISSED = { complete: false, yards: 0 };
+  for (const [name, result] of Object.entries({ caught: { yards: 41 }, touchdown: { yards: 53, touchdown: true }, dropped: MISSED, stolen: { ...MISSED, intercepted: true } })) {
+    checkEnding(really(name, play({ result })));
+  }
+  const dropped = really("dropped", play({ result: MISSED })).picture;
+  expect(gap(dropped.at(dropped.end).ball, dropped.spot)).toBeGreaterThan(0.5);
+});
+
+it("gives an interception to the man who made it, wherever he plays", () => {
+  const deep = PLAY.setup;
+  const screen: Partial<ThrowSetup> = { route: "SCREEN", airYards: -3, timeToThrow: 1.8 };
+  const curl: Partial<ThrowSetup> = { route: "HITCH/CURL", airYards: 10, timeToThrow: 2.6 };
+  // The place of the man in `defenders`, and how deep he lines up. The two linemen are rushing.
+  const cases: [man: number, from: number, to: number, setup: Partial<ThrowSetup>][] = [
+    [0, 1, 9, deep], [2, 1, 9, curl], [4, 8, 16, deep], [10, 5, 16, curl], [5, 2, 7, curl], [8, 0, 7, screen], [3, 0, 2, screen], [7, 0, 2, { ...screen, side: "middle" }],
+  ];
+  for (const [man, from, to, setup] of cases) for (const separation of [0.8, 3]) for (const returned of [false, true]) {
+    const name = `${PLAY.defenders[man]!.name} ${setup.route} ${separation}`;
+    const stolen = really(name, play({ setup, result: { complete: false, yards: 0, intercepted: true, interceptor: man, returned } }), separation);
+    [checkBall, checkSeparation, checkMotion, checkEnding].forEach((check) => check(stolen));
+    const { picture } = stolen;
+    expect(picture.at(0).defenders[man]!.x, name).toBeGreaterThan(from);
+    expect(picture.at(0).defenders[man]!.x, name).toBeLessThan(to);
+    // From then on he has it, wherever he goes.
+    for (const { time, frame } of frames(picture)) if (time >= picture.arrival) expect(gap(frame.ball, frame.defenders[man]!), name).toBeLessThan(0.6);
   }
 });
 
-it("shows what really happened if it wasn't", () => {
-  const ending = (from: Play) => {
-    const picture = simulate(from, { ...from.setup }, 2);
-    return { picture, ...picture.at(picture.end) };
-  };
-  const caught = ending(play({ result: { yards: 41 } }));
-  expect(caught.attackers[TARGET]!.x).toBeCloseTo(41, 1);
-  expect(gap(caught.ball, caught.attackers[TARGET]!)).toBeLessThan(0.6);
-
-  const touchdown = ending(play({ result: { yards: 53, touchdown: true } }));
-  expect(touchdown.attackers[TARGET]!.x).toBeGreaterThan(53);
-  expect(touchdown.attackers[TARGET]!.x).toBeLessThan(63);
-
-  const dropped = ending(play({ result: { complete: false, yards: 0 } }));
-  expect(dropped.ball.height).toBeLessThan(0.3);
-  expect(gap(dropped.ball, dropped.picture.spot)).toBeGreaterThan(0.5);
-
-  const stolen = ending(play({ result: { complete: false, yards: 0, intercepted: true } }));
-  expect(gap(stolen.ball, stolen.defenders[stolen.picture.nearest]!)).toBeLessThan(0.6);
+it("throws to a back in the usual time, though the play starts with a fake to him", () => {
+  for (const route of ["SCREEN", "SWING", "TEXAS/ANGLE", "WHEEL"] as const) for (const side of SIDES) for (const formation of ["SHOTGUN", "UNDER CENTER", "PISTOL"] as const) for (const timeToThrow of [1.5, 2.2, 3]) {
+    const from = play({ formation, target: 4, situation: { playAction: true } });
+    const setup = change({ route, side, airYards: DEPTH[route], timeToThrow });
+    checkBall({ name: `${route} ${side} ${formation} ${timeToThrow}`, play: from, setup, separation: 2, picture: simulate(from, setup, 2) });
+  }
 });
+
+/** The setup with one thing changed, as the page would do it. What it is depends on `n`. */
+function changed({ setup, situation }: Play, n: number): ThrowSetup {
+  const other = <T>(all: readonly T[], now: T) => all.filter((one) => one !== now)[n % (all.length - 1)]!;
+  const changes: Partial<ThrowSetup>[] = [
+    { route: other(ROUTES, setup.route) }, { side: other(SIDES, setup.side) }, { coverage: other(COVERAGES, setup.coverage) }, { rushers: other([3, 4, 5, 6, 7], setup.rushers) },
+    { pressure: !setup.pressure }, { timeToThrow: other([1.5, 2, 3, 4, 5], setup.timeToThrow) }, { airYards: other(depthRange(setup.route), setup.airYards) },
+  ];
+  return fitSetup({ ...setup, ...changes[n % changes.length] }, situation);
+}
+
+it("does all that for the real plays, as they were and with a change", async () => {
+  const plays = (await Promise.all(SEASONS.map(loadPlays))).flat();
+  for (let i = 0; i < plays.length; i += 4) {
+    const from = plays[i]!;
+    const setup = i % 8 ? changed(from, (i - 4) / 8) : from.setup;
+    const separation = estimatedSeparation(from, setup);
+    const one: Case = { name: `${from.id} ${JSON.stringify(setup)}`, play: from, setup, separation, picture: simulate(from, setup, separation) };
+    [checkBall, checkSeparation, checkMotion].forEach((check) => check(one));
+    expect(new Set(one.picture.rushing).size, one.name).toBe(setup.rushers);
+    if (i % 8 === 0) checkEnding(one);
+  }
+}, 60_000);
 
 it("is the same every time", () => {
   const [one, two] = [simulate(PLAY, PLAY.setup, 2.8), simulate(PLAY, PLAY.setup, 2.8)];

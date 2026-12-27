@@ -329,7 +329,7 @@ function Board({ play, plays, changes, busy, onChange, onOpen }: BoardProps) {
       <div className={`panel ${css.side}`}>
         <div className={css.answer}>
           <Chance chance={chance} gain={isChanged ? gain : null}>
-            <p>{realText(setup)}</p>
+            <p>{realText(setup, play)}</p>
             <p>Estimated separation when the ball arrives: {now.separation.toFixed(1)} yd</p>
           </Chance>
           <Drivers list={drivers(setup, play.situation).slice(0, 4)} />
@@ -352,8 +352,8 @@ function fieldSummary(play: Play, setup: ThrowSetup, separation: number): string
     `against ${COVERAGE_NAMES[coverage]} with ${rushers} pass rushers. The nearest defender is about ${separation.toFixed(1)} yards away when the ball arrives. The chance of a completion is ${percent(setup, play)}%.`;
 }
 
-function realText(setup: ThrowSetup): string {
-  const real = realThrows(setup);
+function realText(setup: ThrowSetup, play: Play): string {
+  const real = realThrows(setup, play.situation);
   if (!real) return "Too few real throws like this to compare with";
   return `Real throws like this: ${real.throws.toLocaleString("en-US")}, ${Math.round((real.completed / real.throws) * 100)}% complete`;
 }
