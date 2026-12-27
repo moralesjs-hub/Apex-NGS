@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { finishToday } from "./goLong/testing";
 
 /** Holds the Compare download back until a test lets it finish. */
 const download = vi.hoisted(() => {
@@ -20,6 +21,7 @@ const PLAYERS = [["1", "Ja'Marr Chase"], ["2", "Justin Jefferson"]].map(([player
 
 let broken: boolean;
 beforeEach(() => {
+  finishToday();
   broken = false;
   vi.stubGlobal("fetch", async (url: string) => {
     if (broken) return new Response("Internal Server Error", { status: 500 });
@@ -77,16 +79,16 @@ it("groups the screens under two sections and reopens each where it was left", a
   const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
   const tabs = () => within(screen.getByRole("navigation", { name: "Screens" })).getAllByRole("link").map((a) => a.textContent);
   expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link")).toHaveLength(2);
-  expect(section("Fantasy").getAttribute("aria-current")).toBe("true");
+  expect(section("Fantasy helper").getAttribute("aria-current")).toBe("true");
   expect(section("Stats").getAttribute("aria-current")).toBeNull();
   expect(tabs()).toEqual(["Start/Sit", "Lineup"]);
 
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/receivers");
-  expect(tabs()).toEqual(["Receivers", "Quarterbacks", "Compare", "Coverage", "Search"]);
+  expect(tabs()).toEqual(["Receivers", "Quarterbacks", "Compare", "Coverage", "Search", "Go Long"]);
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
-  await userEvent.click(section("Fantasy"));
+  await userEvent.click(section("Fantasy helper"));
   expect(address()).toBe("/start-sit?week=5");
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/coverage");
@@ -133,17 +135,17 @@ it("tells visitors that the stats didn't load, and only a developer how to start
   expect(await screen.findByRole("searchbox")).toBeTruthy();
 });
 
-it("opens on Start/Sit, and takes older links to Receivers, without another step in the history", async () => {
+it("opens on Receivers, and keeps what older links to it ask for, without another step in the history", async () => {
   const steps = window.history.length;
   open("/");
-  expect(await screen.findByRole("heading", { name: "Who should I start?" })).toBeTruthy();
-  expect(address()).toBe("/start-sit");
-  expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/start-sit");
+  expect(await screen.findByRole("heading", { name: "Receivers" })).toBeTruthy();
+  expect(address()).toBe("/receivers");
+  expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/receivers");
   cleanup();
 
   // Facebook adds this to every link.
   open("/?fbclid=abc");
-  await waitFor(() => expect(address()).toBe("/start-sit"));
+  await waitFor(() => expect(address()).toBe("/receivers"));
   cleanup();
 
   open("/?season=2025&wr=2&q=jeff");

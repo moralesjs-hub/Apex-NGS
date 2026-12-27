@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 NAME = "Apex-NGS"
-ABOUT = "Fantasy start or sit answers, your best lineup, and NFL player stats."
+ABOUT = "NFL player stats, a daily football game, and fantasy start or sit answers."
 # What web/index.html has, and what the title and tags of each page take the place of.
 PLAIN_TITLE = f"<title>{NAME}</title>"
 IMAGE = "share.png"
@@ -36,6 +36,7 @@ PAGES = {
     "/compare": ("Compare", "Two NFL players side by side, ranked against everyone at the position."),
     "/coverage": ("Coverage", "Which coverages suit an NFL receiver, and which slow him down."),
     "/search": ("Search", "Find NFL players by describing how they play."),
+    "/go-long": ("Go Long", "Name NFL players. The less obvious your answer, the farther you throw."),
     "/status": ("Data status", "When the numbers on this site were last updated."),
 }
 

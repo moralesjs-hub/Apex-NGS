@@ -3,11 +3,13 @@ import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-r
 import { ApiError, useSeasons } from "./api";
 import { PageTitle } from "./PageTitle";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
-import { StartSit } from "./screens/StartSit";
+import { GoLong, GoLongGate } from "./goLong/GoLong";
+import { canSave, isFinished, today } from "./goLong/goLong";
+import { Receivers } from "./screens/Receivers";
 import { DevHint, Message } from "./ui/Message";
 import { ScreenLink } from "./ui/ScreenLink";
 
-/** Start/Sit is what most visitors open, so it comes with the page. Every other screen is its own download. That can fail when the site was updated since this page loaded, and a reload fixes that. */
+/** The site opens on Receivers, so it comes with the page. Every other screen is its own download. That can fail when the site was updated since this page loaded, and a reload fixes that. */
 const screen = (load: () => Promise<ComponentType>) =>
   lazy(() =>
     load().then(
@@ -19,21 +21,14 @@ const Compare = screen(async () => (await import("./screens/Compare")).Compare);
 const Coverage = screen(async () => (await import("./screens/Coverage")).Coverage);
 const Lineup = screen(async () => (await import("./screens/Lineup")).Lineup);
 const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks")).Quarterbacks);
-const Receivers = screen(async () => (await import("./screens/Receivers")).Receivers);
 const Search = screen(async () => (await import("./screens/Search")).Search);
+const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
 
 /** `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
 interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean }
 /** The two entries in the top menu. Each opens on the screen last used there, or on its first one. */
 const SECTIONS: { label: string; screens: Screen[] }[] = [
-  {
-    label: "Fantasy",
-    screens: [
-      { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
-      { path: "/lineup", label: "Lineup", element: <Lineup />, ownData: true },
-    ],
-  },
   {
     label: "Stats",
     screens: [
@@ -42,6 +37,14 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage /> },
       { path: "/search", label: "Search", element: <Search /> },
+      { path: "/go-long", label: "Go Long", element: <GoLong />, ownData: true },
+    ],
+  },
+  {
+    label: "Fantasy helper",
+    screens: [
+      { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
+      { path: "/lineup", label: "Lineup", element: <Lineup />, ownData: true },
     ],
   },
 ];
@@ -49,11 +52,17 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
 const STATUS: Screen = { path: "/status", label: "Data status", element: <Status /> };
 const SCREENS = [...SECTIONS.flatMap((s) => s.screens), STATUS];
 /** Where the site opens. */
-const FIRST = "/start-sit";
+const FIRST = "/receivers";
 /** Receivers used to be at "/", so an address there with any of these is an older link to it. Others, such as the ones social sites add to links, are not. */
 const OLD_KEYS = ["season", "wr", "qb", "q", "team", "min", "sort", "dir"];
 
+/** Everyone plays the day's Go Long before the site opens, and then has the page that the address asked for. */
 export function App() {
+  const [open, setOpen] = useState(() => isFinished(today()) || !canSave());
+  return open ? <Site /> : <GoLongGate onEnter={() => setOpen(true)} />;
+}
+
+function Site() {
   const seasons = useSeasons();
   const { get, set } = useUrlState();
   const { pathname, search } = useLocation();

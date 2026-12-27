@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { finishToday } from "../goLong/testing";
 import type { PickPlayer } from "../fantasy";
 import type { HistoryTotals, Lineup, LineupHistory } from "../lineup";
 import { reportHeadline } from "./LineupHistory";
@@ -71,6 +72,7 @@ beforeEach(() => {
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
   window.localStorage.clear();
+  finishToday();
 });
 afterEach(() => {
   cleanup();

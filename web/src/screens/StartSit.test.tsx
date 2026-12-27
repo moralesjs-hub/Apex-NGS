@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { finishToday } from "../goLong/testing";
 import type { Answer, FantasyStatus, Pick, PickPlayer, Question, TrackRecord } from "../fantasy";
 import { choose, parseSlots } from "./StartSit";
 import { suggestQuestions } from "./StartSitAsk";
@@ -66,6 +67,7 @@ beforeEach(() => {
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
   window.localStorage.clear();
+  finishToday();
 });
 afterEach(() => {
   cleanup();
@@ -389,7 +391,7 @@ it("brings back the players, week and scoring after a visit to another screen, w
   await user.click(screen.getByRole("link", { name: "Data status" }));
   await screen.findByRole("combobox", { name: "Season" });
   expect([...url.keys()]).toEqual(["season"]);
-  await user.click(screen.getByRole("link", { name: "Fantasy" }));
+  await user.click(screen.getByRole("link", { name: "Fantasy helper" }));
   await headline();
   expect(Object.fromEntries(url)).toEqual({ season: "2025", p: "c,j", week: "5", scoring: "half" });
 });
