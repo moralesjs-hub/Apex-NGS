@@ -136,7 +136,7 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
         <p className={`muted ${css.about}`}>Chances depend on the estimated separation and the coverage, not on the change from his average.</p>
         <div className={css.columns} aria-hidden="true">
           <span>Estimated separation</span>
-          <span>His chances</span>
+          <span>Chances to get open</span>
         </div>
         <div role="radiogroup" aria-labelledby="coverages-title" className={css.list}>
           {listed.map((s) => {

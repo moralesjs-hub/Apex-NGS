@@ -2,6 +2,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import type { QuarterbackWeek, ReceiverWeek, Trend } from "../api";
 import { MEASURES, signed } from "../measures";
+import { useSeason } from "../state";
 import css from "./PlayerDetail.module.css";
 import type { Measure } from "./Scatter";
 import { Stat } from "./Stat";
@@ -51,35 +52,38 @@ function changeOf<T>(m: Measure<T>, now: T, before: T): string {
 
 /** The same figures for every season he has. One season says nothing new, so it isn't shown. */
 export function Seasons<W, T extends Season>({ query, measures }: { query: UseQueryResult<Trend<W, T>>; measures: Measure<T>[] }) {
-  const id = useId();
+  const shown = useSeason();
+  // Stays open from one player to the next.
+  const [open, setOpen] = useState(false);
   // Most players have several, so the page keeps their place and seldom jumps.
   if (query.isPending) return <div className={css.place} />;
   const seasons = query.data?.seasons ?? [];
-  const [now, before] = seasons;
-  if (!now || !before) return null;
-  const moved = seasons.some((s) => s.team !== now.team);
+  if (seasons.length < 2) return null;
+  const at = seasons.findIndex((s) => s.season === shown);
+  const [now, before] = [seasons[at], seasons[at + 1]];
+  const moved = seasons.some((s) => s.team !== seasons[0]!.team);
   return (
-    <section className={css.seasons} aria-labelledby={id}>
-      <h3 id={id}>By season</h3>
+    <details className={css.seasons} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Compare seasons</summary>
       <table>
         <thead>
           <tr>
             <td />
-            {seasons.map((s) => <th key={s.season} scope="col">{s.season}{moved && <small>{s.team}</small>}</th>)}
-            <th scope="col">Since {before.season}</th>
+            {seasons.map((s) => <th key={s.season} scope="col" data-shown={s === now || undefined}>{s.season}{moved && <small>{s.team}</small>}</th>)}
+            {now && before && <th scope="col">Since {before.season}</th>}
           </tr>
         </thead>
         <tbody>
           {measures.map((m) => (
             <tr key={m.key}>
               <th scope="row">{m.label}</th>
-              {seasons.map((s) => <td key={s.season}>{m.format(m.value(s))}</td>)}
-              <td>{changeOf(m, now, before)}</td>
+              {seasons.map((s) => <td key={s.season} data-shown={s === now || undefined}>{m.format(m.value(s))}</td>)}
+              {now && before && <td>{changeOf(m, now, before)}</td>}
             </tr>
           ))}
         </tbody>
       </table>
-    </section>
+    </details>
   );
 }
 

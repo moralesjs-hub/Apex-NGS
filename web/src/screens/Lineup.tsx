@@ -263,8 +263,8 @@ export function Lineup() {
   // An example isn't his roster, so it isn't saved until he changes it.
   const example = useExampleLineup(status.data?.loaded === true && roster.length === 0);
   function showExample({ week, roster }: Example) {
-    show({ ...now(), roster, started: [] });
-    set({ week, example: 1 });
+    // Back returns to the empty roster.
+    set({ roster: writeRoster(roster), slots: slotsParam(now().slots), started: null, week, example: 1 }, { push: true });
     setUndo(null);
     setSaid(`Example roster of ${roster.length} players added.`);
   }
@@ -515,7 +515,7 @@ export function Lineup() {
         <div className={css.foreign}>
           <p>
             {isExample ? "This is an example roster." : "This isn't the roster saved on this device."}{" "}
-            {foreign ? "The saved one is kept until you change this one." : "Clear it to enter your own."}
+            {foreign ? "The saved one is kept until you change this one." : rosterOpen ? "Clear it to enter your own." : "Choose Edit roster to enter your own."}
           </p>
           {foreign && (
             <button

@@ -151,7 +151,7 @@ it("says which team a traded receiver plays for today, and finds him by it", asy
   players = [PLAYERS[1]!, { ...receiver("a", "Josh Downs", 2), team: "IND", now_team: "KC" } as (typeof PLAYERS)[number]];
   show("/coverage");
   const box = await screen.findByRole<HTMLInputElement>("combobox", { name: "Receiver" });
-  expect(box.value).toBe("Josh Downs, IND, now KC");
+  expect(box.value).toBe("Josh Downs, IND, now\u00a0KC");
   await userEvent.type(box, "chiefs");
-  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Josh DownsIND, now KC"]);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Josh DownsIND, now\u00a0KC"]);
 });

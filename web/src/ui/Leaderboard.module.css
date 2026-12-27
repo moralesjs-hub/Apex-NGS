@@ -26,5 +26,7 @@
   .table thead th { position: static; top: auto; }
   .table button { min-height: 44px; }
   .table th:first-child { position: sticky; left: 0; z-index: 1; padding-left: 16px; max-width: 170px; }
+  /* "IND, now KC" takes two lines, so it doesn't widen the column for everyone. */
+  .table td.team { white-space: normal; line-height: 1.25; }
   .table tbody th button { white-space: normal; line-height: 1.25; }
 }

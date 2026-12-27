@@ -105,7 +105,8 @@ export function useExampleLineup(enabled: boolean): Example | null {
     queryFn: () => request<{ week: number | null; player_ids: string[] }>("/api/fantasy/lineup/example"),
     enabled,
   });
-  return data?.week ? { week: data.week, roster: data.player_ids } : null;
+  // What was fetched earlier stays in memory, also once there is a roster.
+  return enabled && data?.week ? { week: data.week, roster: data.player_ids } : null;
 }
 
 // In the URL

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { PickPlayer } from "../fantasy";
@@ -82,8 +82,10 @@ vi.mock("../rosterImage", () => ({ readScreenshots: vi.fn() }));
 const picture = () => new File(["x"], "team.png", { type: "image/png" });
 
 let url: URLSearchParams;
+let navigate: NavigateFunction;
 function Url() {
   url = new URLSearchParams(useLocation().search);
+  navigate = useNavigate();
   return null;
 }
 function open(search = "") {
@@ -251,6 +253,17 @@ it("adds a pasted roster, asks about unclear names and says what it couldn't use
   await user.click(within(screen.getByRole("group", { name: 'Is "D. Smith" this player?' })).getByRole("button", { name: "DeVonta Smith, WR, PHI" }));
   expect(url.get("roster")).toBe("10001.10002.10008");
   expect(screen.queryByRole("group", { name: /D\. Smith/ })).toBeNull();
+});
+
+it("doesn't call the box empty after the last question is answered", async () => {
+  const user = open();
+  await user.click(await screen.findByRole("button", { name: "Paste a roster" }));
+  await user.click(screen.getByRole("textbox", { name: /^Names/ }));
+  await user.paste("D. Smith");
+  await user.click(screen.getByRole("button", { name: "Add these players" }));
+  await user.click(screen.getByRole("button", { name: "DeVonta Smith, WR, PHI" }));
+  expect(url.get("roster")).toBe("10008");
+  expect(screen.queryByText(/no names in the box/)).toBeNull();
 });
 
 it("closes the paste box when everybody was found", async () => {
@@ -505,6 +518,7 @@ it("shows an example in the week it is for, and starts over with this week", asy
   await waitFor(() => expect(url.get("week")).toBe("17"));
   expect(url.get("roster")).toBe(FULL);
   expect(await screen.findByText(/^This is an example roster/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "See an example" })).toBeNull();
   expect(saved()).toBeNull();
   await user.click(screen.getByRole("button", { name: "Clear" }));
   expect([url.get("roster"), url.get("week")]).toEqual([null, null]);
@@ -514,6 +528,15 @@ it("shows an example in the week it is for, and starts over with this week", asy
   await user.click(await screen.findByRole("button", { name: "Remove Josh Allen" }));
   // Changed, it is the visitor's own.
   expect(screen.queryByText(/^This is an example roster/)).toBeNull();
+});
+
+it("goes back from the example to the first screen", async () => {
+  const user = open();
+  await user.click(await screen.findByRole("button", { name: "See an example" }));
+  await waitFor(() => expect(url.get("roster")).toBe(FULL));
+  await act(async () => navigate(-1));
+  expect(url.get("roster")).toBeNull();
+  expect(await screen.findByRole("button", { name: "See an example" })).toBeTruthy();
 });
 
 it("closes a weather note on Escape or a tap elsewhere, which still does what it does", async () => {

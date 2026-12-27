@@ -291,14 +291,15 @@ interface PasteProps {
 function Paste({ all, roster, onChange, onDone }: PasteProps) {
   const id = useId();
   const [text, setText] = useState("");
-  const [result, setResult] = useState<(PastedRoster & { added: number; already: number; over: FantasyPlayer[] }) | null>(null);
+  const [result, setResult] = useState<(PastedRoster & { nothing: boolean; added: number; already: number; over: FantasyPlayer[] }) | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
   function read() {
     const pasted = readPasted(text, all);
     const fresh = pasted.found.filter((p) => !roster.includes(p.player_id));
     const added = fresh.slice(0, MAX_ROSTER - roster.length);
-    setResult({ ...pasted, added: added.length, already: pasted.found.length - fresh.length, over: fresh.slice(added.length) });
+    const nothing = pasted.found.length + pasted.unclear.length + pasted.missing.length + pasted.uncovered.length === 0;
+    setResult({ ...pasted, nothing, added: added.length, already: pasted.found.length - fresh.length, over: fresh.slice(added.length) });
     // What couldn't be read stays, to be corrected.
     setText(pasted.missing.join("\n"));
     if (added.length > 0) onChange((now) => [...now, ...added.map((p) => p.player_id)], `${countPlayers(added.length)} added.`, `Added ${countPlayers(added.length)}.`);
@@ -313,7 +314,6 @@ function Paste({ all, roster, onChange, onDone }: PasteProps) {
     box.current?.focus({ preventScroll: true });
   }
 
-  const nothing = result && result.found.length + result.unclear.length + result.missing.length + result.uncovered.length === 0;
   return (
     <form className={css.paste} onSubmit={(e) => { e.preventDefault(); read(); }}>
       <label htmlFor={id}>Names, on separate lines or with commas between them</label>
@@ -331,8 +331,8 @@ function Paste({ all, roster, onChange, onDone }: PasteProps) {
       />
       <button type="submit" className="button primary">Add these players</button>
       <div role="status" className={css.pasted}>
-        {nothing && <p>There are no names in the box yet.</p>}
-        {result && !nothing && (
+        {result?.nothing && <p>There are no names in the box yet.</p>}
+        {result && !result.nothing && (
           <>
             {result.added === 0 && result.unclear.length === 0 && result.already === 0 && <p>Nobody was added.</p>}
             {result.already > 0 && <p>{countPlayers(result.already)} {result.already === 1 ? "was" : "were"} already on the roster.</p>}

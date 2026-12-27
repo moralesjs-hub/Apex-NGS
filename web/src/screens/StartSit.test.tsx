@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { Answer, FantasyStatus, Pick, PickPlayer, Question, TrackRecord } from "../fantasy";
@@ -74,8 +74,10 @@ afterEach(() => {
 });
 
 let url: URLSearchParams;
+let navigate: NavigateFunction;
 function Url() {
   url = new URLSearchParams(useLocation().search);
+  navigate = useNavigate();
   return null;
 }
 function open(search = "") {
@@ -317,6 +319,9 @@ it("offers only examples whose players are both in the list", async () => {
   expect(within(examples).getAllByRole("button").map((b) => b.textContent)).toEqual(["Justin Jefferson or Travis Kelce"]);
   await user.click(within(examples).getByRole("button"));
   await waitFor(() => expect(sent("pick").at(-1).player_ids).toEqual(["j", "k"]));
+  await act(async () => navigate(-1));
+  expect(url.get("p")).toBeNull();
+  expect(await screen.findByRole("group", { name: "Examples" })).toBeTruthy();
 });
 
 it("shows the API's own reason for a missing percentage, with or without a label", async () => {

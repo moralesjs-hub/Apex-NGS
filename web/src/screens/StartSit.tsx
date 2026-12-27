@@ -159,7 +159,7 @@ export function StartSit() {
       <header className={css.top}>
         <div>
           <h1>Who should I start?</h1>
-          <p className="lede">Fantasy start or sit answers, your best lineup, and NFL player stats.</p>
+          {!ready && <p className="lede">Fantasy start or sit answers, your best lineup, and NFL player stats.</p>}
         </div>
         <Settings
           status={status.data}
@@ -178,7 +178,11 @@ export function StartSit() {
         onWeek={(next) => set({ week: next })}
       />
       {players.data ? (
-        <Pickers players={players.data} slots={slots} onChange={(next) => { chose.current = true; set({ p: writeSlots(next) }); }} />
+        <Pickers players={players.data} slots={slots} onChange={(next) => {
+          chose.current = true;
+          // The first choice adds a step, so Back returns to the opening page instead of leaving the site.
+          set({ p: writeSlots(next) }, { push: chosen.length === 0 });
+        }} />
       ) : players.error ? (
         <Message title={players.error.message} onRetry={retry}>The list of players didn't load.</Message>
       ) : (

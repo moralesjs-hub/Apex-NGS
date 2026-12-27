@@ -62,7 +62,7 @@ export enum Fit {
 }
 
 /** His team in the season shown, and the one he plays for today if that is another. */
-export const teamText = ({ team, now_team: now }: Player) => (now ? `${team}, now ${now}` : team);
+export const teamText = ({ team, now_team: now }: Player) => (now ? `${team}, now\u00a0${now}` : team);
 
 /** Null when a word fits neither the name nor a team of his. The team text can hold more than the code, such as "WR, CIN". */
 export function fitOf(player: Player, query: string): Fit | null {

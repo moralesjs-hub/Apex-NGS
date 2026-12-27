@@ -163,7 +163,8 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
 
   const askedId = get(urlKey);
   const found = all.find((r) => r.player_id === askedId);
-  const current = found ?? leaderOf(all, main)!;
+  // Nobody picked: the best of those shown, so a search for a team opens on one of its players.
+  const current = found ?? leaderOf(rows, main) ?? leaderOf(all, main)!;
   // The only match is shown without picking him, so the visitor's own player is back when the filters go.
   const filtered = q !== "" || team !== "" || min > lowest;
   const only = filtered && rows.length === 1 ? rows[0]! : undefined;
@@ -225,7 +226,7 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
           <p role="status">
             {stale ? `Loading ${season}` : filtered ? `Showing ${rows.length} of ${all.length} ${noun}` : `${all.length} ${noun}${through}`}
           </p>
-          {rows.length > 0 && <a ref={toTable} className={css.toTable} href="#table">See all {rows.length}</a>}
+          {rows.length > 1 && <a ref={toTable} className={css.toTable} href="#table">See all {rows.length}</a>}
         </div>
       </div>
 
