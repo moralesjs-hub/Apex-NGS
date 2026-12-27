@@ -1,9 +1,9 @@
 import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation, useNavigationType } from "react-router";
-import { useSeasons } from "./api";
+import { ApiError, useSeasons } from "./api";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
 import { StartSit } from "./screens/StartSit";
-import { Message } from "./ui/Message";
+import { DevHint, Message } from "./ui/Message";
 import { ScreenLink } from "./ui/ScreenLink";
 
 /** Start/Sit is what most visitors open, so it comes with the page. Every other screen is its own download. That can fail when the site was updated since this page loaded, and a reload fixes that. */
@@ -80,8 +80,18 @@ export function App() {
   }, [path, type]);
 
   const loaded = seasons.data?.seasons ?? [];
-  const asked = Number(get("season"));
-  const season = loaded.includes(asked) ? asked : (seasons.data?.default ?? null);
+  const asked = get("season");
+  const season = loaded.includes(Number(asked)) ? Number(asked) : (seasons.data?.default ?? null);
+  // A link can ask for a season that isn't here. The address then gets the one on screen, and the reason stays until the season or page changes.
+  const missing = asked && season !== null && season !== Number(asked) && current && !current.ownData ? asked : null;
+  const [replaced, setReplaced] = useState<{ asked: string; view: string } | null>(null);
+  const view = `${path} ${season}`;
+  if (missing ? replaced?.asked !== missing || replaced.view !== view : replaced && replaced.view !== view) {
+    setReplaced(missing ? { asked: missing, view } : null);
+  }
+  useEffect(() => {
+    if (missing) set({ season });
+  }, [missing, season, set]);
 
   return (
     <>
@@ -107,6 +117,9 @@ export function App() {
         </nav>
       )}
       <main>
+        {replaced && (
+          <p className="muted">{/^\d{4}$/.test(replaced.asked) ? `The ${replaced.asked}` : "That"} season isn't available, so this shows {season}.</p>
+        )}
         {/* The menu keeps the old screen up while the next one downloads, so this only shows on a first visit. */}
         <Suspense fallback={<Message title="Loading" busy />}>
           {current?.ownData ? (
@@ -114,12 +127,17 @@ export function App() {
           ) : seasons.isPending ? (
             <Message title="Loading seasons" busy />
           ) : seasons.isError && !seasons.data ? (
-            <Message title={seasons.error.message} onRetry={() => void seasons.refetch()}>
-              Start the API with <code>uvicorn src.api.main:app --port 8000</code>, then try again.
+            <Message
+              title={seasons.error instanceof ApiError && seasons.error.status === 0 ? seasons.error.message : "The stats didn't load"}
+              onRetry={() => void seasons.refetch()}
+            >
+              Try again in a minute.
+              <DevHint>To start the API, run <code>uvicorn src.api.main:app --port 8000</code>.</DevHint>
             </Message>
           ) : season === null ? (
-            <Message title="No data loaded yet" onRetry={() => void seasons.refetch()}>
-              Load it with <code>python -m src.ingestion.ngs_loader</code>, then check again.
+            <Message title="The stats aren't loaded yet" onRetry={() => void seasons.refetch()}>
+              Try again in a few minutes.
+              <DevHint>To load them, run <code>python -m src.ingestion.ngs_loader</code>.</DevHint>
             </Message>
           ) : (
             <SeasonContext value={season}>

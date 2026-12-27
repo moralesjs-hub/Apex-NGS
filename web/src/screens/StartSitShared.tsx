@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ApiError } from "../api";
 import { localTime, SCORINGS, type FantasyPlayer, type FantasyStatus, type Scoring } from "../fantasy";
-import { Message } from "../ui/Message";
+import { DevHint, Message } from "../ui/Message";
 import css from "./StartSit.module.css";
 
 /** What Start/Sit and Lineup have in common. */
@@ -88,7 +88,8 @@ export function WeekNotice({ status, week, unknown, shown, subject, onWeek }: We
 export function NotLoaded({ onRetry }: { onRetry: () => void }) {
   return (
     <Message title="Fantasy data isn't loaded yet" onRetry={onRetry}>
-      If you run this site, load it with <code>python -m src.fantasy.ingest</code>, then try again.
+      Try again in a few minutes.
+      <DevHint>To load it, run <code>python -m src.fantasy.ingest</code>.</DevHint>
     </Message>
   );
 }

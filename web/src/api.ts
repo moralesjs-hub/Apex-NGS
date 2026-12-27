@@ -91,7 +91,10 @@ function unreachable(err: unknown) {
   return new ApiError(timedOut ? "The answer took too long. Try again in a moment." : "This site can't be reached. Check your connection.", 0);
 }
 
-/** Throws ApiError on every failure; status 0 means the API could not be reached or timed out. */
+/** For visitors, who can only wait. What didn't load is up to the page. */
+const BROKEN = "This site had a problem. Try again in a minute.";
+
+/** Throws ApiError on every failure, with a message for visitors; status 0 means the API could not be reached or timed out. */
 async function send(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   let res: Response;
   try {
@@ -102,7 +105,7 @@ async function send(path: string, init: RequestInit, timeoutMs: number): Promise
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
     const detail = body && typeof body === "object" && "detail" in body ? body.detail : null;
-    throw new ApiError(typeof detail === "string" ? detail : `The API answered with error ${res.status}.`, res.status);
+    throw new ApiError(typeof detail === "string" ? detail : res.status >= 500 ? BROKEN : "This site couldn't answer that request.", res.status);
   }
   return res;
 }
@@ -113,7 +116,8 @@ export async function request<T>(path: string, init: RequestInit = {}, timeoutMs
   try {
     return (await res.json()) as T;
   } catch {
-    throw new ApiError("The API sent an answer that isn't JSON.", res.status);
+    // Something between the visitor and the API answered, such as a proxy's error page, so it counts as a server failure.
+    throw new ApiError(BROKEN, 502);
   }
 }
 

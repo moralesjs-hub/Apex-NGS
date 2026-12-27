@@ -189,10 +189,15 @@ it("adds a picker with focus in it, and removes one", async () => {
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add another player" }));
 });
 
-it("tells the site owner how to load data", async () => {
+it("tells a developer how to load data, and visitors only to try again", async () => {
   status = { ...status, loaded: false, season: null, week: null, weeks: [] };
   open();
   expect(await screen.findByText("python -m src.fantasy.ingest")).toBeTruthy();
+  cleanup();
+  vi.stubEnv("DEV", false);
+  open();
+  expect((await screen.findByRole("alert")).textContent).toBe("Fantasy data isn't loaded yetTry again in a few minutes.Try again");
+  vi.unstubAllEnvs();
 });
 
 it("shows what the API said about an unknown player, and retries only what can recover", async () => {
