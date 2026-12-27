@@ -4,12 +4,14 @@ from src.analytics.metrics import calculate_receiver_efficiency, find_player_rec
 from src.db.models import NGSRecipientMetric
 
 ESTIMATE_NOTE = (
-    "Win rates and projected separation are estimates from hand-written rules and season averages. "
-    "They are not measured results and have not been shown to predict them."
+    "These are estimates from hand-written rules and season averages, not measured results. "
+    "They have not been shown to predict how a receiver will do."
 )
-
+CHANCES_NOTE = "Chances depend on the estimated separation and the coverage, not on the change from his average."
 
 ADVANTAGE, NEUTRAL, LOCKDOWN = "OFFENSIVE ADVANTAGE", "NEUTRAL", "DEFENSIVE LOCKDOWN"
+# The receiver's chances, in the one wording that the page, the PDF and the built-in report show.
+CHANCES = {ADVANTAGE: "High", NEUTRAL: "Medium", LOCKDOWN: "Low"}
 
 # How far downfield a receiver is targeted on average, and how close defenders line up, in yards.
 SHORT, DEEP = 7.0, 11.5
@@ -124,8 +126,9 @@ def estimate_coverages(cushion: float, separation: float, air_yards: float, rsi:
             "scheme": f"Cover {cover} ({detail})",
             "projected_separation": projected,
             "baseline_diff": round(projected - separation, 2),
-            "win_rate": win_rate,
+            "win_rate": win_rate,  # not shown: it looks more exact than these rules are
             "leverage_rating": rating,
+            "chances": CHANCES[rating],
             "coaching_note_for": side,
             "coaching_mandate": coaching_note(cover, side, cushion, separation, air_yards),
         }
@@ -140,7 +143,7 @@ def estimate_coverages(cushion: float, separation: float, air_yards: float, rsi:
 
 
 def simulate_coverage_matchups(player_id: str, db: Session, season: Optional[int] = None) -> Dict[str, Any]:
-    """Estimates separation and route win rate against each coverage, with hand-written rules."""
+    """Estimates separation and the receiver's chances against each coverage, with hand-written rules."""
     receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
     matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
 

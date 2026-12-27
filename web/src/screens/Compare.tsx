@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, usePercentiles, useQuarterbacks, useReceivers } from "../api";
 import type { Percentiles, Player, Quarterback, Receiver } from "../api";
+import { MEASURES, type Kind, type MeasureInfo } from "../measures";
 import { useSeason, useUrlState } from "../state";
 import { Message } from "../ui/Message";
 import { PlayerPicker } from "../ui/PlayerPicker";
@@ -12,26 +13,6 @@ import css from "./Compare.module.css";
 type Position = "wr" | "qb";
 type Tone = "offense" | "defense";
 
-/**
- * What a higher number says. "quality": he did better. "style": how he plays, or how he is defended.
- * "mix": worked out from both kinds, so counting it would count the quality twice and reward the style.
- */
-type Kind = "quality" | "style" | "mix";
-interface Metric { label: string; kind: Kind; note: string; unit: string; digits: number; signed?: boolean }
-
-const METRICS: Record<string, Metric> = {
-  separation: { label: "Separation", kind: "quality", note: "Yards from the nearest defender when the ball arrives", unit: "yd", digits: 2 },
-  cushion: { label: "Cushion", kind: "style", note: "Yards the defender gives up at the snap", unit: "yd", digits: 2 },
-  route_separation_index: { label: "Route separation index", kind: "mix", note: "Separation won for the cushion given, more for deep targets", unit: "", digits: 2 },
-  catch_pct: { label: "Catch rate", kind: "quality", note: "Share of targets caught", unit: "%", digits: 1 },
-  air_yards: { label: "Air yards", kind: "style", note: "Average distance downfield of a target", unit: "yd", digits: 1 },
-  time_to_throw: { label: "Time to throw", kind: "style", note: "Average seconds from snap to throw", unit: "s", digits: 2 },
-  aggressiveness: { label: "Tight-window throws", kind: "style", note: "Share of throws with a defender within a yard of the target", unit: "%", digits: 1 },
-  cpoe: { label: "Completion over expected", kind: "quality", note: "Completion rate above or below what such throws usually get", unit: "pts", digits: 1, signed: true },
-  passer_rating: { label: "Passer rating", kind: "quality", note: "Standard rating, from 0 to 158.3", unit: "", digits: 1 },
-  pressure_risk_index: { label: "Pressure risk", kind: "style", note: "Time to throw combined with tight-window throws", unit: "", digits: 2 },
-};
-
 const POSITIONS = {
   wr: { label: "Receivers", plural: "receivers", screen: "/receivers" },
   qb: { label: "Quarterbacks", plural: "quarterbacks", screen: "/quarterbacks" },
@@ -40,8 +21,8 @@ const POSITIONS = {
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const listed = (words: string[]) => (words.length < 2 ? words.join() : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 /** The names of measures, as they read inside a sentence. */
-const named = (keys: string[]) => listed(keys.map((k) => METRICS[k]?.label.toLowerCase() ?? k));
-const ofKind = (keys: string[], kind: Kind) => keys.filter((k) => METRICS[k]?.kind === kind);
+const named = (keys: string[]) => listed(keys.map((k) => MEASURES[k]?.label.toLowerCase() ?? k));
+const ofKind = (keys: string[], kind: Kind) => keys.filter((k) => MEASURES[k]?.kind === kind);
 
 /** Which measures the headline is about, and why not the others. */
 export function whatCounts(keys: string[]): string {
@@ -249,7 +230,7 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
   const shown = useTween(values.flat());
 
   const rows = keys.map((key, i) => {
-    const metric = METRICS[key] ?? { label: source?.categories[i] ?? key, kind: "mix", note: "", unit: "", digits: 2 };
+    const metric = MEASURES[key] ?? { label: source?.categories[i] ?? key, kind: "mix", note: "", unit: "", digits: 2 };
     const gap = a && b ? pointsApart(a.percentiles[key] ?? 0, b.percentiles[key] ?? 0) : null;
     const leader = gap ? (gap > 0 ? a : b) : undefined;
     const points = Math.abs(gap ?? 0);
@@ -261,12 +242,12 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
     return { key, metric, lead, description: [metric.label, ...parts, lead].filter(Boolean).join(". ") };
   });
 
-  const cell = (profile: Percentiles | undefined, key: string, metric: Metric) => {
+  const cell = (profile: Percentiles | undefined, tone: Tone, key: string, metric: MeasureInfo) => {
     if (!profile) return <span className="muted">No data</span>;
     const { value, unit } = format(metric, profile.raw[key]);
     return (
       <>
-        <span className={css.value}>{value}{unit && <small>{unit === "%" ? "%" : ` ${unit}`}</small>}</span>
+        <span className={css.value} data-tone={tone}>{value}{unit && <small>{unit === "%" ? "%" : ` ${unit}`}</small>}</span>
         <span className="muted">{ordinal(profile.percentiles[key] ?? 0)}</span>
       </>
     );
@@ -306,7 +287,7 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
                   <p>{lead}</p>
                 </div>
                 <p className={`muted ${css.about}`}>{metric.note}</p>
-                <div className={css.side}>{cell(a, key, metric)}</div>
+                <div className={css.side}>{cell(a, "offense", key, metric)}</div>
                 <svg className={css.track} height="30" aria-hidden="true">
                   <line className={css.rail} x1="0%" x2="100%" y1="15" y2="15" />
                   {[0, 25, 50, 75, 100].map((t) => <line key={t} className={css.rail} x1={`${t}%`} x2={`${t}%`} y1="9" y2="21" />)}
@@ -315,7 +296,7 @@ function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
                     <circle key={tone} className={css.dot} data-tone={tone} cx={`${at}%`} cy={s === 0 ? 15 - part : 15 + part} r="8" />
                   ))}
                 </svg>
-                <div className={css.side}>{cell(b, key, metric)}</div>
+                <div className={css.side}>{cell(b, "defense", key, metric)}</div>
               </li>
             );
           })}
@@ -349,7 +330,7 @@ function PlayerLink({ profile, tone, position }: { profile: Percentiles; tone: T
   );
 }
 
-function format({ digits, unit, signed }: Metric, raw: string | number | undefined): { value: string; unit: string } {
+function format({ digits, unit, signed }: MeasureInfo, raw: string | number | undefined): { value: string; unit: string } {
   const number = Number(raw);
   if (raw === undefined || Number.isNaN(number)) return { value: "No data", unit: "" };
   const text = Math.abs(number).toFixed(digits);

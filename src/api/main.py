@@ -9,7 +9,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from src.agents.gemini import FALLBACK_MODEL, PRIMARY_MODEL
-from src.agents.scouting_writer import ScoutingAgent, is_built_in, is_receiver_template, without_archetype
+from src.agents.scouting_writer import ScoutingAgent, is_built_in, is_qb_template, is_receiver_template, without_archetype
 from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
@@ -22,6 +22,7 @@ from src.analytics.metrics import (
     find_weekly_trend,
     latest_season,
     route_separation_index,
+    teams_now,
 )
 from src.api import fantasy, limits, refresh
 from src.api.web import mount_web
@@ -97,14 +98,18 @@ def saved_report(db: Session, player_id: str, season: Optional[int]) -> Optional
 
 
 def report_to_show(db: Session, saved: ScoutingDossier) -> str:
-    """The saved text, except that a receiver's built-in report is made again, so that it always fits the coverage table.
+    """The saved text, except that a built-in report is made again from today's numbers and rules.
 
-    Older ones could contradict that table, and the numbers change every week. What is saved stays as it is.
+    Older ones could contradict the coverage table or claim what nobody measured. What is saved stays as it is.
     """
     if is_receiver_template(saved.dossier_text):
         matched = receiver_numbers(db, saved.player_id, saved.season)
         if matched:
             return ScoutingAgent()._synthesize_analytical_receiver_dossier(matched["player_name"], matched)
+    if is_qb_template(saved.dossier_text):
+        matched = qb_numbers(db, saved.player_id, saved.season)
+        if matched:
+            return ScoutingAgent()._synthesize_analytical_qb_dossier(matched["player_name"], matched)
     return without_archetype(saved.dossier_text)
 
 
@@ -188,6 +193,28 @@ def receiver_numbers(db: Session, player_id: str, season: Optional[int]) -> Opti
     }
 
 
+def qb_numbers(db: Session, player_id: str, season: Optional[int]) -> Optional[Dict[str, Any]]:
+    """What a quarterback's report is made from, also for a player with too few attempts for the leaderboard."""
+    quarterbacks = calculate_qb_pressure_profile(db=db, min_attempts=5, season=season)
+    matched = next((q for q in quarterbacks if str(q["player_id"]) == str(player_id)), None)
+    if matched:
+        return matched
+    record = find_player_record(db, NGSPassingMetric, player_id, season)
+    if not record:
+        return None
+    time_to_throw, aggressiveness = float(record.avg_time_to_throw or 0.0), float(record.aggressiveness_pct or 0.0)
+    return {
+        "player_id": record.player_id,
+        "season": record.season,
+        "player_name": record.player_name,
+        "time_to_throw": time_to_throw,
+        "aggressiveness": aggressiveness,
+        "cpoe": float(record.completion_pct_over_expected or 0.0),
+        "passer_rating": float(record.passer_rating or 0.0),
+        "pressure_risk_index": round(time_to_throw * (aggressiveness / 10.0), 2),
+    }
+
+
 def receiver_report(matched: Dict[str, Any]) -> Callable[[ScoutingAgent], str]:
     return lambda agent: agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched)
 
@@ -267,6 +294,7 @@ def still_being_played(db: Session, season: Optional[int], week: Optional[int]) 
 def get_receivers(min_targets: int = 15, season: Optional[int] = None, db: Session = Depends(get_db)):
     season = season if season is not None else latest_season(db)
     results = calculate_receiver_efficiency(db=db, min_targets=min_targets, season=season)
+    teams_now(db, results, season)
     return {"season": season, "count": len(results), "data": results}
 
 
@@ -274,6 +302,7 @@ def get_receivers(min_targets: int = 15, season: Optional[int] = None, db: Sessi
 def get_qbs(min_attempts: int = 20, season: Optional[int] = None, db: Session = Depends(get_db)):
     season = season if season is not None else latest_season(db)
     results = calculate_qb_pressure_profile(db=db, min_attempts=min_attempts, season=season)
+    teams_now(db, results, season)
     return {"season": season, "count": len(results), "data": results}
 
 
@@ -372,6 +401,7 @@ def export_scouting_packet_pdf(player_id: str, request: Request, season: Optiona
             if not dossier_text or error.status_code not in (429, 503):
                 raise
 
+    teams_now(db, [matched], matched["season"])
     pdf_buffer = generate_scouting_pdf(
         player_data=matched,
         schemes_data=sim_res.get("schemes", []),
@@ -413,25 +443,9 @@ def scout_receiver(player_id: str, request: Request, season: Optional[int] = Non
 
 @app.post("/api/scout/qb/{player_id}", response_model=DossierResponse, dependencies=OWN_PAGES_ONLY)
 def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
-    metrics_list = calculate_qb_pressure_profile(db=db, min_attempts=5, season=season)
-    matched = next((m for m in metrics_list if str(m["player_id"]) == str(player_id)), None)
-
+    matched = qb_numbers(db, player_id, season)
     if not matched:
-        record = find_player_record(db, NGSPassingMetric, player_id, season)
-        if not record:
-            raise HTTPException(status_code=404, detail="QB not found.")
-        matched = {
-            "player_id": record.player_id,
-            "season": record.season,
-            "player_name": record.player_name,
-            "time_to_throw": float(record.avg_time_to_throw or 0.0),
-            "aggressiveness": float(record.aggressiveness_pct or 0.0),
-            "cpoe": float(record.completion_pct_over_expected or 0.0),
-            "passer_rating": float(record.passer_rating or 0.0),
-            "pressure_risk_index": round(
-                (float(record.avg_time_to_throw or 0.0) * (float(record.aggressiveness_pct or 0.0) / 10.0)), 2
-            ),
-        }
+        raise HTTPException(status_code=404, detail="QB not found.")
 
     return write_report(
         db, request, matched, "QB",

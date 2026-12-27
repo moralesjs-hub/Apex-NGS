@@ -11,7 +11,9 @@ const receiver = (id: string, name: string, rsi: number) => ({
   catch_pct: 60, air_yards: 9, route_separation_index: rsi, cushion_delta: -3,
 });
 const PLAYERS = [receiver("a", "Low Index", 0.5), receiver("b", "Top Index", 1.2)];
+const CHANCES: Record<string, string> = { "OFFENSIVE ADVANTAGE": "High", NEUTRAL: "Medium", "DEFENSIVE LOCKDOWN": "Low" };
 const scheme = (name: string, win: number, rating: string) => ({
+  chances: CHANCES[rating],
   scheme: name, projected_separation: 3.4, baseline_diff: 0.4, win_rate: win, leverage_rating: rating,
   coaching_note_for: rating === "OFFENSIVE ADVANTAGE" ? "offense" : "defense", coaching_mandate: `Note on ${name}`,
 });
@@ -93,11 +95,11 @@ describe("Coverage", () => {
     expect(screen.getByTestId("url").textContent).toBe("?wr=a&cov=3");
   });
 
-  it("orders by win rate", async () => {
+  it("orders by chances, and by number when they are the same", async () => {
     show();
     await screen.findAllByRole("radio");
-    await userEvent.click(screen.getByRole("button", { name: "Lowest win rate" }));
-    expect(order()).toBe("42631");
+    await userEvent.click(screen.getByRole("button", { name: "Lowest chances" }));
+    expect(order()).toBe("42361");
     expect(screen.getByTestId("url").textContent).toBe("?order=win");
   });
 
@@ -137,9 +139,19 @@ it("shows a change that matches the rounded figures", () => {
   expect(changeFromBaseline(3.01, 2.98)).toBe("no change");
 });
 
-it("labels win rates as estimates", async () => {
+it("shows chances in words, as estimates and without a percentage", async () => {
   show("/coverage?wr=a&cov=2");
-  expect(await screen.findByRole("radio", { name: /Estimated win rate \d+ percent/, checked: true })).toBeTruthy();
-  expect(screen.getByText("Estimated win rate")).toBeTruthy();
+  expect(await screen.findByRole("radio", { name: /^Cover 2, .*Medium chances\. Estimated separation/, checked: true })).toBeTruthy();
+  expect([screen.getAllByText("High").length, screen.getAllByText("Medium").length, screen.getAllByText("Low").length]).toEqual([1, 3, 1]);
+  expect(document.body.textContent).not.toMatch(/\d%|win rate|lockdown|advantage/i);
   expect(screen.getByText(/hand-written rules.*not measured results/)).toBeTruthy();
+});
+
+it("says which team a traded receiver plays for today, and finds him by it", async () => {
+  players = [PLAYERS[1]!, { ...receiver("a", "Josh Downs", 2), team: "IND", now_team: "KC" } as (typeof PLAYERS)[number]];
+  show("/coverage");
+  const box = await screen.findByRole<HTMLInputElement>("combobox", { name: "Receiver" });
+  expect(box.value).toBe("Josh Downs, IND, now KC");
+  await userEvent.type(box, "chiefs");
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Josh DownsIND, now KC"]);
 });

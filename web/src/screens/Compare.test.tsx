@@ -229,3 +229,9 @@ test("keeps the ranks when loading them again in the background fails", async ()
   await summary("Top Tom leads on catch rate, Mid Max on separation");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("marks each number with its player's color", async () => {
+  open("/compare?a=w1&b=w2");
+  const row = await screen.findByRole("listitem", { name: /^Separation\./ });
+  expect([...row.querySelectorAll("span[data-tone]")].map((e) => e.getAttribute("data-tone"))).toEqual(["offense", "defense"]);
+});

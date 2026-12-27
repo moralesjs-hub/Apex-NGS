@@ -9,11 +9,8 @@ import { ShellGlyph } from "../ui/ShellGlyph";
 import { Stat } from "../ui/Stat";
 import css from "./Coverage.module.css";
 
-const LEVERAGE: Record<Scheme["leverage_rating"], { label: string; tone: string }> = {
-  "OFFENSIVE ADVANTAGE": { label: "Offense advantage", tone: "offense" },
-  NEUTRAL: { label: "Neutral", tone: "neutral" },
-  "DEFENSIVE LOCKDOWN": { label: "Defense lockdown", tone: "defense" },
-};
+const CHANCES: Scheme["chances"][] = ["Low", "Medium", "High"];
+const level = (scheme: Scheme) => CHANCES.indexOf(scheme.chances);
 
 const oneDecimal = (value: number) => Number(value.toFixed(1));
 
@@ -60,7 +57,7 @@ export function Coverage() {
     <>
       <header>
         <h1>Coverage matchups</h1>
-        <p className="lede">Win rates and projected separation are estimates from hand-written rules and season averages. They are not measured results and have not been shown to predict them.</p>
+        <p className="lede">These are estimates from hand-written rules and season averages, not measured results. They have not been shown to predict how a receiver will do.</p>
       </header>
       {receivers.isPending ? (
         <Message title="Loading receivers" busy />
@@ -106,10 +103,10 @@ export function Coverage() {
 
 function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
   const { get, set } = useUrlState();
-  const byWinRate = get("order") === "win";
+  const byChances = get("order") === "win";
   const schemes = matchup.schemes.map(readScheme);
-  const toughest = [...schemes].sort((a, b) => a.win_rate - b.win_rate || a.cover - b.cover);
-  const listed = byWinRate ? toughest : [...schemes].sort((a, b) => a.cover - b.cover);
+  const toughest = [...schemes].sort((a, b) => level(a) - level(b) || a.cover - b.cover);
+  const listed = byChances ? toughest : [...schemes].sort((a, b) => a.cover - b.cover);
   const selected = schemes.find((s) => String(s.cover) === get("cov")) ?? toughest[0];
   if (!selected) return <Message title="No projections for this receiver">Pick another receiver above.</Message>;
 
@@ -123,7 +120,7 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
         />
         <div className={css.mandate} aria-live="polite">
           <h3>Coaching note for {selected.name}</h3>
-          <p className={css.leverage}><i data-tone={selected.coaching_note_for} />For the {selected.coaching_note_for}</p>
+          <p className={css.side}><i data-tone={selected.coaching_note_for} />For the {selected.coaching_note_for}</p>
           <p>{selected.coaching_mandate}</p>
         </div>
       </section>
@@ -132,17 +129,17 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
         <div className={css.listHead}>
           <h2 id="coverages-title">Coverages</h2>
           <div className="segmented" role="group" aria-label="Order coverages by">
-            <button type="button" aria-pressed={!byWinRate} onClick={() => set({ order: null })}>Number</button>
-            <button type="button" aria-pressed={byWinRate} onClick={() => set({ order: "win" })}>Lowest win rate</button>
+            <button type="button" aria-pressed={!byChances} onClick={() => set({ order: null })}>Number</button>
+            <button type="button" aria-pressed={byChances} onClick={() => set({ order: "win" })}>Lowest chances</button>
           </div>
         </div>
+        <p className={`muted ${css.about}`}>Chances depend on the estimated separation and the coverage, not on the change from his average.</p>
         <div className={css.columns} aria-hidden="true">
           <span>Estimated separation</span>
-          <span>Estimated win rate</span>
+          <span>His chances</span>
         </div>
         <div role="radiogroup" aria-labelledby="coverages-title" className={css.list}>
           {listed.map((s) => {
-            const leverage = LEVERAGE[s.leverage_rating] ?? LEVERAGE.NEUTRAL;
             const change = changeFromBaseline(s.projected_separation, matchup.baseline_separation);
             return (
               <label key={s.cover} className={css.option}>
@@ -150,23 +147,22 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
                   type="radio" name="coverage" className="sr-only" value={s.cover} checked={s === selected}
                   onChange={() => set({ cov: s.cover })}
                   aria-label={
-                    `${s.name}, ${s.detail}. ${leverage.label}. Estimated separation ${s.projected_separation.toFixed(1)} yards, ` +
-                    `${change === "no change" ? change : `${change} yards`} from average. Estimated win rate ${Math.round(s.win_rate)} percent.`
+                    `${s.name}, ${s.detail}. ${s.chances} chances. Estimated separation ${s.projected_separation.toFixed(1)} yards, ` +
+                    `${change === "no change" ? change : `${change} yards`} from average.`
                   }
                 />
                 <ShellGlyph cover={s.cover} />
                 <span className={css.name}>
                   <strong>{s.name}</strong>
                   <span className={css.detail}>{s.detail}</span>
-                  <span className={css.leverage}><i data-tone={leverage.tone} />{leverage.label}</span>
                 </span>
                 <span className={css.separation}>
                   <strong>{s.projected_separation.toFixed(1)} yd</strong>
                   <span className={css.detail}>{change}</span>
                 </span>
-                <span className={css.win}>
-                  <strong>{Math.round(s.win_rate)}%</strong>
-                  <span className={css.track}><span style={{ width: `${s.win_rate}%` }} /></span>
+                <span className={css.chances}>
+                  <strong>{s.chances}</strong>
+                  <span className={css.steps}>{CHANCES.map((step, i) => <i key={step} data-on={i <= level(s) || undefined} />)}</span>
                 </span>
               </label>
             );

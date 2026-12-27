@@ -48,6 +48,8 @@ export interface Scheme {
   scheme: string;
   projected_separation: number;
   baseline_diff: number;
+  /** The receiver's. It comes from the same limits as `leverage_rating`, which the site no longer shows, nor `win_rate`. */
+  chances: "Low" | "Medium" | "High";
   win_rate: number;
   leverage_rating: "OFFENSIVE ADVANTAGE" | "NEUTRAL" | "DEFENSIVE LOCKDOWN";
   /** Which side the note is for. */
