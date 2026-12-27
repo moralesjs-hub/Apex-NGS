@@ -138,6 +138,18 @@ it("completes the URL without asking again", async () => {
   expect(sent()).toHaveLength(1);
 });
 
+it("names the spot of a close call only when the benched player could fill it", async () => {
+  const call = { ...makeLineup().calls[0]!, slot: "RB" as const, start: id(10003) };
+  lineup = () => json(makeLineup({
+    starters: [{ slot: "RB", player: player(10003), locked: false, absent: false }],
+    bench: [player(10007), player(10002)],
+    calls: [{ ...call, over: id(10007) }, { ...call, over: id(10002) }],
+  }));
+  open(`?roster=${FULL}`);
+  expect(await screen.findByRole("heading", { name: "Start Chase Brown over Nico Collins" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Start Chase Brown over Bijan Robinson at RB" })).toBeTruthy();
+});
+
 it("shows starters, bench, empty spots and close calls", async () => {
   open(`?roster=${FULL}`);
   await title();
