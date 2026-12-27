@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from src.db.session import SessionLocal
 from src.fantasy import ingest
-from src.ingestion import ngs_loader, player_stats
+from src.ingestion import ngs_loader, player_stats, team_stats
 
 logger = logging.getLogger(__name__)
 
@@ -50,5 +50,6 @@ def refresh_data():
         "fantasy": _outcome("fantasy", ingest.refresh),
         "next_gen_stats": _outcome("Next Gen Stats", refresh_ngs),
         "positions": _outcome("player stats", player_stats.refresh),
+        "teams": _outcome("team stats", team_stats.refresh),
     }
     return JSONResponse(outcomes, status_code=500 if "failed" in outcomes.values() else 200)

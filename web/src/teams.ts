@@ -36,6 +36,9 @@ const TEAMS: Record<string, string[]> = {
   WAS: ["Washington", "Commanders", "WSH"],
 };
 
+/** "Chicago Bears" for CHI. */
+export const FULL_NAMES: Record<string, string> = Object.fromEntries(Object.entries(TEAMS).map(([code, [city, nickname]]) => [code, `${city} ${nickname}`]));
+
 /** "Bears" for CHI. All of them end in an s. */
 export const NICKNAMES: Record<string, string> = Object.fromEntries(Object.entries(TEAMS).map(([code, [, nickname]]) => [code, nickname!]));
 

@@ -79,7 +79,7 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
 main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 20px 28px 48px; display: grid; gap: var(--gap); }
 .foot { width: 100%; max-width: 1480px; margin: auto auto 0; padding: 0 28px 24px; font-size: 13px; }
-.foot a { display: inline-block; padding: 8px 0; color: var(--muted); text-underline-offset: 3px; }
+.foot a { display: inline-block; margin-right: 24px; padding: 8px 0; color: var(--muted); text-underline-offset: 3px; }
 .foot a:hover { color: var(--chalk); }
 
 .panel { background: var(--panel); border-radius: var(--radius); padding: 20px; }
@@ -134,7 +134,7 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   .subbar { padding: 8px 8px 0; }
   .subbar .season { padding: 0 4px; }
   .subnav { gap: 0; }
-  .subnav a { min-height: 44px; padding: 0 6px; font-size: 13.5px; }
+  .subnav a { min-height: 44px; padding: 0 5px; font-size: 13.5px; }
   main { padding: 16px 16px 40px; }
   .foot { padding: 0 16px 16px; }
   .foot a { padding: 12px 0; }
@@ -148,8 +148,13 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   .topbar nav a { padding: 0 5px; font-size: 13.5px; }
   .subbar { gap: 4px; }
   .subbar .season { padding: 0 2px; }
-  .subnav a { padding: 0 4px; }
+  .subnav a { padding: 0 4px; font-size: 13px; }
   .brand { font-size: 14px; }
+}
+/* Too narrow for all the screens in one row. */
+@media (max-width: 339px) {
+  .subbar { align-items: flex-start; }
+  .subnav { flex-wrap: wrap; }
 }
 @media (max-width: 300px) {
   .topbar { flex-wrap: wrap; height: auto; padding-top: 8px; }

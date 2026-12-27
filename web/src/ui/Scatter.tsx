@@ -16,6 +16,8 @@ export interface Measure<T> {
   value: (row: T) => number;
   format: (value: number) => string;
   unit?: string;
+  /** For a table cell that one number can't say, such as a record of 9-7. */
+  cell?: (row: T) => string;
 }
 
 interface Props<T> {
@@ -25,8 +27,15 @@ interface Props<T> {
   all: T[];
   x: Measure<T>;
   y: Measure<T>;
-  size: Measure<T>;
-  color: Measure<T>;
+  /** Without these two, every dot is alike. */
+  size?: Measure<T>;
+  color?: Measure<T>;
+  /** The label beside a dot, if not the name. */
+  text?: (row: T) => string;
+  /** Said after the label, in the tooltip. The team, unless given. */
+  describe?: (row: T) => string;
+  /** Labels every dot that has room, not only the far ones. */
+  labelAll?: boolean;
   xTitle: string;
   yTitle: string;
   label: string;
@@ -41,6 +50,9 @@ export const RAMP = ["#47725e", "#64967c", "#88b89c", "#b3d8c0", "#e4f5e9"];
 
 /** How near a click has to be to a dot, in pixels. */
 const REACH = 22;
+
+/** The width of a capital at 12px. */
+const CAPITAL = 8.6;
 
 export const measured = <T,>(m: Measure<T>, row: T) => m.format(m.value(row)) + (m.unit ? ` ${m.unit}` : "");
 
@@ -61,7 +73,8 @@ function NameLabel({ label: l, strong }: { label: PlacedLabel; strong: boolean }
 }
 
 export function Scatter<T extends Player>(props: Props<T>) {
-  const { rows, all, x, y, size, color, selectedId, highlightId, onHighlight, onSelect } = props;
+  const { rows, all, x, y, size, color, text, describe = teamText, labelAll, selectedId, highlightId, onHighlight, onSelect } = props;
+  const facts = [x, y, size, color].filter((m) => m !== undefined);
   const [ref, width] = useWidth<HTMLDivElement>(900);
   const dotRefs = useRef(new Map<string, SVGGElement>());
   const [tipId, setTipId] = useState<string | null>(null);
@@ -80,8 +93,8 @@ export function Scatter<T extends Player>(props: Props<T>) {
   const geometry = useMemo(() => {
     const sx = scale(paddedExtent(all.map(x.value), 0.06), plot.left, plot.right);
     const sy = scale(paddedExtent(all.map(y.value), 0.08), plot.bottom, plot.top);
-    const maxSize = Math.max(...all.map(size.value));
-    const shades = all.map(color.value);
+    const maxSize = size ? Math.max(...all.map(size.value)) : 1;
+    const shades = color ? all.map(color.value) : [];
     const [lowest, highest] = [Math.min(...shades), Math.max(...shades)];
     // One player, or identical values, has no range to place a shade in.
     const shade = lowest === highest ? () => 0.5 : scale([lowest, highest], 0, 1);
@@ -91,11 +104,13 @@ export function Scatter<T extends Player>(props: Props<T>) {
       .map((row) => ({
         row,
         id: row.player_id,
-        text: row.player_name,
+        text: text ? text(row) : row.player_name,
+        // With a label on every dot, the labels are team codes, and capitals are wide.
+        w: labelAll ? (text ? text(row) : row.player_name).length * CAPITAL : undefined,
         cx: sx(x.value(row)),
         cy: sy(y.value(row)),
-        r: radius(size.value(row)),
-        fill: rampColor(shade(color.value(row))),
+        r: size ? radius(size.value(row)) : narrow ? 5 : 7,
+        fill: color ? rampColor(shade(color.value(row))) : RAMP[2]!,
       }))
       .sort((a, b) => b.r - a.r);
 
@@ -111,7 +126,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
     ];
 
     const distance = (d: LabelTarget) => Math.hypot((d.cx - ax) / (plot.right - plot.left), (d.cy - ay) / (plot.bottom - plot.top));
-    const outliers = [...dots].sort((a, b) => distance(b) - distance(a)).slice(0, narrow ? 3 : 8);
+    const outliers = [...dots].sort((a, b) => distance(b) - distance(a)).slice(0, labelAll ? dots.length : narrow ? 3 : 8);
     const wanted = [...dots.filter((d) => d.id === selectedId), ...outliers.filter((d) => d.id !== selectedId)];
     const bounds = { x: plot.left, y: plot.top, w: plot.right - plot.left, h: plot.bottom - plot.top };
     return {
@@ -120,7 +135,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
       labels: placeLabels(wanted, dots, taken, bounds, selectedId),
     };
     // The plot edges all follow from width and height.
-  }, [rows, all, x, y, size, color, selectedId, width, height]);
+  }, [rows, all, x, y, size, color, text, labelAll, selectedId, width, height]);
 
   const { sx, sy, dots, ax, ay, avgX, avgYText, labels, radius } = geometry;
   const [xMin, xMax] = paddedExtent(all.map(x.value), 0.06);
@@ -179,13 +194,13 @@ export function Scatter<T extends Player>(props: Props<T>) {
     dotRefs.current.get(next.id)?.focus();
   }
 
-  const sizes = all.map(size.value);
-  const shades = all.map(color.value);
+  const sizes = size ? all.map(size.value) : [];
+  const shades = color ? all.map(color.value) : [];
   const keySizes = [Math.min(...sizes), Math.max(...sizes)];
 
   return (
     <div className={css.root}>
-      <div className={css.keys}>
+      {size && color && <div className={css.keys}>
         <span className={css.key}>
           {color.label} {color.format(Math.min(...shades))}
           <i className={css.ramp} style={{ backgroundImage: `linear-gradient(90deg, ${RAMP.join(", ")})` }} />
@@ -200,7 +215,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
           ))}
           {size.label.toLowerCase()}
         </span>
-      </div>
+      </div>}
       <div ref={ref} className={css.plot}>
         <svg
           width={width}
@@ -242,7 +257,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
                 role="option"
                 data-id={d.id}
                 aria-selected={d.id === selectedId}
-                aria-label={`${d.text}, ${teamText(d.row)}. ${[x, y, size, color].map((m) => `${m.label} ${measured(m, d.row)}`).join(", ")}`}
+                aria-label={`${d.text}, ${describe(d.row)}. ${facts.map((m) => `${m.label} ${measured(m, d.row)}`).join(", ")}`}
                 tabIndex={d.id === tabStop ? 0 : -1}
                 className={settledWidth === width ? `${css.dot} ${css.glide}` : css.dot}
                 style={{ transform: `translate(${d.cx}px, ${d.cy}px)` }}
@@ -275,9 +290,9 @@ export function Scatter<T extends Player>(props: Props<T>) {
               ...(tip.cy > height / 2 ? { bottom: height - tip.cy - 10 } : { top: tip.cy - 10 }),
             }}
           >
-            <strong>{tip.text}</strong> <span className="muted">{teamText(tip.row)}</span>
+            <strong>{tip.text}</strong> <span className="muted">{describe(tip.row)}</span>
             <dl className={css.facts}>
-              {[x, y, size, color].map((m) => (
+              {facts.map((m) => (
                 <div key={m.key}><dt>{m.label}</dt><dd>{measured(m, tip.row)}</dd></div>
               ))}
             </dl>

@@ -24,6 +24,10 @@ interface Props<T> {
   sort: Sort;
   onSort: (sort: Sort) => void;
   caption: string;
+  /** Heading of the first column. */
+  nameLabel?: string;
+  /** False leaves out the team column, as when the rows are the teams. */
+  teamColumn?: boolean;
   selectedId: string;
   highlightId: string | null;
   onHighlight: (id: string | null) => void;
@@ -35,11 +39,12 @@ interface RowProps<T> {
   columns: Measure<T>[];
   selected: boolean;
   highlighted: boolean;
+  teamColumn: boolean;
   onHighlight: (id: string | null) => void;
   onSelect: (id: string) => void;
 }
 
-function RowView<T extends Player>({ row, columns, selected, highlighted, onHighlight, onSelect }: RowProps<T>) {
+function RowView<T extends Player>({ row, columns, selected, highlighted, teamColumn, onHighlight, onSelect }: RowProps<T>) {
   const id = row.player_id;
   return (
     <tr
@@ -54,14 +59,14 @@ function RowView<T extends Player>({ row, columns, selected, highlighted, onHigh
           {row.player_name}
         </button>
       </th>
-      <td className={css.team}>{teamText(row)}</td>
-      {columns.map((c) => <td key={c.key}>{c.format(c.value(row))}</td>)}
+      {teamColumn && <td className={css.team}>{teamText(row)}</td>}
+      {columns.map((c) => <td key={c.key}>{c.cell ? c.cell(row) : c.format(c.value(row))}</td>)}
     </tr>
   );
 }
 const Row = memo(RowView) as typeof RowView;
 
-export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, caption, ...rest }: Props<T>) {
+export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, caption, nameLabel = "Player", teamColumn = true, ...rest }: Props<T>) {
   const { selectedId, highlightId, onHighlight, onSelect } = rest;
   const header = (key: string, label: string, title: string | undefined, first: Sort["dir"]) => {
     const active = sort.key === key;
@@ -84,8 +89,8 @@ export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, cap
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr>
-            {header("player_name", "Player", undefined, "asc")}
-            {header("team", "Team", undefined, "asc")}
+            {header("player_name", nameLabel, undefined, "asc")}
+            {teamColumn && header("team", "Team", undefined, "asc")}
             {columns.map((c) => header(c.key, c.label, c.note, "desc"))}
           </tr>
         </thead>
@@ -97,6 +102,7 @@ export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, cap
               columns={columns}
               selected={row.player_id === selectedId}
               highlighted={row.player_id === highlightId}
+              teamColumn={teamColumn}
               onHighlight={onHighlight}
               onSelect={onSelect}
             />

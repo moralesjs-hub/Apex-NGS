@@ -16,6 +16,10 @@ interface Props {
   format: (value: number) => string;
   /** Drawn as a dashed line. */
   average: number;
+  /** Colours the line blue. It is yellow without. */
+  side?: "defense";
+  /** Values that the scale takes in too, so that two charts can share one. */
+  include?: number[];
 }
 
 interface Known { week: number; value: number; note: string }
@@ -36,7 +40,7 @@ export function weekRuns(points: TrendPoint[]): Known[][] {
   return runs;
 }
 
-export function TrendChart({ points, label, format, average }: Props) {
+export function TrendChart({ points, label, format, average, side, include = [] }: Props) {
   const [ref, width] = useWidth<HTMLDivElement>(340);
   const refs = useRef(new Map<number, SVGGElement>());
   const [active, setActive] = useState<number | null>(null);
@@ -50,7 +54,10 @@ export function TrendChart({ points, label, format, average }: Props) {
   const playoffs = lastWeek > LAST_REGULAR_WEEK;
   // The word "Playoffs" goes above the marks.
   const [left, right, top, bottom] = [32, width - 10, playoffs ? 26 : 10, HEIGHT - 26];
-  const domain = paddedExtent([...known.map((p) => p.value), average], 0.12);
+  const domain = paddedExtent([...known.map((p) => p.value), average, ...include], 0.12);
+  const few = niceTicks(domain[0], domain[1], 3);
+  // A lone line would not say how big anything is.
+  const ticks = few.length > 1 ? few : niceTicks(domain[0], domain[1], 5);
   const sx = scale([1, lastWeek], left + 6, right);
   const sy = scale(domain, bottom, top);
   const column = (right - left) / (lastWeek - 1);
@@ -70,12 +77,12 @@ export function TrendChart({ points, label, format, average }: Props) {
   }
 
   return (
-    <div ref={ref} className={css.root}>
+    <div ref={ref} className={css.root} data-side={side}>
       <svg width={width} height={HEIGHT} role="group" aria-label={label} className={css.svg} onPointerLeave={() => setActive(null)}>
         <g aria-hidden="true">
           {playoffs && <rect x={seasonEnd} y={0} width={width - seasonEnd} height={bottom + 4} rx={4} className={css.playoffs} />}
           {playoffs && <text x={width - 4} y={14} textAnchor="end" className={css.tick}>Playoffs</text>}
-          {niceTicks(domain[0], domain[1], 3).map((t) => (
+          {ticks.map((t) => (
             <g key={t}>
               <line x1={left} x2={right} y1={sy(t)} y2={sy(t)} className={css.grid} />
               <text x={left - 8} y={sy(t) + 4} textAnchor="end" className={css.tick}>{t}</text>
