@@ -15,6 +15,8 @@ export interface Tags { passer: HTMLElement; target: HTMLElement; nearest: HTMLE
 /** The target and the closest defender. */
 type Pair = [Spot, Spot];
 
+/** Pixels at the bottom that the page puts its buttons on. */
+const COVERED = 56;
 /** How far the visitor can turn the camera, in radians. */
 const MOST_ORBIT = 0.75;
 
@@ -41,6 +43,8 @@ export class FieldScene {
   private play: Play | null = null;
   private simulation: Simulation | null = null;
   private tracks: Track[] = [];
+  /** What the camera is set up for: the simulation on the field, or the question that it goes on from. */
+  private filmed: { simulation: Simulation; tracks: Track[] } | null = null;
   /** Where the target and the closest defender are when the ball arrives, and when the picture ends. */
   private meeting: Pair = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
   private parting = this.meeting;
@@ -58,6 +62,11 @@ export class FieldScene {
   private height = 0;
   private gapAt: Spot = { x: 0, y: 0 };
   private gone = false;
+  private blind = false;
+  /** Whether the camera goes with the ball, and only the man who has it in the end stands out. */
+  private close = false;
+  /** Who of the two stands out, with his name, a ring and his path. */
+  private marked = { target: true, nearest: true };
   /** Who has his name at his feet: when the ball arrives, and later on. */
   private below: [then: Record<"target" | "nearest", boolean>, later: Record<"target" | "nearest", boolean>] = [{ target: false, nearest: false }, { target: false, nearest: false }];
 
@@ -107,15 +116,35 @@ export class FieldScene {
   }
 
   setPlay(play: Play, simulation: Simulation) {
+    const tracks = follow(simulation);
+    // Before the ball lands another simulation of the same play is the rest of it. If the camera moved for that, it would tell where the play goes.
+    const another = this.play?.id !== play.id;
+    if (!this.blind || another || !this.filmed) this.filmed = { simulation, tracks };
+    // Another play is somewhere else on the field. On the way there one would miss how it starts.
+    if (another) this.drawn = null;
     this.play = play;
     this.simulation = simulation;
-    this.tracks = follow(simulation);
+    this.tracks = tracks;
     this.run = runOf(play, simulation);
     this.turf.place(play.situation.yardsToEndZone, play.situation.toGo);
-    this.squad.set(play, { passer: play.passer, target: play.target, nearest: play.attackers.length + simulation.nearest }, this.tracks);
+    this.dress(play, simulation);
     const both = (time: number): Pair => { const { attackers, defenders } = simulation.at(time); return [attackers[play.target]!, defenders[simulation.nearest]!]; };
     [this.meeting, this.parting] = [both(simulation.arrival), both(simulation.end)];
     this.arrange();
+  }
+
+  /** For the guessing game: whether nobody may know yet how it ends, and whether the camera goes with the ball. */
+  setGame(blind: boolean, close: boolean) {
+    const moved = close !== this.close;
+    [this.blind, this.close] = [blind, close];
+    if (this.play && this.simulation) this.dress(this.play, this.simulation);
+    if (moved) this.arrange();
+  }
+  private dress(play: Play, simulation: Simulation) {
+    const lost = this.close && !this.blind && stolen(play, simulation);
+    this.marked = { target: !lost, nearest: !this.blind && (!this.close || lost) };
+    this.paths.alone = !this.marked.nearest;
+    this.squad.set(play, { passer: play.passer, target: lost ? null : play.target, nearest: this.marked.nearest ? play.attackers.length + simulation.nearest : null }, this.tracks);
   }
 
   setZones(zones: Zone[]) {
@@ -147,7 +176,7 @@ export class FieldScene {
 
   private film(): Shot {
     if (!this.shot) {
-      this.shot = film(this.view, this.points, this.run, this.width / this.height, this.orbit);
+      this.shot = film(this.view, this.points, this.run, this.width / this.height, this.orbit, COVERED / this.height, this.close ? this.filmed!.simulation : null);
       this.changed = true;
     }
     return this.shot;
@@ -155,9 +184,9 @@ export class FieldScene {
 
   /** What depends on how large the play is in the picture: the size of the players, the weight of the lines, and what must be in view. */
   private arrange() {
-    const { play, simulation } = this;
-    if (!play || !simulation || !this.width) return;
-    this.points = pointsOf(this.view, play, simulation, this.tracks);
+    const { play, simulation, filmed } = this;
+    if (!play || !simulation || !filmed || !this.width) return;
+    this.points = pointsOf(this.view, play, filmed.simulation, filmed.tracks);
     this.shot = null;
     const { still, at } = this.film();
     const line = Math.max(0.17, 2.6 / this.pixels(still.distance));
@@ -205,7 +234,7 @@ export class FieldScene {
     });
   }
 
-  /** Draws the moment, after moving the camera on by so many seconds. True while the camera is still on its way. */
+  /** Draws the moment, after letting the camera and the lines come on by so many seconds. True while one of them is still on its way. */
   draw(time: number, seconds: number, eased: boolean): boolean {
     const { play, simulation } = this;
     if (!play || !simulation || !this.width) return false;
@@ -214,7 +243,7 @@ export class FieldScene {
     if (this.changed && this.drawn) this.glide.start(this.drawn, goal);
     if (!eased || !this.drawn) this.glide.stop();
     this.changed = false;
-    const moving = this.glide.step(seconds);
+    const [turning, coming] = [this.glide.step(seconds), this.paths.come(seconds, eased)];
     const pose = this.drawn = this.glide.from(goal);
 
     const { forward } = axes(pose.azimuth, pose.pitch);
@@ -232,7 +261,7 @@ export class FieldScene {
     this.paths.move(simulation, now);
     this.renderer.render(this.scene, this.camera);
     this.label(play, simulation, now, scale);
-    return moving;
+    return turning || coming;
   }
 
   private label(play: Play, simulation: Simulation, time: number, scale: number) {
@@ -249,10 +278,11 @@ export class FieldScene {
       tag.style.opacity = there.toFixed(2);
       if (there > 0) wanted.push({ tag, label });
     };
-    // A name gets to where it belongs on the way to the ball, and again once it is clear who runs behind whom.
+    // A name gets to where it belongs on the way to the ball, and again once it is clear who runs behind whom. In the game there is only one, over his head.
+    // Before the guess it would even tell on which side of him a defender is.
     const { arrival } = simulation;
     const [then, later] = this.below;
-    const atFeet = (who: "target" | "nearest") => mix(Number(then[who]) * smooth(arrival - 1, arrival - 0.35, time), Number(later[who]), smooth(arrival + 0.3, arrival + 1.1, time));
+    const atFeet = (who: "target" | "nearest") => (this.close ? 0 : mix(Number(then[who]) * smooth(arrival - 1, arrival - 0.35, time), Number(later[who]), smooth(arrival + 0.3, arrival + 1.1, time)));
     const name = (tag: HTMLElement, man: number, spot: Spot, share: number) => {
       const [x, y, head] = on(squad.heads[man]!);
       const [, ground, foot] = on(AT.set(spot.y, 0, -spot.x));
@@ -261,18 +291,21 @@ export class FieldScene {
       const below = share > 0.5;
       want(tag, Math.max(head, foot), { x, y: below ? top : top + height, width: tag.offsetWidth, height, below });
     };
-    name(tags.target, play.target, attackers[play.target]!, atFeet("target"));
-    name(tags.nearest, play.attackers.length + simulation.nearest, defenders[simulation.nearest]!, atFeet("nearest"));
+    if (this.marked.target) name(tags.target, play.target, attackers[play.target]!, atFeet("target"));
+    else tags.target.style.opacity = "0";
+    if (this.marked.nearest) name(tags.nearest, play.attackers.length + simulation.nearest, defenders[simulation.nearest]!, atFeet("nearest"));
+    else tags.nearest.style.opacity = "0";
     if (this.paths.measures(simulation, time)) {
       const [x, y, there] = on(AT.set(this.gapAt.y, 0, -this.gapAt.x));
       const [mx, my] = on(AT.set((this.meeting[0].y + this.meeting[1].y) / 2, 0, -(this.meeting[0].x + this.meeting[1].x) / 2));
       const w = tags.gap.offsetWidth;
       const h = tags.gap.offsetHeight;
       const long = Math.hypot(x - mx, y - my) || 1;
-      want(tags.gap, there, { x: x + ((x - mx) / long) * (w / 2 + 4), y: y + ((y - my) / long) * (h / 2 + 4) - h / 2, width: w, height: h, below: true });
+      // Under the buttons the line is as good as gone, and its label would be left on top of the men.
+      want(tags.gap, there * (1 - smooth(height - COVERED, height - COVERED / 2, y)), { x: x + ((x - mx) / long) * (w / 2 + 4), y: y + ((y - my) / long) * (h / 2 + 4) - h / 2, width: w, height: h, below: true });
     } else tags.gap.style.opacity = "0";
     name(tags.passer, play.passer, attackers[play.passer]!, 0);
-    placeLabels(wanted.map(({ label }) => label), { width, height }).forEach(({ left, top }, i) => {
+    placeLabels(wanted.map(({ label }) => label), { width, height: height - COVERED }).forEach(({ left, top }, i) => {
       const { style } = wanted[i]!.tag;
       style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
     });

@@ -1,6 +1,6 @@
 import model from "./data/model.json";
 import {
-  type Coverage, type Driver, HALF_WIDTH, MOST_SPACE, type Play, type Route, SIDES, type Side, type Situation, type ThrowSetup, type Zone,
+  type Coverage, COVERAGES, type Driver, HALF_WIDTH, MOST_SPACE, type Odds, type Play, type Route, SIDES, type Side, type Situation, type ThrowSetup, type Zone,
 } from "./types";
 
 /**
@@ -59,16 +59,52 @@ function features(setup: ThrowSetup, situation: Situation): Record<string, numbe
   };
 }
 
+const weigh = (by: Record<string, number>, values: Record<string, number>) => Object.entries(by).reduce((sum, [name, weight]) => sum + weight * (values[name] ?? 0), 0);
+
 /** What each group adds. All of them and the constant make the chance. */
 function parts(setup: ThrowSetup, situation: Situation): Record<Group, number> {
   const values = features(setup, situation);
-  return Object.fromEntries(GROUPS.map((group) =>
-    [group, Object.entries(weights(group)).reduce((sum, [name, weight]) => sum + weight * (values[name] ?? 0), 0)])) as Record<Group, number>;
+  return Object.fromEntries(GROUPS.map((group) => [group, weigh(weights(group), values)])) as Record<Group, number>;
 }
 const total = (added: Record<Group, number>) => GROUPS.reduce((sum, group) => sum + added[group], model.constant);
 
 /** From 0 to 1. */
 export const completionChance = (setup: ThrowSetup, situation: Situation): number => chanceOf(total(parts(setup, situation)));
+
+/** How the throw can end. How many of those that aren't caught are picked comes from a second regression on the same features. */
+export function odds(setup: ThrowSetup, situation: Situation): Odds {
+  const caught = completionChance(setup, situation);
+  const picked = (1 - caught) * chanceOf(model.picked.constant + weigh(model.picked.weights, features(setup, situation)));
+  return { caught, incomplete: 1 - caught - picked, picked };
+}
+
+/** The chance that the throw was picked, for someone who knows that it was caught or picked and that either is as common, as in the guessing game. */
+export function pickedOfHalf(setup: ThrowSetup, situation: Situation): number {
+  const { caught, picked } = odds(setup, situation);
+  const [a, b] = [caught / model.rates.caught, picked / model.rates.picked];
+  return b / (a + b);
+}
+
+/** Of a hundred real catches, how many were easier than one of this throw. */
+export const harderThan = (setup: ThrowSetup, situation: Situation): number => {
+  const chance = 100 * completionChance(setup, situation);
+  return Math.min(99, 100 - model.catches.filter((other) => other <= chance).length);
+};
+
+const DEPTHS = ["under 10 yd", "10 to 19 yd", "20+ yd"];
+/** What the passer's throws of about this depth came to in that regular season. */
+export function passerRecord({ passing }: Play, airYards: number): { depth: string; throws: number; caught: number; touchdowns: number; picked: number } {
+  const band = Number(airYards >= 10) + Number(airYards >= 20);
+  const [throws, caught, touchdowns, picked] = passing[band]!;
+  return { depth: DEPTHS[band]!, throws, caught, touchdowns, picked };
+}
+
+/** On how many of a hundred passes the defense played the coverage in that regular season, and all of the league. */
+export function coverageHabit({ season, defense }: Play, coverage: Coverage): { team: number; league: number } {
+  const shares = (model.coverages as Record<string, Record<string, number[]>>)[season]!;
+  const at = COVERAGES.indexOf(coverage);
+  return { team: shares[defense]![at]!, league: shares.NFL![at]! };
+}
 
 /** What moves the chance, each against the average throw with everything else as it is. The biggest comes first. */
 export function drivers(setup: ThrowSetup, situation: Situation): Driver[] {

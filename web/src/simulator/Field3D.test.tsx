@@ -1,20 +1,22 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
-import { type BufferAttribute, type Camera, Color, type InstancedMesh, type Mesh, type Object3D, Vector3 } from "three";
+import { type BufferAttribute, type Camera, Color, type InstancedMesh, Matrix4, type Mesh, type Object3D, Vector3 } from "three";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlayClock } from "./clock";
 import { Field3D, type Field3DProps } from "./Field3D";
-import { depthOf, fit, frameView, Glide, type Point, project, reach } from "./field3d/camera";
+import { depthOf, fit, frameView, Glide, type Point, type Pose, project, reach } from "./field3d/camera";
 import { bend, newPosture, pose, type Role } from "./field3d/footballer";
 import { type Label, placeLabels } from "./field3d/labels";
 import { chanceColor, ribbon, stripAt } from "./field3d/overlay";
-import { decalGeometry, lastName, mix, yardNumbers } from "./field3d/place";
+import { lastName } from "./field3d/names";
+import { decalGeometry, mix, yardNumbers } from "./field3d/place";
 import { FieldScene, type Tags } from "./field3d/scene";
-import { film, pointsOf, runOf } from "./field3d/shot";
+import { film, pointsOf, runOf, type Shot } from "./field3d/shot";
 import { follow } from "./field3d/squad";
+import { guessing } from "./guess";
 import { estimatedSeparation, loadPlays, SEASONS, zones } from "./model";
 import { simulate } from "./motion";
-import { PLAY } from "./testing";
+import { PLAY, turned } from "./testing";
 import type { Man, Play, Simulation, Spot, ThrowSetup, View } from "./types";
 
 // jsdom has no WebGL. This does the only sums of the renderer that the scene relies on.
@@ -51,7 +53,7 @@ describe("Field3D without WebGL", () => {
   it("says what is missing, and what the picture would show", () => {
     render(<StrictMode><Field3D {...props(new PlayClock())} /></StrictMode>);
     expect(screen.getByRole("img", { name: "Love throws to Williams." })).toBeTruthy();
-    expect(screen.getByText(/needs WebGL/).textContent).toContain("The numbers still work.");
+    expect(screen.getByText(/needs WebGL/).textContent).toContain("The rest still works.");
     expect(document.querySelector("canvas")).toBeNull();
   });
 
@@ -98,6 +100,28 @@ describe("the space around the target", () => {
     expect(document.body.textContent).not.toMatch(/ yd/);
     rerender(<Field3D {...props(new PlayClock())} play={play} simulation={simulate(play, { ...play.setup, airYards: 30 }, 2.4)} />);
     expect(screen.getByText("about 2 yd")).toBeTruthy();
+  });
+});
+
+describe("before the ball lands in the guessing game", () => {
+  it("the picture has no text about the defense", () => {
+    const clock = new PlayClock();
+    const { rerender } = render(<Field3D {...props(clock)} blind />);
+    const text = () => screen.getByRole("img").textContent;
+    const [passer, target, nearest] = [PLAY.attackers[PLAY.passer]!, PLAY.attackers[PLAY.target]!, PLAY.defenders[simulation.nearest]!].map(({ name }) => lastName(name));
+    expect(text()).toBe(`${passer}${target}`);
+    rerender(<Field3D {...props(clock)} />);
+    expect(text()).toBe(`${passer}${target}${nearest}about 2 yd`);
+  });
+
+  it("nor after it, unless one of them has the ball", () => {
+    const clock = new PlayClock();
+    const play = { ...PLAY, result: { ...PLAY.result, complete: false, intercepted: true, interceptor: simulation.nearest } };
+    const { rerender } = render(<Field3D {...props(clock)} close />);
+    const [passer, target, nearest] = [PLAY.attackers[PLAY.passer]!, PLAY.attackers[PLAY.target]!, PLAY.defenders[simulation.nearest]!].map(({ name }) => lastName(name));
+    expect(screen.getByRole("img").textContent).toBe(`${passer}${target}`);
+    rerender(<Field3D {...props(clock)} play={play} simulation={run(play)} close />);
+    expect(screen.getByRole("img").textContent).toBe(`${passer}${target}${nearest}`);
   });
 });
 
@@ -227,7 +251,10 @@ const LONG = "2024_11_MIN_TEN-2742";
 const OPENING = "2025_09_CHI_CIN-5069";
 const STOLEN = "2023_12_NO_ATL-3052";
 
-const camera = (play: Play, simulation: Simulation, view: View, frame: typeof LAPTOP, orbit = 0) => film(view, pointsOf(view, play, simulation, follow(simulation)), runOf(play, simulation), frame.width / frame.height, orbit);
+const camera = (play: Play, simulation: Simulation, view: View, frame: typeof LAPTOP, orbit = 0) =>
+  film(view, pointsOf(view, play, simulation, follow(simulation)), runOf(play, simulation), frame.width / frame.height, orbit);
+/** Whoever has the ball once it has come down. */
+const carrier = (play: Play, { at, nearest }: Simulation, time: number) => { const { attackers, defenders } = at(time); return play.result.intercepted ? defenders[nearest]! : attackers[play.target]!; };
 /** How far from the middle of the picture a man is, from head to feet. 1 is the edge. */
 const out = ({ x, y }: Spot, camera: Parameters<typeof project>[1], { width, height }: typeof LAPTOP) =>
   Math.max(...[0, 2.2].flatMap((up) => (project([y, up, -x], camera, width / height) ?? [9]).map(Math.abs)));
@@ -238,8 +265,8 @@ describe("the camera after the catch", () => {
     expect(some.length).toBeGreaterThan(50);
     for (const play of some) {
       const simulation = run(play);
-      const { arrival, end, nearest } = simulation;
-      const him = (time: number) => { const { attackers, defenders } = simulation.at(time); return play.result.intercepted ? defenders[nearest]! : attackers[play.target]!; };
+      const { arrival, end } = simulation;
+      const him = (time: number) => carrier(play, simulation, time);
       for (const view of VIEWS) for (const frame of [LAPTOP, PHONE]) {
         const shot = camera(play, simulation, view, frame);
         for (let k = 0; k <= 40; k++) { const time = mix(arrival, end, k / 40); expect(out(him(time), shot.at(time), frame), `${play.id} ${view} ${time}`).toBeLessThan(1); }
@@ -285,6 +312,35 @@ describe("the camera after the catch", () => {
     expect(out({ x, y }, still, LAPTOP)).toBeLessThan(1);
     const [before, after] = [still, at(simulation.end)].map((pose) => depthOf([y, 0, -x], pose));
     expect(after).toBeLessThan(before! * 0.65);
+  });
+
+  it("goes with the ball in the guessing game, wherever the play ends, and then with whoever has it", () => {
+    const some = all.filter((play, i) => (play.result.intercepted ? i % 15 === 0 : play.result.complete && i % 60 === 0) || [LONG, STOLEN].includes(play.id));
+    expect(some.length).toBeGreaterThan(30);
+    for (const play of some) {
+      const [one, two] = [play, turned(play)].map((play) => ({ play, ...guessing(play) })) as [ReturnType<typeof guessing> & { play: Play }, ReturnType<typeof guessing> & { play: Play }];
+      const { question, answer: { release, arrival, end } } = one;
+      for (const view of VIEWS) for (const frame of [LAPTOP, PHONE]) {
+        const name = `${play.id} ${view} ${frame.width}`;
+        const [{ still, at }, other] = [one, two].map(({ play, asked, question, answer }) => film(view, pointsOf(view, asked, question, follow(question)), runOf(play, answer), frame.width / frame.height, 0, 0, question)) as [Shot, Shot];
+        for (const time of [0, release / 2, release]) for (const [key, value] of Object.entries(still)) expect(at(time)[key as keyof Pose], name).toBeCloseTo(value, 9);
+        let before = still;
+        for (let time = release; time <= end; time += 0.05) {
+          const now = at(time);
+          // Until the ball is down it is only about the throw.
+          if (time <= Math.min(arrival, two.answer.arrival)) for (const [key, value] of Object.entries(other.at(time))) expect(now[key as keyof Pose], name).toBeCloseTo(value, 2);
+          else if (time >= arrival) expect(out(carrier(play, one.answer, time), now, frame), name).toBeLessThan(1);
+          // Steadily, and by no more than a tenth between two of these moments.
+          expect(now.distance, name).toBeLessThanOrEqual(before.distance);
+          expect(now.distance / before.distance, name).toBeGreaterThan(0.9);
+          before = now;
+        }
+        // After a long throw it is there when the ball is.
+        if (question.arrival - release > 1.6) expect(at(question.arrival).distance, name).toBeLessThanOrEqual(21);
+        expect(at(end).distance, name).toBeLessThanOrEqual(21);
+        expect(out(carrier(play, one.answer, end), at(end), frame), name).toBeLessThan(0.45);
+      }
+    }
   });
 
   it("copes with a changed play, which stops when the ball arrives", () => {
@@ -414,6 +470,125 @@ describe("the scene", () => {
     field.setLayers({ zones: true, paths: false });
     field.draw(changed.end, 0, false);
     expect([there(tags.gap), field["paths"]["gap"].visible]).toEqual([0, false]);
+  });
+
+  /** The guessing game up to the guess, as its page shows it. */
+  const ask = (play: Play) => {
+    const { asked, question, answer } = guessing(play);
+    // There was another one before.
+    field.setPlay(PLAY, simulation);
+    field.setGame(true, true);
+    field.setView("broadcast");
+    field.setPlay(asked, question);
+    field.setZones([]);
+    field.setLayers({ zones: false, paths: true });
+    field.draw(question.end, 0, true);
+    return { question, answer };
+  };
+  const lines = () => { const { ahead, done } = field["paths"]["routes"][1]!; return { shown: done.visible, strength: [ahead.material.opacity, done.material.opacity] }; };
+
+  it("tells nothing in the guessing game before the ball lands, and then only shows who has it", () => {
+    const some = all.filter(({ id, result }, i) => (result.intercepted ? i % 7 === 0 || id === STOLEN : result.complete && i % 90 === 0));
+    expect(some.filter(({ result }) => result.intercepted).length).toBeGreaterThan(9);
+    const at = new Matrix4();
+    const ringed = () => [1, 2].map((i) => { field["squad"]["rings"].getMatrixAt(i, at); return at.getMaxScaleOnAxis() > 0; });
+    /** How far his name is below the top of a man's head, in pixels. */
+    const below = (tag: HTMLElement, man: number) => Number(/, (.+)px/.exec(tag.style.transform)![1]) - ((1 - field["squad"].heads[man]!.clone().project(field["camera"]).y) / 2) * LAPTOP.height;
+    /** Where the camera is at each moment of the flight. */
+    const flight = (play: Play) => {
+      const { question, answer } = ask(play);
+      const first = view();
+      const unmarked = () => {
+        expect([tags.nearest, tags.gap].map(there), play.id).toEqual([0, 0]);
+        expect([lines().shown, ...ringed()], play.id).toEqual([false, true, false]);
+        // At his feet, the name would tell that someone is behind him.
+        expect(below(tags.target, play.target), play.id).toBeLessThan(0);
+      };
+      for (const time of [0, question.end / 2, question.end]) { field.draw(time, 0.1, true); expect(view(), play.id).toEqual(first); unmarked(); }
+
+      field.setPlay(play, answer);
+      field.setLayers({ zones: false, paths: false });
+      const seen: number[][] = [];
+      for (let time = answer.release; time < answer.arrival; time += 0.1) {
+        expect(field.draw(time, 0.1, true), play.id).toBe(false);
+        seen.push(view());
+        unmarked();
+        // Only the ball has a trail.
+        expect(field["paths"]["arc"].visible || field["paths"]["routes"].some(({ done }) => done.visible), play.id).toBe(false);
+      }
+      expect(seen[0], play.id).toEqual(first);
+
+      // Then his name is there, over his head, and nobody else's. Without a jump.
+      field.draw(answer.arrival, 0, true);
+      const before = view();
+      field.setGame(false, true);
+      field.setLayers({ zones: false, paths: true });
+      field.draw(answer.arrival, 0, true);
+      expect(view(), play.id).toEqual(before);
+      const taken = play.result.intercepted;
+      const [tag, man] = taken ? [tags.nearest, play.attackers.length + answer.nearest] : [tags.target, play.target];
+      expect([tags.target, tags.nearest, tags.gap].map((tag) => there(tag) > 0.9), play.id).toEqual([!taken, taken, false]);
+      expect([lines().shown, ...ringed()], play.id).toEqual([taken, !taken, taken]);
+      const over = below(tag, man);
+      expect(over, play.id).toBeLessThan(0);
+      field.draw(Math.min(answer.end, answer.arrival + 0.2), 0.2, true);
+      expect(Math.abs(below(tag, man) - over), play.id).toBeLessThan(8);
+      return seen;
+    };
+    for (const play of some) {
+      const [one, two] = [flight(play), flight(turned(play))];
+      for (let k = 0; k < Math.min(one.length, two.length); k++) one[k]!.forEach((value, i) => expect(value, play.id).toBeCloseTo(two[k]![i]!, 2));
+    }
+  });
+
+  it("doesn't leave the space around the target behind on the men when the camera goes on", () => {
+    let gone = 0;
+    for (const play of all.filter(({ result }, i) => result.complete && result.yards > 9 && i % 40 === 0)) for (const view of VIEWS) {
+      const simulation = run(play);
+      show(play, simulation, view);
+      for (let time = simulation.arrival; time <= simulation.end; time += 0.1) {
+        field.draw(time, 0.1, false);
+        if (there(tags.gap) < 0.05) { gone++; continue; }
+        const { x, y } = field["gapAt"];
+        const line = ((1 - new Vector3(y, 0, -x).project(field["camera"]).y) / 2) * LAPTOP.height;
+        expect(Math.abs(Number(/, (.+)px/.exec(tags.gap.style.transform)![1]) - line), `${play.id} ${time}`).toBeLessThan(45);
+      }
+    }
+    expect(gone).toBeGreaterThan(20);
+  });
+
+  it("lets the lines come within a moment, or at once without motion", () => {
+    for (const eased of [true, false]) {
+      const { answer } = ask(real(STOLEN));
+      const full = lines().strength;
+      field.setPlay(real(STOLEN), answer);
+      field.setLayers({ zones: false, paths: false });
+      field.draw(answer.release, 0.1, eased);
+      field.setGame(false, true);
+      field.setLayers({ zones: false, paths: true });
+      // Asks for more pictures until they are there, also when the play stands still.
+      const seen: number[] = [];
+      while (field.draw(answer.arrival, 0.05, eased) && seen.length < 99) { seen.push(lines().strength[1]!); expect(lines().shown).toBe(true); }
+      if (eased) { expect(seen.length).toBeGreaterThan(2); expect(seen.length).toBeLessThan(8); } else expect(seen).toEqual([]);
+      expect(seen).toEqual([...seen].sort((a, b) => a - b));
+      expect(lines().strength).toEqual(full);
+    }
+  });
+
+  it("is with another play at once, and on its way when only the throw is another one", () => {
+    show(real(OPENING), run(real(OPENING)));
+    field.draw(0, 0, true);
+    const play = real(LONG);
+    show(play, run(play));
+    expect(field.draw(0, 0, true)).toBe(false);
+    const before = view();
+    field.draw(0, 0.5, true);
+    expect(view()).toEqual(before);
+    show(play, run(play, { ...play.setup, airYards: 4 }));
+    expect(field.draw(0, 0, true)).toBe(true);
+    view().forEach((value, i) => expect(value).toBeCloseTo(before[i]!));
+    while (field.draw(0, 0.1, true));
+    expect(view()).not.toEqual(before);
   });
 
   it("writes three chances on the grass and no more", () => {

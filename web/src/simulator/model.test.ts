@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import checks from "./data/checks.json";
+import rounds from "./data/rounds.json";
 import {
-  ACCURACY, completionChance, COVERAGE_NAMES, depthRange, drivers, estimatedSeparation, fitSetup, isMan, loadPlays, realThrows, ROUTE_NAMES, SEASONS, similarPlays, zones,
+  ACCURACY, completionChance, COVERAGE_NAMES, coverageHabit, depthRange, drivers, estimatedSeparation, fitSetup, harderThan, isMan, loadPlays, odds, passerRecord, pickedOfHalf,
+  realThrows, ROUTE_NAMES, SEASONS, similarPlays, zones,
 } from "./model";
 import { PLAY } from "./testing";
 import { COVERAGES, HALF_WIDTH, type Man, type Play, ROUTES, SIDES, type Situation, type ThrowSetup } from "./types";
@@ -57,6 +59,45 @@ describe("the chance", () => {
   });
 });
 
+describe("the odds", () => {
+  const at = (setup: Partial<ThrowSetup>) => change({ coverage: "COVER_3", rushers: 4, pressure: false, timeToThrow: 2.6, ...setup });
+
+  it("are the same as in the script that fitted them, and leave nothing over", () => {
+    for (const { setup, situation, chance: known, picked: stolen } of checks) {
+      const { caught, incomplete, picked } = odds(setup as ThrowSetup, situation);
+      expect(caught, JSON.stringify(setup)).toBeCloseTo(known, 5);
+      expect(picked, JSON.stringify(setup)).toBeCloseTo(stolen, 5);
+      expect(caught + incomplete + picked).toBeCloseTo(1, 10);
+      expect(Math.min(caught, incomplete, picked)).toBeGreaterThan(0);
+    }
+  });
+
+  it("make a pick likelier the deeper the throw, under pressure and against zone", () => {
+    const picked = (setup: Partial<ThrowSetup>) => odds(at(setup), PLAIN).picked;
+    expect(picked({ route: "POST", airYards: 25 })).toBeGreaterThan(2 * picked({ route: "SLANT", airYards: 5 }));
+    for (const route of ["IN/DIG", "POST", "GO"] as const) {
+      expect(picked({ route, airYards: 20, pressure: true }), route).toBeGreaterThan(picked({ route, airYards: 20 }));
+      expect(picked({ route, airYards: 20, coverage: "COVER_1" }), route).toBeLessThan(picked({ route, airYards: 20 }));
+    }
+  });
+
+  it("say what was picked if half of all throws are", () => {
+    const [short, deep] = [at({ route: "SCREEN", airYards: -4 }), at({ route: "GO", airYards: 40, pressure: true })];
+    expect(pickedOfHalf(short, PLAIN)).toBeLessThan(0.25);
+    expect(pickedOfHalf(deep, PLAIN)).toBeGreaterThan(0.85);
+    // Most deep throws aren't picked in real games. Here only those count that somebody held on to.
+    expect(odds(deep, PLAIN).picked).toBeLessThan(0.1);
+  });
+
+  it("say how hard a catch was", () => {
+    expect(harderThan(at({ route: "SCREEN", airYards: -4 }), PLAIN)).toBeLessThan(20);
+    expect(harderThan(at({ route: "GO", airYards: 40, pressure: true }), PLAIN)).toBe(99);
+    const easiestFirst = PLAYS.toSorted((a, b) => completionChance(b.setup, b.situation) - completionChance(a.setup, a.situation)).map((play) => harderThan(play.setup, play.situation));
+    expect(easiestFirst).toEqual(easiestFirst.toSorted((a, b) => a - b));
+    expect(easiestFirst.every((hundredth) => whole(hundredth) && hundredth >= 0 && hundredth <= 99)).toBe(true);
+  });
+});
+
 describe("the drivers", () => {
   it("put the biggest first", () => {
     for (const { setup, situation } of PLAYS.slice(0, 200)) {
@@ -86,7 +127,7 @@ function by<T>(all: T[], key: (one: T) => string): Map<string, T[]> {
 }
 const whole = (value: number) => Number.isInteger(value);
 function problems(play: Play): string[] {
-  const { setup, situation, result, receiver } = play;
+  const { setup, situation, result, passing, receiver } = play;
   const [passer, target] = [play.attackers[play.passer], play.attackers[play.target]];
   const real = ({ name, pos, number }: Man) => name.length > 3 && /^[A-Z]{1,3}$/.test(pos) && (number === null || (whole(number) && number >= 0 && number < 100));
   const rules: [string, boolean][] = [
@@ -104,6 +145,8 @@ function problems(play: Play): string[] {
     ["situation", situation.down >= 1 && situation.down <= 4 && situation.toGo >= 1 && situation.toGo <= situation.yardsToEndZone && situation.yardsToEndZone < 100],
     ["result", whole(result.yards) && result.yards <= situation.yardsToEndZone && Math.abs(result.swing) <= 100 && !(result.complete && result.intercepted)],
     ["nothing gained if incomplete", result.complete || (result.yards === 0 && !result.touchdown)],
+    ["chance to win", [result.before, result.before + result.swing].every((percent) => percent > -0.1 && percent < 100.1)],
+    ["passing", passing.length === 3 && passing.every(([throws, caught, touchdowns, picked]) => caught + picked <= throws && touchdowns <= caught)],
     ["interceptor", result.intercepted ? !!play.defenders[result.interceptor ?? -1] : result.interceptor === null && !result.returned],
     ["touchdown", !result.touchdown || result.yards === situation.yardsToEndZone],
     ["receiver", !receiver || (receiver.separation > 1 && receiver.separation < 7 && receiver.airYards > -8 && receiver.airYards < 30 && receiver.manShare >= 0 && receiver.manShare <= 1)],
@@ -129,6 +172,15 @@ describe("the plays", () => {
     expect(new Set(PLAYS.map((play) => play.id)).size).toBe(PLAYS.length);
   });
 
+  it("count in the passer's season, if they are from it", () => {
+    const missing = PLAYS.filter((play) => {
+      const season = passerRecord(play, play.setup.airYards);
+      const counted = season.throws > 0 && season.caught >= Number(play.result.complete) && season.touchdowns >= Number(play.result.touchdown) && season.picked >= Number(play.result.intercepted);
+      return play.week <= 18 && !counted;
+    });
+    expect(missing.map((play) => play.id)).toEqual([]);
+  });
+
   it("show their true setup when nothing is changed", () => {
     for (const { setup, situation } of PLAYS) expect(fitSetup(setup, situation)).toEqual(setup);
   });
@@ -136,6 +188,24 @@ describe("the plays", () => {
   it("have a name for every route and coverage", () => {
     for (const route of ROUTES) expect(ROUTE_NAMES[route]).toMatch(/^[A-Z][a-z ]+$/);
     for (const coverage of COVERAGES) expect(COVERAGE_NAMES[coverage]).toMatch(isMan(coverage) ? /^Cover \d man$/ : /^Cover \d zone$/);
+  });
+});
+
+describe("the numbers beside the settings", () => {
+  it("are the passer's at the depth of the throw", () => {
+    expect(passerRecord(PLAY, 9)).toEqual({ depth: "under 10 yd", throws: 270, caught: 203, touchdowns: 14, picked: 2 });
+    expect(passerRecord(PLAY, 10)).toMatchObject({ depth: "10 to 19 yd", throws: 106 });
+    expect(passerRecord(PLAY, 19)).toMatchObject({ depth: "10 to 19 yd", throws: 106 });
+    expect(passerRecord(PLAY, 20)).toMatchObject({ depth: "20+ yd", throws: 62 });
+  });
+
+  it("compare every defense with the league, coverage by coverage", () => {
+    for (const play of PLAYS) {
+      const habits = COVERAGES.map((coverage) => coverageHabit(play, coverage));
+      // Rounded, so they add up to about a hundred.
+      for (const who of ["team", "league"] as const) expect(Math.abs(habits.reduce((sum, habit) => sum + habit[who], 0) - 100), play.id).toBeLessThanOrEqual(4);
+      expect(coverageHabit(play, play.setup.coverage).league).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -234,6 +304,77 @@ describe("a changed setup", () => {
   });
 });
 
+describe("the rounds of the guessing game", () => {
+  const all = new Map(PLAYS.map((play) => [play.id, play]));
+  const dealt = rounds.map((ids) => ids.map((id) => all.get(id)!));
+  const stolen = (play: Play) => Number(play.result.intercepted);
+  const said = (play: Play) => pickedOfHalf(play.setup, play.situation);
+  const right = (play: Play) => Number(said(play) >= 0.5 === play.result.intercepted);
+  const mean = (plays: Play[], value: (play: Play) => number) => plays.reduce((sum, play) => sum + value(play), 0) / plays.length;
+
+  it("have five plays of one season, twenty for each in turns, and none twice", () => {
+    expect(rounds).toHaveLength(20 * SEASONS.length);
+    rounds.forEach((ids, i) => {
+      expect(ids).toHaveLength(5);
+      for (const id of ids) expect(all.get(id)?.season, id).toBe(SEASONS[i % SEASONS.length]);
+    });
+    expect(new Set(rounds.flat()).size).toBe(5 * rounds.length);
+  });
+
+  it("only ask about throws that were caught or picked, and that take neither too short nor too long", () => {
+    for (const { id, result, setup } of dealt.flat()) {
+      expect(result.complete !== result.intercepted, id).toBe(true);
+      expect(setup.timeToThrow, id).toBeGreaterThanOrEqual(1.2);
+      expect(setup.timeToThrow, id).toBeLessThanOrEqual(4.6);
+    }
+  });
+
+  it("mix games, passers, depths and answers, and start with an easy one", () => {
+    dealt.forEach((round, i) => {
+      const name = `round ${i + 1}`;
+      expect(new Set(round.map((play) => play.id.split("-")[0])).size, name).toBe(5);
+      expect(new Set(round.map((play) => play.attackers[play.passer]!.name)).size, name).toBe(5);
+      expect(Math.max(...round.map((play) => play.setup.airYards)), name).toBeGreaterThanOrEqual(15);
+      expect([1, 2, 3, 4], name).toContain(round.filter(stolen).length);
+      expect(Math.abs(stolen(round[0]!) - said(round[0]!)), name).toBeLessThanOrEqual(1 / 3);
+    });
+  });
+
+  it("are picked half of the time, and as often as the odds say", () => {
+    const plays = dealt.flat();
+    for (const own of by(plays, (play) => String(play.season)).values()) expect(mean(own, stolen)).toBe(0.5);
+    const fifths = by(plays, (play) => String(Math.min(4, Math.floor(5 * said(play)))));
+    expect(fifths.size).toBe(5);
+    for (const [fifth, own] of fifths) expect(Math.abs(mean(own, stolen) - mean(own, said)), `fifth ${fifth}`).toBeLessThan(0.1);
+    // So it pays to go by them, but not always.
+    expect(mean(plays, right)).toBeGreaterThan(0.63);
+    expect(mean(plays, right)).toBeLessThan(0.72);
+  });
+
+  it("are kind to those who are new: in the first ones the long throws are mostly picked and the others caught, and the computer can be beaten", () => {
+    dealt.slice(0, SEASONS.length).forEach((round, i) => {
+      const name = `round ${i + 1}`;
+      expect([2, 3], name).toContain(round.filter(stolen).length);
+      expect(mean(round, right), name).toBe(0.8);
+      expect(mean(round, (play) => Number(play.setup.airYards >= 10 === Boolean(stolen(play)))), name).toBeGreaterThanOrEqual(0.8);
+      expect(round[0]!.setup.airYards, name).toBeGreaterThanOrEqual(15);
+    });
+    // The very first play is one to remember.
+    const { touchdown, returned } = dealt[0]![0]!.result;
+    expect(touchdown || returned).toBe(true);
+  });
+
+  it("have no clue that gives the answer away", () => {
+    const clues: ((play: Play) => unknown)[] = [
+      (play) => play.situation.down, (play) => Math.min(3, Math.floor(play.setup.airYards / 10)), (play) => Math.sign(play.score[0] - play.score[1]),
+      (play) => play.quarter >= 4, (play) => play.setup.pressure, (play) => isMan(play.setup.coverage),
+    ];
+    for (const clue of clues) for (const [seen, own] of by(dealt.flat(), (play) => String(clue(play)))) {
+      if (own.length >= 20) expect(Math.abs(mean(own, stolen) - mean(own, said)), `${clue}: ${seen}`).toBeLessThan(0.15);
+    }
+  });
+});
+
 it("says how well it did on seasons it had not seen", () => {
   expect(ACCURACY.throws).toBeGreaterThan(50_000);
   expect(ACCURACY.widest).toBeLessThan(3);
@@ -242,4 +383,9 @@ it("says how well it did on seasons it had not seen", () => {
     expect(season.logLoss).toBeLessThan(season.nflverse);
     expect(season.nflverse).toBeLessThan(season.plain);
   }
+  const { picked } = ACCURACY;
+  expect(picked.seasons.map((one) => one.season).toSorted()).toEqual(SEASONS.toSorted());
+  for (const one of picked.seasons) expect(one.logLoss).toBeLessThan(0.95 * one.plain);
+  expect(picked.ranked).toBeGreaterThan(0.7);
+  expect(picked.widest).toBeLessThan(1);
 });

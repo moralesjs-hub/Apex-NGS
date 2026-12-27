@@ -1,52 +1,47 @@
-import { Component, type CSSProperties, type ReactNode, type RefObject, lazy, Suspense, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Component, type ReactNode, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import { PlayClock, useClockPlaying } from "../simulator/clock";
+import { PlayClock } from "../simulator/clock";
 import {
-  ACCURACY, completionChance, COVERAGE_NAMES, depthRange, drivers, estimatedSeparation, fitSetup, loadPlays, realThrows, ROUTE_NAMES, SEASONS, similarPlays, zones,
+  ACCURACY, completionChance, COVERAGE_NAMES, coverageHabit, depthRange, drivers, estimatedSeparation, fitSetup, harderThan, loadPlays, odds, passerRecord, realThrows, ROUTE_NAMES, SEASONS,
+  similarPlays, zones,
 } from "../simulator/model";
+import { type Mode, type ModeLinks, Modes, type ModesProps } from "../simulator/Modes";
 import { simulate } from "../simulator/motion";
-import { COVERAGES, type Driver, type Layers, type Play, ROUTES, SIDES, type Simulation, spaceText, type ThrowSetup, type View } from "../simulator/types";
-import { COVERAGE_HINTS, ROUTE_HINTS } from "../simulator/words";
+import { OddsBar } from "../simulator/OddsBar";
+import { Icon, Stage } from "../simulator/Stage";
+import { type Coverage, COVERAGES, type Driver, type Play, ROUTES, SIDES, type Simulation, spaceText, type ThrowSetup } from "../simulator/types";
+import { capital, count, COVERAGE_HINTS, gameText, HARD, oddsText, ROUTE_HINTS, winningText } from "../simulator/words";
 import { useAddressNow, useUrlState } from "../state";
 import { Message } from "../ui/Message";
+import { CaughtOrPicked, useGame } from "./CaughtOrPicked";
 import css from "./Simulator.module.css";
 
 /** Asking again for a file that didn't load can get the same answer from the browser's memory, and after an update of the site the file is gone. */
 const reload = () => window.location.reload();
 
-/** The 3D library is large, so the chance and the controls don't wait for it. */
-const Field3D = lazy(async () => {
-  try {
-    return { default: (await import("../simulator/Field3D")).Field3D };
-  } catch {
-    return { default: () => <Message title="The field didn't load" onRetry={reload}>The chance and the controls still work.</Message> };
-  }
-});
+/** Milliseconds. The arrow keys open every play that a list passes on the way to another. Back returns to the one before them all. */
+const PASSING = 1000;
 
 type Changes = Partial<ThrowSetup>;
 
 const RUSHERS = [3, 4, 5, 6, 7];
-const VIEWS: View[] = ["broadcast", "sideline", "above"];
 const DOWNS = ["", "1st", "2nd", "3rd", "4th"];
-const PLAYOFFS: Record<number, string> = { 19: "wild card round", 20: "divisional round", 21: "conference championship", 22: "Super Bowl" };
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const surname = (name: string) => name.slice(name.indexOf(" ") + 1);
-const count = (value: number, word: string) => `${value} ${word}${value === 1 ? "" : "s"}`;
 const signed = (value: number) => (value > 0 ? `+${value}` : value < 0 ? `−${-value}` : "0");
 const stillPreferred = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* What a play is called. */
 const between = (play: Play) => `${surname(play.attackers[play.passer]!.name)} to ${surname(play.attackers[play.target]!.name)}`;
-const round = ({ week }: Play) => PLAYOFFS[week] ?? `week ${week}`;
-const rival = ({ week, home, offense, defense }: Play) => `${home === offense || week === 22 ? "vs" : "at"} ${defense}`;
 const routeText = ({ setup: { airYards, route } }: Play) => `${airYards > 0 ? `${airYards} yd ` : ""}${ROUTE_NAMES[route].toLowerCase()}`;
-export function resultText({ result, defenders }: Play): string {
+export function resultText({ result, defenders, setup }: Play): string {
   if (result.intercepted) return `intercepted${result.interceptor === null ? "" : ` by ${defenders[result.interceptor]!.name}`}${result.returned ? ", returned for a touchdown" : ""}`;
   if (!result.complete) return "incomplete";
-  const gain = result.yards === 0 ? "no gain" : result.yards < 0 ? `lost ${count(-result.yards, "yard")}` : count(result.yards, "yard");
-  return `caught, ${gain}${result.touchdown ? ", touchdown" : ""}`;
+  const { yards, touchdown } = result;
+  const ran = yards - setup.airYards;
+  const gain = yards === 0 ? "no gain" : yards < 0 ? `lost ${count(-yards, "yard")}` : `${count(yards, "yard")}${ran > 0 && setup.airYards !== 0 ? `, ${ran} after the catch` : ""}`;
+  return `caught, ${gain}${touchdown ? ", touchdown" : ""}`;
 }
 const shortResult = ({ result }: Play) => (result.touchdown ? "touchdown" : result.complete ? "caught" : result.intercepted ? "intercepted" : "incomplete");
 function momentText({ quarter, clock, score, offense, defense, situation: { down, toGo, yardsToEndZone } }: Play): string {
@@ -54,9 +49,6 @@ function momentText({ quarter, clock, score, offense, defense, situation: { down
   const time = `${clock.replace(/^0(?=\d:)/, "")} left in ${quarter > 4 ? "overtime" : `the ${DOWNS[quarter]} quarter`}`;
   return `${DOWNS[down]} and ${toGo >= yardsToEndZone ? "goal" : toGo} at ${spot}, ${time}, score ${offense} ${score[0]}, ${defense} ${score[1]}`;
 }
-const depthText = (yards: number) => (yards < 0 ? `${-yards} yd behind the line` : yards === 0 ? "at the line" : `${yards} yd`);
-/** The data counts a throw into the end zone as one to the goal line, so that depth stands for all of it. */
-const inEndZone = (setup: ThrowSetup, play: Play) => setup.airYards >= play.situation.yardsToEndZone;
 
 /** The play to open on: the completed deep throw that did the most for the offense's chance to win. */
 export function opening(plays: Play[], team?: string): Play | undefined {
@@ -178,7 +170,29 @@ function useChanges(play: Play | undefined) {
   return { changes: draft && draft.id === play?.id ? draft.changes : linked, change, flush };
 }
 
+const OWN = ["play", ...Object.values(KEYS), "round"];
+
+/** Two parts on one page: change a real play, or guess how one ended. The address says which, and going from one to the other loses nothing. */
 export function Simulator() {
+  const { get } = useUrlState();
+  const now: Mode = get("round") === null ? "change" : "guess";
+  const game = useGame();
+  const address = Object.fromEntries(OWN.flatMap((key) => (get(key) === null ? [] : [[key, get(key)!]])));
+  const [links, setLinks] = useState<ModeLinks>({ change: {}, guess: { round: String(game.next) } });
+  if (JSON.stringify(address) !== JSON.stringify(links[now])) setLinks({ ...links, [now]: address });
+
+  const title = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(now);
+  useEffect(() => {
+    // The link that led here went away with the other part. Whoever was on it goes on from the top.
+    if (shown.current !== now && document.activeElement === document.body) title.current!.focus({ preventScroll: true });
+    shown.current = now;
+  }, [now]);
+  const modes = { now, links, title };
+  return now === "guess" ? <CaughtOrPicked game={game} modes={modes} /> : <ChangePlay modes={modes} />;
+}
+
+function ChangePlay({ modes }: { modes: ModesProps }) {
   const { get, set } = useUrlState();
   const asked = get("play");
   /** A season picked here, until its plays are in and one of them is open. */
@@ -194,9 +208,13 @@ export function Simulator() {
   const [shown, setShown] = useState<{ play: Play; plays: Play[]; changes: Changes }>();
   if (play && plays && (play !== shown?.play || changes !== shown.changes)) setShown({ play, plays, changes });
 
-  const open = useCallback((next: Play) => {
+  const last = useRef({ list: "", at: 0 });
+  const open = useCallback((next: Play, list = "") => {
     flush(); // So Back returns to the play as it was left.
-    set({ play: next.id, ...NO_CHANGES }, { push: true });
+    const now = performance.now();
+    const passing = list !== "" && list === last.current.list && now - last.current.at < PASSING;
+    last.current = { list, at: now };
+    set({ play: next.id, ...NO_CHANGES }, { push: !passing });
   }, [flush, set]);
   useEffect(() => {
     if (moving && play) open(play);
@@ -204,33 +222,14 @@ export function Simulator() {
   }, [moving, play]);
 
   const team = moving?.team ?? play?.offense ?? shown?.play.offense ?? "";
-  const listed = plays ?? [];
-  const surprise = () => {
-    const others = listed.filter((p) => p !== play);
-    if (others.length) open(others[Math.floor(Math.random() * others.length)]!);
-  };
-
   return (
     <>
-      <header>
-        <h1>Play simulator</h1>
-        <p className={`lede ${css.lede}`}>
-          Pick a real pass, then change the throw or the defense and watch the chance move. Who played, the call and the result are real. Where everyone lines up and runs is simulated.
-        </p>
-      </header>
-      <div className={css.pick} role="group" aria-label="Pick a play">
-        <select
-          className="input" aria-label="Season" value={season}
-          onChange={(e) => setMoving(asked?.startsWith(`${e.target.value}_`) ? null : { season: Number(e.target.value), team, from: asked })}
-        >
-          {SEASONS.map((year) => <option key={year}>{year}</option>)}
-        </select>
-        <select className="input" aria-label="Team" value={team} disabled={!plays} onChange={(e) => open(opening(listed, e.target.value)!)}>
-          {(plays ? [...new Set(plays.map((p) => p.offense))].sort() : [team]).map((code) => <option key={code}>{code}</option>)}
-        </select>
-        <PlaySelect plays={listed} team={team} play={play} onPick={open} />
-        <button type="button" className="button" disabled={!plays} onClick={surprise}>Surprise me</button>
-      </div>
+      <Modes {...modes}>
+        <Picker
+          season={season} team={team} plays={plays} play={play} onOpen={open}
+          onSeason={(year) => setMoving(asked?.startsWith(`${year}_`) ? null : { season: year, team, from: asked })}
+        />
+      </Modes>
       {asked && plays && !moving && !found && play && <p className="muted">The play in the link isn't here, so this is another one.</p>}
       {plays === null ? (
         <Message title={`The ${season} plays didn't load`} onRetry={reload}>Check your connection, or pick another season.</Message>
@@ -245,17 +244,50 @@ export function Simulator() {
   );
 }
 
-function PlaySelect({ plays, team, play, onPick }: { plays: Play[]; team: string; play: Play | undefined; onPick: (play: Play) => void }) {
-  const own = useMemo(() => plays.filter((p) => p.offense === team).sort((a, b) => a.week - b.week), [plays, team]);
+interface PickerProps {
+  season: number; team: string; /** Undefined while they load, null if they didn't. */ plays: Play[] | null | undefined; play: Play | undefined;
+  onSeason: (season: number) => void; onOpen: (play: Play, /** Where it was picked. */ list?: string) => void;
+}
+
+/** Which play to look at. On a phone the lists are behind a button that says which one it is. */
+function Picker({ season, team, plays, play, onSeason, onOpen }: PickerProps) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const listed = plays ?? [];
+  const own = useMemo(() => (plays ?? []).filter((p) => p.offense === team).sort((a, b) => a.week - b.week), [plays, team]);
+  const surprise = () => {
+    const others = listed.filter((p) => p !== play);
+    if (others.length) onOpen(others[Math.floor(Math.random() * others.length)]!);
+  };
   return (
-    <select
-      className={`input ${css.play}`} aria-label="Play" value={play?.id ?? ""} disabled={!play}
-      onChange={(e) => onPick(own.find((p) => p.id === e.target.value)!)}
-    >
-      {play
-        ? own.map((p) => <option key={p.id} value={p.id}>{between(p)}, {routeText(p)}, {round(p)} {rival(p)}, {shortResult(p)}</option>)
-        : <option value="">Loading plays</option>}
-    </select>
+    <div className={css.pick} role="group" aria-label="Pick a play">
+      <button type="button" ref={button} className={`button ${css.picked}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <span>{play ? <>{between(play)}<small>{capital(routeText(play))}, {shortResult(play)}, {gameText(play)}</small></> : plays === undefined ? "Loading plays" : "Pick a play"}</span>
+        <Icon name="Down" size={14} />
+      </button>
+      <div id={id} className={css.lists} data-open={open || undefined}>
+        <select className="input" aria-label="Season" value={season} onChange={(e) => onSeason(Number(e.target.value))}>
+          {SEASONS.map((year) => <option key={year}>{year}</option>)}
+        </select>
+        <select className="input" aria-label="Team" value={team} disabled={!plays} onChange={(e) => onOpen(opening(listed, e.target.value)!, "team")}>
+          {(plays ? [...new Set(plays.map((p) => p.offense))].sort() : [team]).map((code) => <option key={code} value={code}>{code || "Team"}</option>)}
+        </select>
+        <select
+          className="input" aria-label="Play" value={play?.id ?? ""} disabled={!play}
+          onChange={(e) => {
+            onOpen(own.find((p) => p.id === e.target.value)!, "play");
+            // This list goes away with the others, so the focus moves to what brings it back.
+            if (open) { setOpen(false); button.current!.focus({ preventScroll: true }); }
+          }}
+        >
+          {play
+            ? own.map((p) => <option key={p.id} value={p.id}>{between(p)}, {routeText(p)}, {gameText(p)}, {shortResult(p)}</option>)
+            : <option value="">{plays === undefined ? "Loading plays" : "No plays"}</option>}
+        </select>
+      </div>
+      <button type="button" className="button" disabled={!plays} onClick={surprise}>Surprise me</button>
+    </div>
   );
 }
 
@@ -286,8 +318,9 @@ function Board({ play, plays, changes, busy, onChange, onOpen }: BoardProps) {
   const similar = useMemo(() => similarPlays(scene.play, scene.setup, scene.plays, 3), [scene]);
 
   const [clock] = useState(() => new PlayClock());
-  const [view, setView] = useState<View>("broadcast");
-  const [layers, setLayers] = useState<Layers>({ zones: true, paths: true });
+  const [areas, setAreas] = useState(false);
+  const layers = useMemo(() => ({ zones: areas, paths: true }), [areas]);
+  const top = useRef<HTMLDivElement>(null);
   const watch = useRef<HTMLElement>(null);
   const fromBelow = useRef(false);
   const again = useRef(false);
@@ -304,19 +337,16 @@ function Board({ play, plays, changes, busy, onChange, onOpen }: BoardProps) {
     if (again.current) clock.play();
     again.current = false;
   }, [clock, simulation]);
-  /** Whoever can't see the page move is taken along. */
-  const goToField = () => {
-    watch.current?.focus({ preventScroll: true });
-    watch.current?.scrollIntoView?.({ block: "start", behavior: stillPreferred() ? "auto" : "smooth" });
-  };
-  const run = () => {
+  useLayoutEffect(() => {
     stopped.current = false;
     clock.seek(0);
-    clock.play();
-  };
-  useLayoutEffect(() => {
-    if (stillPreferred()) clock.seek(0); else run();
-    if (fromBelow.current) goToField();
+    if (!stillPreferred()) clock.play();
+    if (fromBelow.current) {
+      // Whoever can't see the page move is taken along.
+      watch.current?.focus({ preventScroll: true });
+      // Not to the field itself: on a phone it sticks to where the settings end.
+      top.current?.scrollIntoView?.({ block: "start", behavior: stillPreferred() ? "auto" : "smooth" });
+    }
     fromBelow.current = false;
     return () => clock.pause();
   }, [clock, scene.play]);
@@ -329,39 +359,22 @@ function Board({ play, plays, changes, busy, onChange, onOpen }: BoardProps) {
 
   return (
     <div className={css.board} aria-busy={busy} inert={busy}>
-      <div className={css.stage}>
-        <section className={css.watch} aria-label={`${between(play)}, simulated`} ref={watch} tabIndex={-1}>
-          <div className={css.field}>
-            <Suspense fallback={<div className={css.waiting}><Message title="Loading the field" busy /></div>}>
-              <Field3D
-                play={scene.play} simulation={simulation} clock={clock} zones={patches} layers={layers} view={view}
-                summary={fieldSummary(scene.play, scene.setup, scene.separation)}
-              />
-            </Suspense>
-          </div>
-          <Timeline clock={clock} simulation={simulation} stopped={stopped} />
-          <div className={css.look}>
-            <Choice label="Camera" options={VIEWS} value={view} onChange={setView} />
-            <Switch label="Paths" on={layers.paths} onChange={(paths) => setLayers({ ...layers, paths })} />
-            <Switch label="Chance by area" on={layers.zones} onChange={(on) => setLayers({ ...layers, zones: on })} />
-          </div>
-          <div className={css.story}>
-            <p><strong>What really happened: {resultText(play)}.</strong></p>
-            <p className="muted">{capital(round(play))} {rival(play)}. {momentText(play)}.</p>
-            <p className={`muted ${css.unknown}`} data-hidden={!isChanged || undefined}>Nobody can know how the changed play would have ended.</p>
-          </div>
-        </section>
-
-        <div className={`panel ${css.side}`}>
-          <Chance chance={percent(setup, play)} real={isChanged ? percent(play.setup, play) : null} onWatch={() => { goToField(); run(); }}>
-            <p>{realText(setup, play)}</p>
-            <p>Estimated separation when the ball arrives: {spaceText(now.separation)}</p>
-          </Chance>
-          <Controls play={play} setup={setup} changes={changes} isChanged={isChanged} onChange={change} />
-          <Drivers list={drivers(setup, play.situation).slice(0, 4)} />
+      <div className={css.main} ref={top}>
+        <div className={css.left}>
+          <section className={css.watch} aria-label={`${between(play)}, simulated`} ref={watch} tabIndex={-1}>
+            <Stage
+              play={scene.play} simulation={simulation} clock={clock} zones={patches} layers={layers} summary={fieldSummary(scene.play, scene.setup, scene.separation)}
+              note={isChanged ? "Changed play, ending unknown" : "Real play, simulated movement"} onStop={(stop) => { stopped.current = stop; }}
+            />
+          </section>
+          <Story play={play} />
+        </div>
+        <div className={css.right}>
+          <Numbers play={play} setup={setup} isChanged={isChanged} onReset={() => change({}, true)} />
+          <Settings play={play} setup={setup} changes={changes} onChange={change} />
+          <Why play={play} setup={setup} areas={areas} onAreas={setAreas} />
         </div>
       </div>
-
       {similar.length > 0 && <Similar plays={similar} onOpen={(next) => { fromBelow.current = true; onOpen(next); }} />}
       <About />
     </div>
@@ -371,85 +384,31 @@ function Board({ play, plays, changes, busy, onChange, onOpen }: BoardProps) {
 const percent = (setup: ThrowSetup, play: Play) => Math.round(completionChance(setup, play.situation) * 100);
 
 function fieldSummary(play: Play, setup: ThrowSetup, separation: number): string {
-  const { airYards, side, coverage, rushers } = setup;
-  const where = inEndZone(setup, play) ? "into the end zone" : airYards < 0 ? `${count(-airYards, "yard")} behind the line` : airYards === 0 ? "at the line of scrimmage" : `${count(airYards, "yard")} downfield`;
-  return `Simulated play on a football field. ${play.attackers[play.passer]!.name} throws to ${play.attackers[play.target]!.name}, ${where}, ${side === "middle" ? "in" : "on"} the ${side}, ` +
+  const { side, coverage, rushers } = setup;
+  return `Simulated play on a football field. ${play.attackers[play.passer]!.name} throws to ${play.attackers[play.target]!.name}, ${whereText(setup, play)}, ${side === "middle" ? "in" : "on"} the ${side}, ` +
     `against ${COVERAGE_NAMES[coverage]} with ${rushers} pass rushers. The nearest defender is ${spaceText(separation)} away when the ball arrives. The chance of a completion is ${percent(setup, play)}%.`;
 }
 
-function realText(setup: ThrowSetup, play: Play): string {
-  const real = realThrows(setup, play.situation);
-  if (!real) return "Too few real throws like this to compare with";
-  return `Real throws like this: ${real.throws.toLocaleString("en-US")}, ${Math.round((real.completed / real.throws) * 100)}% complete, ${count(Math.round(real.gain), "yard")} a catch`;
-}
-
-const STEP = 0.05;
-const ICONS = {
-  Play: "M7 3.5v17L21 12z",
-  Pause: "M6 4h4.5v16H6zM13.5 4H18v16h-4.5z",
-  "Play again": "M12 5V1L6.5 6 12 11V7.4a5.6 5.6 0 1 1-5.6 5.6H4a8 8 0 1 0 8-8z",
-};
-
-const Icon = ({ name, size }: { name: keyof typeof ICONS; size: number }) => <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"><path d={ICONS[name]} /></svg>;
-
-function Timeline({ clock, simulation, stopped }: { clock: PlayClock; simulation: Simulation; stopped: RefObject<boolean> }) {
-  const { release, arrival, end } = simulation;
-  const playing = useClockPlaying(clock);
-  const over = useSyncExternalStore(clock.subscribe, () => clock.time >= clock.end);
-  const track = useRef<HTMLDivElement>(null);
-  const slider = useRef<HTMLInputElement>(null);
-  const seconds = useRef<HTMLSpanElement>(null);
-  const share = (at: number) => clamp(at / end, 0, 1);
-  /** A little less than so many equal parts of the play, so that the knob gets to its very end. */
-  const step = end / Math.ceil(end / STEP) - 1e-9;
-
-  // Not with React: drawing every moment of a running play that way would keep it from ever getting to a new simulation.
-  useLayoutEffect(() => {
-    const show = () => {
-      const { time } = clock;
-      const phase = time < release ? "before the throw" : time < arrival ? "the ball is in the air" : "the ball has arrived";
-      slider.current!.value = String(time);
-      slider.current!.setAttribute("aria-valuetext", `${time.toFixed(1)} seconds, ${phase}`);
-      track.current!.style.setProperty("--at", String(share(time)));
-      seconds.current!.textContent = `${time.toFixed(1)} s`;
-    };
-    show();
-    return clock.subscribe(show);
-  }, [clock, simulation]);
-
-  // The last step falls just short of the end. The one before it has to stay where it is, or the arrow keys could not leave the end.
-  const jump = (at: number) => { stopped.current = true; clock.pause(); clock.seek(end - at < step / 2 ? end : at); };
-  const toggle = () => { stopped.current = playing; if (playing) clock.pause(); else clock.play(); };
-  const action = playing ? "Pause" : over ? "Play again" : "Play";
-  const marks: [string, number][] = [["Snap", 0], ["Throw", release], ["Arrives", arrival]];
-  /** Where a phone has no room for a name: after a quick throw and a long run for the first, and after a late throw of a changed play for the last. */
-  const tight = share(release) < 0.32 ? "start" : arrival === end && share(release) > 0.72 ? "end" : undefined;
+/** What became of the real play, what that is worth, and when it was. */
+function Story({ play }: { play: Play }) {
+  const { setup, situation, result } = play;
+  const harder = harderThan(setup, situation);
+  const rare = result.intercepted ? `${capital(oddsText(odds(setup, situation)).picked)} of throws like this are picked. ` : result.complete && harder >= HARD ? `Harder than ${harder} of 100 catches. ` : "";
   return (
-    <div className={css.timeline}>
-      <button type="button" className={css.run} aria-label={action} onClick={toggle}>
-        <Icon name={action} size={22} />
-      </button>
-      <div className={css.track} ref={track} data-tight={tight}>
-        <input type="range" ref={slider} aria-label="Time in the play" min={0} max={end} step={step} defaultValue={0} onChange={(e) => jump(Number(e.target.value))} />
-        {marks.map(([name, at]) => (
-          <button
-            key={name} type="button" className={css.mark} data-mark={name} data-before={name === "Throw" || at === end || undefined} style={{ "--at": share(at) } as CSSProperties}
-            aria-label={`${name}, ${at.toFixed(1)} seconds`} onClick={() => jump(at)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      <span className={css.time} ref={seconds} aria-hidden="true" />
+    <div className={css.story}>
+      <p><strong>What really happened: {resultText(play)}.</strong></p>
+      <p className="muted">{rare}{winningText(play)}.</p>
+      <p className="muted">{play.season}, {gameText(play)}. {momentText(play)}.</p>
     </div>
   );
 }
 
-interface ChanceProps { chance: number; /** That of the real play, once something is changed. */ real: number | null; onWatch: () => void; children: ReactNode }
+interface NumbersProps { play: Play; setup: ThrowSetup; isChanged: boolean; onReset: () => void }
 
-function Chance({ chance, real, onWatch, children }: ChanceProps) {
-  const against = real === null ? "" : real === chance ? "Same as the real play" : `The real play: ${real}%`;
-  const said = `${chance}% chance of a completion${against && `. ${against}`}`;
+function Numbers({ play, setup, isChanged, onReset }: NumbersProps) {
+  const section = useRef<HTMLElement>(null);
+  const against = isChanged ? `was ${percent(play.setup, play)}%` : "as it was played";
+  const said = `${percent(setup, play)}% chance of a catch, ${against}`;
   // A slider changes the number many times a second. Only where it comes to rest is read out.
   const [spoken, setSpoken] = useState(said);
   useEffect(() => {
@@ -457,28 +416,184 @@ function Chance({ chance, real, onWatch, children }: ChanceProps) {
     return () => clearTimeout(timer);
   }, [said]);
   return (
-    <section className={css.chance} aria-labelledby="chance-title">
-      <h2 id="chance-title">Chance of a completion</h2>
+    <section className={css.numbers} aria-labelledby="chance-title" ref={section} tabIndex={-1}>
+      <h2 id="chance-title" className="sr-only">Chance of a catch</h2>
       <div className={css.big}>
-        <p data-testid="chance"><strong>{chance}%</strong> <span>{against}</span></p>
-        {/* Only on a phone, where the field is out of sight while the play is changed. */}
-        <button type="button" className="button" aria-label="Watch the play" onClick={onWatch}><Icon name="Play" size={18} />Watch</button>
+        <p data-testid="chance"><strong>{percent(setup, play)}%</strong> <span>chance of a catch <small>{against}</small></span></p>
+        {/* The button goes away once it has done its work, so the focus moves to what it changed. */}
+        {isChanged && <button type="button" className="button" onClick={() => { onReset(); section.current!.focus({ preventScroll: true }); }}>Reset</button>}
       </div>
+      <OddsBar odds={odds(setup, play.situation)} rest />
       <p className="sr-only" role="status">{spoken}</p>
-      <div className={`muted ${css.proof}`}>{children}</div>
     </section>
+  );
+}
+
+const minus = (value: number) => String(value).replace("-", "−");
+function whereText({ airYards }: ThrowSetup, play: Play): string {
+  if (airYards >= play.situation.yardsToEndZone) return "into the end zone";
+  return airYards < 0 ? `${count(-airYards, "yard")} behind the line` : airYards === 0 ? "at the line of scrimmage" : `${count(airYards, "yard")} downfield`;
+}
+/** The passer's throws of about this depth. Nothing if he had none. */
+function recordText(play: Play, airYards: number): string[] {
+  const { depth, throws, caught, touchdowns, picked } = passerRecord(play, airYards);
+  return throws ? [`${surname(play.attackers[play.passer]!.name)} in ${play.season}, ${depth}:`, `${caught} of ${throws}, ${count(touchdowns, "touchdown")}, ${picked} picked`] : [];
+}
+const shareText = (percent: number) => (percent < 1 ? "under 1%" : `${percent}%`);
+function habitText(play: Play, coverage: Coverage): string[] {
+  const { team, league } = coverageHabit(play, coverage);
+  return [`${play.defense} played it on ${shareText(team)} of passes in ${play.season},`, `the league on ${shareText(league)}.`];
+}
+
+/** Those that a phone shows only when asked to. */
+const BEHIND = ["side", "timeToThrow", "rushers"] as const;
+
+interface SettingsProps { play: Play; setup: ThrowSetup; changes: Changes; onChange: (changes: Changes, picked?: boolean) => void }
+
+function Settings({ play, setup, changes, onChange }: SettingsProps) {
+  const id = useId();
+  const real = play.setup;
+  const slide = (more: Changes) => onChange({ ...changes, ...more });
+  const pick = (more: Changes) => onChange({ ...changes, ...more }, true);
+  /** The number that another choice would give, so that nobody has to try them all. */
+  const chanceWith = (more: Changes) => `${percent(changedSetup(play, { ...changes, ...more }), play)}%`;
+  const was = (name: keyof ThrowSetup, text: string) => (setup[name] === real[name] ? null : text);
+  const [low, high] = depthsOf(play, setup.route);
+  const [fast, slow] = timesOf(play);
+
+  // A link may have changed one of them.
+  const [more, setMore] = useState(false);
+  const [opened, setOpened] = useState<Play>();
+  if (opened !== play) {
+    setOpened(play);
+    if (BEHIND.some((name) => setup[name] !== real[name])) setMore(true);
+  }
+  return (
+    <section className={css.settings} aria-labelledby={`${id}title`}>
+      <h2 id={`${id}title`} className="sr-only">Change the play</h2>
+      <Slider
+        label="Throw depth" was={was("airYards", `${minus(real.airYards)} yd`)} value={setup.airYards} min={low} max={high} step={1}
+        text={`${minus(setup.airYards)} yd`} more={setup.airYards >= play.situation.yardsToEndZone ? "end zone" : ""} says={whereText(setup, play)}
+        notes={[0, 10, 20].map((deep) => recordText(play, deep))} now={Number(setup.airYards >= 10) + Number(setup.airYards >= 20)} onChange={(airYards) => slide({ airYards })}
+      />
+      <Menu
+        label="Route" was={was("route", ROUTE_NAMES[real.route].toLowerCase())} options={ROUTES} names={ROUTE_NAMES} value={setup.route}
+        chance={(route) => chanceWith({ route })} notes={[[ROUTE_HINTS[setup.route]]]} onChange={(route) => pick({ route })}
+      />
+      <Menu
+        label="Coverage" was={was("coverage", COVERAGE_NAMES[real.coverage])} options={COVERAGES} names={COVERAGE_NAMES} value={setup.coverage}
+        chance={(coverage) => chanceWith({ coverage })} notes={[[COVERAGE_HINTS[setup.coverage]], habitText(play, setup.coverage)]} onChange={(coverage) => pick({ coverage })}
+      />
+      <Choice
+        label="Pressure" was={was("pressure", real.pressure ? "yes" : "no")} options={["no", "yes"]} value={setup.pressure ? "yes" : "no"}
+        chance={(option) => chanceWith({ pressure: option === "yes" })} onChange={(option) => pick({ pressure: option === "yes" })}
+      />
+      <button type="button" className={css.more} aria-expanded={more} aria-controls={id} onClick={() => setMore(!more)}><Icon name="Play" size={12} />More settings</button>
+      <div id={id} className={css.behind} data-open={more || undefined}>
+        <Choice label="Side" was={was("side", real.side)} options={SIDES} value={setup.side} chance={(side) => chanceWith({ side })} onChange={(side) => pick({ side })} />
+        <Slider
+          label="Time to throw" was={was("timeToThrow", `${real.timeToThrow.toFixed(1)} s`)} value={setup.timeToThrow} min={fast} max={slow} step={0.1}
+          text={`${setup.timeToThrow.toFixed(1)} s`} says={`${setup.timeToThrow.toFixed(1)} seconds`} onChange={(timeToThrow) => slide({ timeToThrow })}
+        />
+        <Choice label="Rushers" was={was("rushers", String(real.rushers))} options={RUSHERS} value={setup.rushers} onChange={(rushers) => pick({ rushers })} />
+      </div>
+    </section>
+  );
+}
+
+interface SettingProps {
+  id: string; label: string; was: string | null;
+  /** What goes with the choice, line by line. A line has one or two parts, and breaks between them if it has to. */
+  notes?: string[][];
+  /** Shows only this one of the lines, in a place high enough for any of them, so that nothing moves under a finger on a slider. */
+  now?: number;
+  /** Of buttons, which have the name already. */
+  group?: boolean;
+  children: ReactNode;
+}
+
+/** The name on the left, with what the setting was in the real play, the control on the right, and the notes below. */
+function Setting({ id, label, was, notes = [], now, group = false, children }: SettingProps) {
+  const name = <>{label}{was !== null && <small id={`${id}was`}>was {was}</small>}</>;
+  return (
+    <div className={css.setting}>
+      {group ? <span className={css.name} aria-hidden="true">{name}</span> : <label className={css.name} htmlFor={id}>{name}</label>}
+      {children}
+      {notes.length > 0 && (
+        <div id={`${id}notes`} className={`muted ${css.notes}`} data-one={now !== undefined || undefined}>
+          {notes.map((parts, i) => <p key={i} hidden={now !== undefined && now !== i}>{parts.map((part) => <span key={part}>{part} </span>)}</p>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ChoiceProps<T> { label: string; was: string | null; options: readonly T[]; value: T; /** That of an option which isn't chosen. */ chance?: (option: T) => string; onChange: (value: T) => void }
+
+function Choice<T extends string | number>({ label, was, options, value, chance, onChange }: ChoiceProps<T>) {
+  const id = useId();
+  return (
+    <Setting id={id} label={label} was={was} group>
+      <div className="segmented" role="group" aria-label={label} aria-describedby={`${id}was`}>
+        {options.map((option) => (
+          <button key={option} type="button" aria-pressed={option === value} onClick={() => { if (option !== value) onChange(option); }}>
+            {capital(String(option))}{chance && option !== value && <small> {chance(option)}</small>}
+          </button>
+        ))}
+      </div>
+    </Setting>
+  );
+}
+
+interface MenuProps<T extends string> {
+  label: string; was: string | null; options: readonly T[]; names: Record<T, string>; value: T; chance: (option: T) => string; notes: string[][]; onChange: (value: T) => void;
+}
+
+function Menu<T extends string>({ label, was, options, names, value, chance, notes, onChange }: MenuProps<T>) {
+  const id = useId();
+  return (
+    <Setting id={id} label={label} was={was} notes={notes}>
+      <select id={id} aria-label={label} aria-describedby={`${id}was ${id}notes`} className="input" value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {/* The chosen one is also what a closed list shows, and its chance is the number above. */}
+        {options.map((option) => <option key={option} value={option}>{names[option]}{option !== value && `, ${chance(option)}`}</option>)}
+      </select>
+    </Setting>
+  );
+}
+
+interface SliderProps {
+  label: string; was: string | null; value: number; min: number; max: number; step: number; text: string; /** A word under the value. */ more?: string; /** The value in words. */ says: string; notes?: string[][]; now?: number;
+  onChange: (value: number) => void;
+}
+
+function Slider({ label, was, value, min, max, step, text, more, says, notes, now, onChange }: SliderProps) {
+  const id = useId();
+  return (
+    <Setting id={id} label={label} was={was} notes={notes} now={now}>
+      <div className={css.slider}>
+        <input
+          id={id} type="range" min={min} max={max} step={step} value={value} aria-label={label} aria-valuetext={says} aria-describedby={`${id}was ${id}notes`}
+          disabled={min >= max} onChange={(e) => onChange(Number(e.target.value))}
+        />
+        <strong aria-hidden="true">{text}{more && <small>{more}</small>}</strong>
+      </div>
+    </Setting>
   );
 }
 
 /** Points that fill a side. More only when one needs it, so that a bar mostly moves when its number does. */
 const FULL = 30;
 
-function Drivers({ list }: { list: Driver[] }) {
+interface WhyProps { play: Play; setup: ThrowSetup; areas: boolean; onAreas: (on: boolean) => void }
+
+/** What is behind the number, for those who ask. */
+function Why({ play, setup, areas, onAreas }: WhyProps) {
+  const list: Driver[] = drivers(setup, play.situation).slice(0, 4);
   const full = Math.max(FULL, ...list.map(({ points }) => Math.abs(points)));
   return (
-    <section aria-labelledby="drivers-title">
-      <h2 id="drivers-title">What moves the chance</h2>
-      <p className={`muted ${css.fine}`}>Percentage points, compared with an average throw</p>
+    <details className={css.why}>
+      <summary>Why {percent(setup, play)}%?</summary>
+      <p className="muted">Points compared with an average throw</p>
       <ul className={css.drivers}>
         {list.map(({ key, label, points }) => (
           <li key={key}>
@@ -488,112 +603,26 @@ function Drivers({ list }: { list: Driver[] }) {
           </li>
         ))}
       </ul>
-    </section>
+      <p className="muted">{realText(setup, play)}</p>
+      <label className={css.switch}><input type="checkbox" role="switch" checked={areas} onChange={(e) => onAreas(e.target.checked)} />Show the chance by area on the field</label>
+    </details>
   );
 }
 
-interface ControlsProps { play: Play; setup: ThrowSetup; changes: Changes; isChanged: boolean; onChange: (changes: Changes, picked?: boolean) => void }
-
-function Controls({ play, setup, changes, isChanged, onChange }: ControlsProps) {
-  const id = useId();
-  const title = useRef<HTMLHeadingElement>(null);
-  const real = play.setup;
-  const slide = (more: Changes) => onChange({ ...changes, ...more });
-  const pick = (more: Changes) => onChange({ ...changes, ...more }, true);
-  const [low, high] = depthsOf(play, setup.route);
-  const [fast, slow] = timesOf(play);
-  /** Beside the name of a control, which also points to it for those who don't see it there. */
-  const was = (name: keyof ThrowSetup, text: string) => setup[name] !== real[name] && <small id={id + name}>was {text}</small>;
-  return (
-    <section className={css.controls} aria-labelledby={`${id}title`}>
-      <div className={css.head}>
-        <h2 id={`${id}title`} ref={title} tabIndex={-1}>Change the play</h2>
-        {/* The button goes away once it has done its work, so the focus moves to the title. */}
-        {isChanged && <button type="button" className="button" onClick={() => { onChange({}, true); title.current?.focus({ preventScroll: true }); }}>Reset</button>}
-      </div>
-      <Slider label="Throw depth" describedBy={`${id}airYards`} value={setup.airYards} min={low} max={high} step={1} text={depthText(setup.airYards) + (inEndZone(setup, play) ? ", end zone" : "")} onChange={(airYards) => slide({ airYards })}>
-        {was("airYards", depthText(real.airYards))}
-      </Slider>
-      <div className={css.pair}>
-        <Menu label="Route" describedBy={`${id}route`} options={ROUTES} names={ROUTE_NAMES} hints={ROUTE_HINTS} value={setup.route} onChange={(route) => pick({ route })}>
-          {was("route", ROUTE_NAMES[real.route].toLowerCase())}
-        </Menu>
-        <Menu label="Coverage" describedBy={`${id}coverage`} options={COVERAGES} names={COVERAGE_NAMES} hints={COVERAGE_HINTS} value={setup.coverage} onChange={(coverage) => pick({ coverage })}>
-          {was("coverage", COVERAGE_NAMES[real.coverage])}
-        </Menu>
-        <div>
-          <span className={css.name} aria-hidden="true">Side {was("side", real.side)}</span>
-          <Choice label="Side" describedBy={`${id}side`} options={SIDES} value={setup.side} onChange={(side) => pick({ side })} />
-        </div>
-        <div>
-          <span className={css.name} aria-hidden="true">Pass rushers {was("rushers", String(real.rushers))}</span>
-          <Choice label="Pass rushers" describedBy={`${id}rushers`} options={RUSHERS} value={setup.rushers} onChange={(rushers) => pick({ rushers })} />
-        </div>
-      </div>
-      <Slider label="Time to throw" describedBy={`${id}timeToThrow`} value={setup.timeToThrow} min={fast} max={slow} step={0.1} text={`${setup.timeToThrow.toFixed(1)} s`} onChange={(timeToThrow) => slide({ timeToThrow })}>
-        {was("timeToThrow", `${real.timeToThrow.toFixed(1)} s`)}
-      </Slider>
-      <Switch label="Passer under pressure" on={setup.pressure} onChange={(pressure) => pick({ pressure })} />
-    </section>
-  );
+function realText(setup: ThrowSetup, play: Play): string {
+  const real = realThrows(setup, play.situation);
+  if (!real) return "Too few real throws this deep to this side to compare with.";
+  return `Real throws this deep to this side, on any route: ${real.throws.toLocaleString("en-US")}, ${Math.round((real.completed / real.throws) * 100)}% caught, ${count(Math.round(real.gain), "yard")} a catch.`;
 }
-
-interface ChoiceProps<T> { label: string; describedBy?: string; options: readonly T[]; value: T; onChange: (value: T) => void }
-
-const Choice = <T extends string | number>({ label, describedBy, options, value, onChange }: ChoiceProps<T>) => (
-  <div className="segmented" role="group" aria-label={label} aria-describedby={describedBy}>
-    {options.map((option) => (
-      <button key={option} type="button" aria-pressed={option === value} onClick={() => { if (option !== value) onChange(option); }}>{capital(String(option))}</button>
-    ))}
-  </div>
-);
-
-interface MenuProps<T extends string> {
-  label: string; describedBy: string; options: readonly T[]; names: Record<T, string>; /** What each one means. */ hints: Record<T, string>;
-  value: T; onChange: (value: T) => void; children: ReactNode;
-}
-
-function Menu<T extends string>({ label, describedBy, options, names, hints, value, onChange, children }: MenuProps<T>) {
-  const id = useId();
-  return (
-    <div>
-      <label className={css.name} htmlFor={id}>{label} {children}</label>
-      <select id={id} aria-label={label} aria-describedby={`${describedBy} ${id}hint`} className="input" value={value} onChange={(e) => onChange(e.target.value as T)}>
-        {options.map((option) => <option key={option} value={option}>{names[option]}</option>)}
-      </select>
-      <p id={`${id}hint`} className={`muted ${css.fine}`}>{hints[value]}</p>
-    </div>
-  );
-}
-
-interface SliderProps { label: string; describedBy: string; value: number; min: number; max: number; step: number; text: string; onChange: (value: number) => void; children: ReactNode }
-
-function Slider({ label, describedBy, value, min, max, step, text, onChange, children }: SliderProps) {
-  const id = useId();
-  return (
-    <div className={css.slider}>
-      <label htmlFor={id}>{label}</label>
-      <span>{children} <strong>{text}</strong></span>
-      <input
-        id={id} type="range" min={min} max={max} step={step} value={value} aria-valuetext={text} aria-describedby={describedBy}
-        disabled={min >= max} onChange={(e) => onChange(Number(e.target.value))}
-      />
-    </div>
-  );
-}
-
-const Switch = ({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) => (
-  <label className={css.switch}><input type="checkbox" role="switch" checked={on} onChange={(e) => onChange(e.target.checked)} />{label}</label>
-);
 
 const Similar = ({ plays, onOpen }: { plays: Play[]; onOpen: (play: Play) => void }) => (
   <section className={css.similar} aria-labelledby="similar-title">
-    <h2 id="similar-title">Similar real plays</h2>
+    <h2 id="similar-title">Similar plays that swung a game</h2>
     <div>
       {plays.map((p) => (
         <button key={p.id} type="button" onClick={() => onOpen(p)}>
           <strong>{between(p)}</strong>
-          <span>{capital(routeText(p))}, {p.offense} {rival(p)}, {round(p)}</span>
+          <span>{capital(routeText(p))}, {p.offense}, {gameText(p)}</span>
           <span>{capital(resultText(p))}</span>
         </button>
       ))}
@@ -602,33 +631,40 @@ const Similar = ({ plays, onOpen }: { plays: Play[]; onOpen: (play: Play) => voi
 );
 
 function About() {
-  const { throws, right, always, widest } = ACCURACY;
+  const { throws, right, always, widest, picked } = ACCURACY;
   const [first, last] = [Math.min(...SEASONS), Math.max(...SEASONS)];
   return (
     <details className={css.about}>
       <summary>How this works</summary>
       <ul>
         <li>
-          <strong>The chance</strong> comes from {throws.toLocaleString("en-US")} real throws, and was tested on seasons it had not seen. Sorted into ten groups from hard to easy, the share that was caught
-          was never more than {widest} points from what it said. One throw stays hard to call: going by the chance you would be right {Math.round(right)}% of the time, and by always saying "caught" {Math.round(always)}%.
+          <strong>The chance of a catch</strong> comes from {throws.toLocaleString("en-US")} real throws, and was tested on seasons it had not seen. Sorted into ten groups from hard to easy, the share that was
+          caught was never more than {widest} points from what it said. One throw stays hard to call: going by the chance you would be right {Math.round(right)}% of the time, and by always saying "caught" {Math.round(always)}%.
         </li>
         <li>
-          It says what happened on throws like this one. That is no proof that changing one thing causes the difference, because teams pick a call for a reason. With a long time to throw, a deeper throw can even
+          <strong>The chance of a pick</strong> comes from the same throws and was tested the same way. The share that was picked was never more than {picked.widest} points from what it said. Of two throws, one picked and one
+          not, the picked one had the higher chance {Math.round(100 * picked.ranked)}% of the time. Few throws get above 10%, too few to test, so the page doesn't say how far.
+        </li>
+        <li>
+          Both say what happened on throws like this one. That is no proof that changing one thing causes the difference, because teams pick a call for a reason. With a long time to throw, a deeper throw can even
           look easier. More rushers barely move the chance by themselves, because pressure and time are separate settings.
         </li>
-        <li>How good the players are is not part of it. "Situation" is the down, the field position, play action and whether the passer left the pocket.</li>
-        <li><strong>The percentages on the field</strong> are the chance of the same throw to that area instead.</li>
         <li>
-          <strong>Real throws like this</strong> went about as deep and to the same side, against the same kind of coverage (man or zone), and with or without pressure, as here. Throws into the end zone are only compared
-          with each other.
+          <strong>How good the players are</strong> is not part of either chance. The passer's numbers and how often the defense played a coverage are there to compare. They count the regular season. "Situation" is the down,
+          the field position, play action and whether the passer left the pocket.
+        </li>
+        <li><strong>The percentages beside the other choices</strong> are what the chance of a catch would become. Those on the field are the chance of the same throw to that area instead.</li>
+        <li>
+          <strong>Real throws this deep to this side</strong> are those of about the same depth, against the same kind of coverage (man or zone), and with or without pressure, as here. Throws into the end
+          zone are only compared with each other.
         </li>
         <li>
           <strong>The picture</strong> shows the men who really played, but uses no player tracking data. Where they line up and run is made up to fit the route, the coverage and the timing. The separation is a rough estimate.
           It starts from the receiver's season average, or the league's if he had too few targets, and plays no part in the chance.
         </li>
         <li>
-          <strong>The plays</strong> are from {first} to {last}. Each season has a dozen for each team, out of those that moved its chance to win the most, up or down. The {last + 1} season isn't here yet, because its charting
-          comes out after the season.
+          <strong>The plays</strong> are from {first} to {last}. Each season has a dozen for each team, out of those that moved its chance to win the most, up or down. That chance is nflverse's estimate. The {last + 1} season
+          isn't here yet, because its charting comes out after the season.
         </li>
         <li>
           <strong>The data</strong> is <a href="https://github.com/nflverse/nflverse-data">FTN Data via nflverse</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>)

@@ -6,7 +6,7 @@ import { useUrlState } from "./state";
 
 interface Props { path: string; label: string; season: number | null }
 
-/** Sets the browser's title. A page about players names them, so tabs, bookmarks and shared links can be told apart. src/api/web.py does the same for link previews. */
+/** Sets the browser's title. A page about players names them, and a round of the guessing game its number, so tabs, bookmarks and shared links can be told apart. src/api/web.py does the same for link previews. */
 export function PageTitle({ path, label, season }: Props) {
   const { get } = useUrlState();
   const ids = (...keys: string[]) => keys.map((key) => get(key)).filter((id) => id !== null);
@@ -15,6 +15,8 @@ export function PageTitle({ path, label, season }: Props) {
     const chosen = [...new Set((get("p") ?? "").split(",").slice(0, 4).map((id) => id.trim()).filter(Boolean))];
     if (chosen.length > 1) return <Fantasy ids={chosen} label={label} say={(names) => `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`} />;
   }
+  const round = get("round");
+  if (path === "/simulator" && round !== null) return <Title text={`Caught or picked?${/^\d{1,2}$/.test(round) ? ` Round ${round}` : ""}`} />;
   if (season !== null) {
     const quarterbacks = path === "/quarterbacks" || get("pos") === "qb";
     const Stats = quarterbacks ? Quarterbacks : Receivers;

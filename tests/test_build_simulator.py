@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "build_simulator.py"
 spec = importlib.util.spec_from_file_location("build_simulator", SCRIPT)
@@ -28,9 +29,9 @@ def throw(**more):
     return {
         "game_id": "2025_01_AAA_BBB", "play_id": 1.0, "season": 2025, "week": 1, "home_team": "BBB", "posteam": "AAA", "defteam": "BBB",
         "qtr": 2, "time": "05:56", "posteam_score": 7.0, "defteam_score": 3.0, "down": 1.0, "ydstogo": 10.0, "yardline_100": 60.0,
-        "play_type": "pass", "pass_attempt": 1.0, "sack": 0.0, "qb_spike": 0.0, "two_point_attempt": 0.0, "air_yards": 6.0, "pass_location": "left",
+        "play_type": "pass", "qb_dropback": 1.0, "pass_attempt": 1.0, "sack": 0.0, "qb_spike": 0.0, "two_point_attempt": 0.0, "air_yards": 6.0, "pass_location": "left",
         "complete_pass": 1.0, "interception": 0.0, "interception_player_id": None, "interception_player_name": None, "pass_touchdown": 0.0,
-        "return_touchdown": 0.0, "td_team": None, "yards_gained": 9.0, "wpa": 0.05, "cp": 0.7, "penalty": 0.0, "fumble": 0.0,
+        "return_touchdown": 0.0, "td_team": None, "yards_gained": 9.0, "wp": 0.6248, "wpa": 0.05, "cp": 0.7, "penalty": 0.0, "fumble": 0.0,
         "lateral_reception": 0.0, "receiver_player_id": "offense8", "receiver_player_name": "O.Mani", "passer_player_id": "offense3",
         "passer_player_name": "O.Mand", "offense_formation": "SHOTGUN", "number_of_pass_rushers": 4.0, "time_to_throw": 2.5, "was_pressure": 0.0, "route": "HITCH/CURL",
         "defense_coverage_type": "COVER_3", "is_play_action": False, "is_qb_out_of_pocket": False, "is_throw_away": False, "is_trick_play": False, "man": 0.0, "pressure": 0.0,
@@ -80,20 +81,80 @@ def test_the_fit_finds_the_weights_behind_made_up_throws():
     assert abs(simulator.predict(weights, x).mean() - y.mean()) < 1e-6
 
 
+def test_a_fit_that_does_not_settle_gives_no_weights(monkeypatch):
+    monkeypatch.setattr(np.linalg, "solve", lambda _, target: np.ones(len(target)))
+    with pytest.raises(RuntimeError):
+        simulator.fit(pd.DataFrame({"a": [0.0, 1.0, 1.0]}), np.array([0.0, 1.0, 0.0]))
+
+
+def test_the_chance_of_a_pick_is_a_share_of_the_throws_that_are_not_caught():
+    dice = np.random.default_rng(4)
+    x = pd.DataFrame({"deep": dice.integers(0, 2, 60_000).astype(float)})
+    # Of short throws 80% are caught and 1% picked, of deep ones 40% and 6%.
+    luck, caught, picked = dice.random(len(x)), np.where(x.deep == 1, 0.4, 0.8), np.where(x.deep == 1, 0.06, 0.01)
+    table = pd.DataFrame({"complete_pass": (luck < caught).astype(float), "interception": (luck > 1 - picked).astype(float)})
+    said = simulator.chances(simulator.fit_both(table, x), x)
+    assert np.allclose(said.caught, caught, atol=0.01)
+    assert np.allclose(said.picked, picked, atol=0.004)
+    assert (said.sum(axis=1) < 1).all()
+
+
 def test_a_season_is_judged_by_a_model_that_did_not_see_it():
     dice = np.random.default_rng(2)
     x = pd.DataFrame({"a": dice.integers(0, 2, 3000).astype(float)})
     season = np.repeat(simulator.SEASONS, 1000)
-    # In the last season everything is the other way round, which a model that had seen it would know.
-    caught = np.where(season == simulator.SEASONS[-1], 1 - x.a, x.a)
-    table = pd.DataFrame({"season": season, "complete_pass": caught, "cp": 0.5})
-    chance, plain = simulator.held_out(table, x)
     last = season == simulator.SEASONS[-1]
-    assert ((chance[last] > 0.5) != (caught[last] > 0.5)).all()
-    assert np.allclose(plain[last], caught[~last].mean())
-    result = simulator.accuracy(table, chance, plain)
+    # In the last season everything is the other way round, which a model that had seen it would know.
+    caught = np.where(last, 1 - x.a, x.a)
+    table = pd.DataFrame({"season": season, "complete_pass": caught, "interception": (caught == 0) & (dice.random(3000) < 0.2), "cp": 0.5}).astype(float)
+    said, plain = simulator.held_out(table, x)
+    assert ((said.caught[last] > 0.5) != (caught[last] > 0.5)).all()
+    assert np.allclose(plain.caught[last], caught[~last].mean())
+    assert np.allclose(plain.picked[last], table.interception[~last].mean())
+    result = simulator.accuracy(table, said, plain)
     assert result["seasons"][-1]["ranked"] == 0
     assert len(result["tenths"]) == 10
+    # Picks only come with throws that aren't caught, so what the other two seasons teach is wrong about the last one here too.
+    picks = result["picked"]["seasons"]
+    assert [one["season"] for one in picks] == simulator.SEASONS and picks[-1]["logLoss"] > picks[-1]["plain"]
+
+
+def test_says_how_far_off_the_chances_were():
+    # Twenty throws in ten pairs: each is given 10% more than the pair before, and that is right but for the last pair, which is never picked.
+    said = np.repeat(np.arange(10) / 10, 2)
+    was = np.array([0, 0] * 5 + [0, 1] * 4 + [0, 0])
+    tenths = simulator.in_tenths(was, said)
+    assert tenths[0] == (0, 0) and tenths[5] == (50, 50) and tenths[9] == (90, 0)
+    assert simulator.widest(tenths) == 90
+    # The same whatever order they come in.
+    assert simulator.in_tenths(was[::-1], said[::-1]) == tenths
+
+
+def test_a_passer_is_shown_what_he_did_at_each_depth_in_the_regular_season():
+    miss, touchdown, pick = {"complete_pass": 0.0}, {"pass_touchdown": 1.0}, {"complete_pass": 0.0, "interception": 1.0}
+    other = {"passer_player_id": "someone else", "air_yards": 12.0}
+    plays = throws(
+        {"air_yards": -3.0}, {"air_yards": 9.0, **miss}, {"air_yards": 10.0, **touchdown}, {"air_yards": 19.0, **pick}, {"air_yards": 20.0, **pick}, {"air_yards": 45.0, **touchdown},
+        # What the model has no use for counts too: thrown away, with a coverage that nobody knows, and the last one, which isn't charted.
+        {"air_yards": 2.0, "receiver_player_id": None, **miss}, {"air_yards": 3.0, "defense_coverage_type": None},
+        # These don't: the playoffs, a two-point try, a sack, a spike and a run.
+        {"week": 19}, {"two_point_attempt": 1.0}, {"sack": 1.0, "air_yards": np.nan}, {"qb_spike": 1.0, "qb_dropback": 0.0, "air_yards": np.nan},
+        {"pass_attempt": 0.0, "air_yards": np.nan}, other)
+    part = plays[["game_id", "play_id", "defense_coverage_type"]].rename(columns={"game_id": "nflverse_game_id"})
+    passes = simulator.regular_season(plays.drop(columns="defense_coverage_type"), part[:-1])
+    assert simulator.records(passes) == {
+        (2025, "offense3"): [[4, 2, 0, 0], [2, 1, 1, 1], [2, 1, 1, 1]],
+        (2025, "someone else"): [[0, 0, 0, 0], [1, 1, 0, 0], [0, 0, 0, 0]]}
+
+
+def test_a_defense_is_compared_with_the_league_by_how_often_it_plays_each_coverage():
+    coverages = ["COVER_3"] * 3 + ["2_MAN"] + ["BLOWN", None]
+    passes = throws(*({"defense_coverage_type": name} for name in coverages), *({"defteam": "CCC", "defense_coverage_type": "COVER_0"} for _ in range(4)),
+                    {"season": 2024, "defteam": "CCC", "defense_coverage_type": "COVER_9"})
+    habits = simulator.habits(passes)
+    # In the order of COVERAGES, and only among those that count.
+    assert habits["2025"] == {"NFL": [50, 0, 0, 12, 38, 0, 0, 0], "BBB": [0, 0, 0, 25, 75, 0, 0, 0], "CCC": [100, 0, 0, 0, 0, 0, 0, 0]}
+    assert habits["2024"]["CCC"] == [0, 0, 0, 0, 0, 0, 0, 100]
 
 
 def test_looks_up_real_throws_by_depth_side_coverage_and_pressure():
@@ -150,39 +211,44 @@ def one(**more):
 
 def test_a_play_says_who_threw_to_whom_and_how_it_ended():
     receivers = pd.DataFrame({"separation": [2.849], "airYards": [11.24], "manShare": [0.314]}, index=pd.MultiIndex.from_tuples([(2025, "offense8")]))
-    play = simulator.as_play(one(), receivers)
+    season = [[300, 210, 9, 2], [90, 50, 6, 3], [40, 15, 4, 1]]
+    play = simulator.as_play(one(), receivers, {(2025, "offense3"): season, (2024, "offense3"): None})
     assert play["id"] == "2025_01_AAA_BBB-1" and play["score"] == [7, 3] and play["clock"] == "05:56"
     assert play["attackers"][play["passer"]] == {"name": "Offense Mand", "pos": "QB", "number": 13}
     assert play["attackers"][play["target"]]["name"] == "Offense Mani"
     assert play["setup"] == {"route": "HITCH/CURL", "airYards": 6, "side": "left", "coverage": "COVER_3", "rushers": 4, "pressure": False, "timeToThrow": 2.5}
-    assert play["result"] == {"complete": True, "yards": 9, "touchdown": False, "intercepted": False, "interceptor": None, "returned": False, "swing": 5.0}
+    assert play["result"] == {"complete": True, "yards": 9, "touchdown": False, "intercepted": False, "interceptor": None, "returned": False, "before": 62.5, "swing": 5.0}
+    assert play["passing"] == season
     assert play["receiver"] == {"separation": 2.8, "airYards": 11.2, "manShare": 0.31}
 
+
+def test_a_passer_without_a_regular_season_has_an_empty_one():
+    assert simulator.as_play(one(), NOBODY, {})["passing"] == [[0, 0, 0, 0]] * 3
 
 
 STOLEN = {"complete_pass": 0.0, "interception": 1.0, "interception_player_id": "defense10", "interception_player_name": "D.Mank", "yards_gained": 0.0, "wpa": -0.2}
 
 
 def test_an_interception_names_the_man_who_made_it():
-    play = simulator.as_play(one(**STOLEN), NOBODY)
-    assert play["result"] == {"complete": False, "yards": 0, "touchdown": False, "intercepted": True, "interceptor": 10, "returned": False, "swing": -20.0}
+    play = simulator.as_play(one(**STOLEN), NOBODY, {})
+    assert play["result"] == {"complete": False, "yards": 0, "touchdown": False, "intercepted": True, "interceptor": 10, "returned": False, "before": 62.5, "swing": -20.0}
     assert play["defenders"][10] == {"name": "Defense Mank", "pos": "FS", "number": 20}
     assert play["receiver"] is None
 
     # A touchdown by the defense isn't one for the offense. After an interception the offense can score too, by taking the ball back.
-    returned = simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="BBB"), NOBODY)["result"]
+    returned = simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="BBB"), NOBODY, {})["result"]
     assert (returned["returned"], returned["touchdown"]) == (True, False)
-    assert not simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="AAA"), NOBODY)["result"]["returned"]
+    assert not simulator.as_play(one(**STOLEN, return_touchdown=1.0, td_team="AAA"), NOBODY, {})["result"]["returned"]
 
     for change in ({"interception_player_id": "someone else"}, {"interception_player_id": None}, {"interception_player_name": "D.Other"}):
-        assert simulator.as_play(one(**{**STOLEN, **change}), NOBODY) is None
+        assert simulator.as_play(one(**{**STOLEN, **change}), NOBODY, {}) is None
 
 
 def test_a_play_whose_lists_do_not_fit_is_left_out():
-    assert simulator.as_play(one(receiver_player_id="someone else"), NOBODY) is None
-    assert simulator.as_play(one(receiver_player_name="O.Other"), NOBODY) is None
-    assert simulator.as_play(one(passer_player_id="offense4", passer_player_name="O.Mane"), NOBODY) is None
-    assert simulator.as_play(one(offense_names="Only;Three;Men"), NOBODY) is None
+    assert simulator.as_play(one(receiver_player_id="someone else"), NOBODY, {}) is None
+    assert simulator.as_play(one(receiver_player_name="O.Other"), NOBODY, {}) is None
+    assert simulator.as_play(one(passer_player_id="offense4", passer_player_name="O.Mane"), NOBODY, {}) is None
+    assert simulator.as_play(one(offense_names="Only;Three;Men"), NOBODY, {}) is None
 
 
 def test_picks_the_biggest_swings_with_some_that_went_wrong_and_nobody_too_often():
@@ -191,7 +257,7 @@ def test_picks_the_biggest_swings_with_some_that_went_wrong_and_nobody_too_often
         "game_id": f"2025_{i:02d}_AAA_BBB", "receiver_player_id": f"offense{7 + i % 4}", "receiver_player_name": f"O.Man{'hijk'[i % 4]}", "route": routes[i % 13],
         "wpa": 0.3 - i / 200, "complete_pass": float(i < 30), "yards_gained": 9.0 if i < 30 else 0.0,
     } for i in range(40)])
-    picked = simulator.pick_plays(season, DEPTHS, NOBODY)
+    picked = simulator.pick_plays(season, DEPTHS, NOBODY, {})
     swings = [play["result"]["swing"] for play in picked]
     assert len(picked) == simulator.PLAYS and swings == sorted(swings, reverse=True)
     assert swings[0] == 30.0
@@ -200,8 +266,8 @@ def test_picks_the_biggest_swings_with_some_that_went_wrong_and_nobody_too_often
 
     odd = [{"penalty": 1.0}, {"fumble": 1.0}, {"lateral_reception": 1.0}, {"is_trick_play": True}, {"air_yards": 45.0}, {"time_to_throw": 12.0},
            {"number_of_pass_rushers": 8.0},
-           {"offense_formation": None}, {"wpa": np.nan}, {"yards_gained": 30.0, "wpa": -0.2}]
-    assert simulator.pick_plays(throws(*odd), DEPTHS, NOBODY) == []
+           {"offense_formation": None}, {"wp": np.nan}, {"wpa": np.nan}, {"yards_gained": 30.0, "wpa": -0.2}]
+    assert simulator.pick_plays(throws(*odd), DEPTHS, NOBODY, {}) == []
 
 
 def test_files_are_small_but_have_a_line_for_each_entry(tmp_path):

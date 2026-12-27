@@ -105,6 +105,7 @@ function checkEnding({ name, play: { target, situation, result }, picture }: Cas
   const his = last.attackers[target]!;
   if (result.touchdown) expect(his.x, name).toBeGreaterThan(situation.yardsToEndZone);
   else if (result.complete) expect(his.x, name).toBeCloseTo(result.yards, 1);
+  else if (result.returned) expect(last.defenders[picture.nearest]!.x, name).toBeLessThan(situation.yardsToEndZone - 100);
   if (result.complete || result.intercepted) expect(gap(last.ball, result.complete ? his : last.defenders[picture.nearest]!), name).toBeLessThan(0.6);
   else expect(last.ball.height, name).toBeLessThan(0.3);
   // They are drawn larger than life, so any closer than this overlap.

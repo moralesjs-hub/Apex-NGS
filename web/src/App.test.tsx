@@ -104,7 +104,7 @@ it("opens the simulator without the stats, and brings its play back from another
   broken = true;
   const play = `play=${(await loadPlays(SEASONS[0]!))[5]!.id}&route=slant`;
   open(`/simulator?season=2025&${play}`);
-  expect(await screen.findByRole("heading", { name: "Play simulator" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Play simulator: Change a play" })).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Reset" })).toBeTruthy();
   await waitFor(() => expect(document.title).toBe("Simulator | Apex-NGS"));
   await userEvent.click(menu("Coverage"));
@@ -112,6 +112,13 @@ it("opens the simulator without the stats, and brings its play back from another
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(menu("Simulator"));
   expect(address()).toBe(`/simulator?season=2025&${play}`);
+});
+
+it("names the round of the guessing game in the title", async () => {
+  open("/simulator?round=7");
+  await waitFor(() => expect(document.title).toBe("Caught or picked? Round 7 | Apex-NGS"));
+  await userEvent.click(await screen.findByRole("link", { name: "Change a play" }));
+  await waitFor(() => expect(document.title).toBe("Simulator | Apex-NGS"));
 });
 
 it("leaves the address of the play before alone when Back comes right after a change", async () => {

@@ -12,6 +12,9 @@ import { ORDER } from "./turf";
 const STEP = 0.05;
 /** How long the trail behind the ball is when nothing else is drawn. */
 const TRAIL = 0.45;
+/** How long the lines take to come, once they may. */
+const COMING = 0.25;
+const [AHEAD, DONE, ARC, EDGE] = [0.42, 0.95, 0.26, 0.7];
 
 /** From unlikely to likely: from shade on the grass to pale mint. One hue that only gets lighter, so it reads without telling colours apart. */
 const RAMP = ["#08211b", "#1f6a55", "#58b896", "#b8f2d8"].map((color) => new Color(color));
@@ -60,16 +63,20 @@ const ARC_SIDES = 5;
 export class Paths {
   readonly group = new Group();
   private readonly routes = [
-    { ahead: flat(OFFENSE_BRIGHT, 0.42, ORDER.paths), done: flat(OFFENSE_BRIGHT, 0.95, ORDER.paths) },
-    { ahead: flat(DEFENSE_BRIGHT, 0.42, ORDER.paths), done: flat(DEFENSE_BRIGHT, 0.95, ORDER.paths) },
+    { ahead: flat(OFFENSE_BRIGHT, AHEAD, ORDER.paths), done: flat(OFFENSE_BRIGHT, DONE, ORDER.paths) },
+    { ahead: flat(DEFENSE_BRIGHT, AHEAD, ORDER.paths), done: flat(DEFENSE_BRIGHT, DONE, ORDER.paths) },
   ];
-  private readonly arc = flat(CHALK, 0.26, ORDER.paths + 2);
+  private readonly arc = flat(CHALK, ARC, ORDER.paths + 2);
   private readonly trail = flat(CHALK, 0.95, ORDER.paths + 2);
   private readonly gap = flat(CHALK, 1, ORDER.paths + 0.2);
   /** Dark around the line, which may cross chalk. */
-  private readonly edge = flat(NIGHT, 0.7, ORDER.paths + 0.1);
+  private readonly edge = flat(NIGHT, EDGE, ORDER.paths + 0.1);
   private pieces = 1;
   shown = true;
+  /** How much of the lines is there. They go at once, but come within a moment. */
+  private there = 1;
+  /** Without anything about the closest defender. */
+  alone = false;
   /** Whether the space between the two says anything about the throw. */
   measured = true;
 
@@ -110,22 +117,34 @@ export class Paths {
     }
   }
 
+  /** Lets some seconds pass. True while the lines are still coming. */
+  come(seconds: number, eased: boolean): boolean {
+    this.there = !this.shown ? 0 : eased ? Math.min(1, this.there + seconds / COMING) : 1;
+    return this.shown && this.there < 1;
+  }
+
   /** Whether the line that measures the gap is there at this time. */
-  measures({ arrival }: Simulation, time: number) { return this.shown && this.measured && time >= arrival - 1e-3; }
+  measures({ arrival }: Simulation, time: number) { return this.shown && this.measured && !this.alone && time >= arrival - 1e-3; }
 
   move(simulation: Simulation, time: number) {
     const { release, arrival } = simulation;
+    const { there } = this;
     const steps = Math.floor(clamp(time, 0, arrival) / STEP + 1e-6);
-    for (const { ahead, done } of this.routes) {
-      ahead.visible = done.visible = this.shown;
+    for (const [i, { ahead, done }] of this.routes.entries()) {
+      ahead.visible = done.visible = this.shown && !(i && this.alone);
+      ahead.material.opacity = AHEAD * there;
+      done.material.opacity = DONE * there;
       done.geometry.setDrawRange(0, steps * 6);
     }
     this.arc.visible = this.shown;
+    this.arc.material.opacity = ARC * there;
     this.gap.visible = this.edge.visible = this.measures(simulation, time);
+    this.gap.material.opacity = there;
+    this.edge.material.opacity = EDGE * there;
 
     const each = ARC_SIDES * 6;
     const at = (when: number) => Math.round(clamp((when - release) / (arrival - release), 0, 1) * this.pieces);
-    const start = this.shown ? 0 : at(time - TRAIL);
+    const start = at(mix(time - TRAIL, release, there));
     const end = at(time);
     this.trail.visible = end > start;
     this.trail.geometry.setDrawRange(start * each, (end - start) * each);

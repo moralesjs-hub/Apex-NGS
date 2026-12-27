@@ -106,11 +106,11 @@ How obvious a player is comes from an estimate in that script: what he produced,
 
 ## Play Simulator
 
-The page `/simulator` shows real passes on a 3D field. Visitors can change the throw or the defense and see the chance of a completion move. It has 12 plays for each offense and season from 2023 to 2025, the ones that changed the chance to win the most. Everything runs in the browser, without the API, the database or AI.
+The page `/simulator` shows real passes on a 3D field, in two parts. In "Change a play" visitors change the throw or the defense and see the chance of a completion move. In "Caught or picked?" a play stops at the throw, and they guess how it ended. There are 12 plays for each offense and season from 2023 to 2025, the ones that changed the chance to win the most. Everything runs in the browser, without the API, the database or AI.
 
 **What is real.** Who was on the field, the formation, route, coverage, pass rush, situation and result. Where everyone runs is simulated, and the space around the receiver is an estimate from Next Gen Stats averages. The site has no player tracking data, and the page says so. NFL tracking data from the Big Data Bowl must not be added: its terms only allow using it for the contest.
 
-**How good the chance is.** It comes from a logistic regression on 50,750 throws. Each season below was predicted by a model that had not seen it. Log loss measures how far off the chances are, so lower is better.
+**How good the chance of a catch is.** It comes from a logistic regression on 50,750 throws. Each season below was predicted by a model that had not seen it. Log loss measures how far off the chances are, so lower is better.
 
 | Season | This model | Completion rate alone | nflverse's own catch model |
 | --- | --- | --- | --- |
@@ -120,10 +120,31 @@ The page `/simulator` shows real passes on a 3D field. Visitors can change the t
 
 The nflverse model doesn't know the route or the coverage. The features were chosen with these tests in view, so expect new seasons to come out slightly worse. The chance says what happened on throws like this one, not that a change would cause it, and it doesn't know how good the players are.
 
+**How good the chance of a pick is.** A second regression says how many of the throws that aren't caught are picked, from the same features. So the chances of the three endings always make 100%. Tested the same way:
+
+| Season | This model | Interception rate alone |
+| --- | --- | --- |
+| 2023 | 0.103 | 0.112 |
+| 2024 | 0.095 | 0.103 |
+| 2025 | 0.101 | 0.108 |
+
+Only 1 throw in 44 is picked, so these numbers are small to begin with and can't be compared with those above. Of the tenth of throws with the highest chance the model expected 6.9% to be picked, and 7.0% were. Few throws get more than 10%, and those got too much: 13% on average, where 11% were picked. That is why the page then only says "over 10%".
+
+**The other numbers.** A passer's record counts his regular season as official figures do, except that spikes are left out. How often a defense plays a coverage counts every regular season play on which the passer dropped back. Neither plays a part in the chances. The chance to win, before and after a play, is nflverse's.
+
 The plays and the model are files in `web/src/simulator/data`. Routes and coverages are charted, and published after a season ends. To add one, put the year in `SEASONS` in the script and run:
 
 ```bash
 python scripts/build_simulator.py
+```
+
+**The guessing game.** Everyone gets the same 60 rounds of five, half of them picked. Visitors play against the computer, which goes by the chances and is right on 67% of the plays. Scores and unfinished rounds are kept in the browser only.
+
+The rounds aren't random. The plays were chosen for how much they swung a game, which a deep throw mostly does when it is caught, so random rounds would teach that deep throws are safe. Instead a script trades plays until as many are picked as the chances say, whether you go by the depth, the down or the score. Deal the rounds again when the plays, the model or the movement have changed. It takes about 20 seconds, the same plays always give the same rounds, and visitors keep their totals:
+
+```bash
+cd web
+npm run deal
 ```
 
 Data: FTN Data via [nflverse](https://github.com/nflverse/nflverse-data), CC BY-SA 4.0, and nflverse play-by-play, CC BY 4.0. The files in that folder are shared under CC BY-SA 4.0 as well, but for the Next Gen Stats averages in them, which belong to the NFL. The [licence note](web/src/simulator/data/LICENSE.md) there says which is which. The code of the app is not covered by it.

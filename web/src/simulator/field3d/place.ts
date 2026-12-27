@@ -29,12 +29,6 @@ export function yardNumbers(yardsToEndZone: number): YardNumber[] {
   }));
 }
 
-/** "Amon-Ra St. Brown" is St. Brown and "Marvin Harrison Jr." is Harrison. */
-export function lastName(name: string) {
-  const words = name.trim().split(/\s+/).filter((word, i) => i === 0 || !/^(jr|sr|ii|iii|iv|v)\.?$/i.test(word));
-  return words.slice(1).join(" ") || name;
-}
-
 /** A picture lying on the grass. `right` is the direction its text runs, and `cell` the part of the texture: left, top, right, bottom from 0 to 1. */
 export interface Decal { at: Spot; right: Spot; width: number; height: number; cell: [number, number, number, number] }
 

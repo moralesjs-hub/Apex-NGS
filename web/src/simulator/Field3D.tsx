@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlayClock } from "./clock";
 import css from "./Field3D.module.css";
-import { lastName } from "./field3d/place";
+import { lastName } from "./field3d/names";
 import { FieldScene } from "./field3d/scene";
 import { stolen } from "./field3d/shot";
 import { type Layers, type Play, type Simulation, spaceText, type View, type Zone } from "./types";
@@ -15,6 +15,10 @@ export interface Field3DProps {
   view: View;
   /** What the picture shows, in words. */
   summary: string;
+  /** Before the ball lands in the guessing game: nothing tells who gets it, neither the picture nor the text in it. */
+  blind?: boolean;
+  /** For the same game: the camera goes with the ball, and once it is down only the man who has it stands out. */
+  close?: boolean;
 }
 
 /** Seconds. After a pause of the browser the play goes on from where it was, and doesn't jump. */
@@ -31,7 +35,7 @@ const gapAt = (simulation: Simulation, target: number) => {
 };
 
 /** The simulated play on a 3D field. It fills the width of its parent, and moves the clock while the play runs. */
-export function Field3D({ play, simulation, clock, zones, layers, view, summary }: Field3DProps) {
+export function Field3D({ play, simulation, clock, zones, layers, view, summary, blind = false, close = false }: Field3DProps) {
   const host = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLDivElement>(null);
   const tags = { passer: useRef<HTMLSpanElement>(null), target: useRef<HTMLSpanElement>(null), nearest: useRef<HTMLSpanElement>(null), gap: useRef<HTMLSpanElement>(null) };
@@ -93,12 +97,16 @@ export function Field3D({ play, simulation, clock, zones, layers, view, summary 
   }, [clock]);
 
   // A new clock makes a new scene, so it is a dependency of all that the scene has to be told.
+  useEffect(() => { scene.current?.setGame(blind, close); redraw.current(); }, [clock, blind, close]);
   useEffect(() => { scene.current?.setPlay(play, simulation); redraw.current(); }, [clock, play, simulation]);
   useEffect(() => { scene.current?.setZones(zones); redraw.current(); }, [clock, zones]);
   useEffect(() => { scene.current?.setLayers(layers); redraw.current(); }, [clock, layers]);
   useEffect(() => { scene.current?.setView(view); redraw.current(); }, [clock, view]);
 
   const drag = useRef<number | null>(null);
+  const taken = stolen(play, simulation);
+  /** In the game nobody of the defense matters, unless he ends up with the ball. */
+  const [rival, space] = [!blind && (!close || taken), !blind && !close && !taken];
   const names = { passer: play.attackers[play.passer]!, target: play.attackers[play.target]!, nearest: play.defenders[simulation.nearest]! };
 
   return (
@@ -121,12 +129,12 @@ export function Field3D({ play, simulation, clock, zones, layers, view, summary 
       <div ref={picture} className={css.picture} role="img" aria-label={summary}>
         <span ref={tags.passer} className={css.offense}>{lastName(names.passer.name)}</span>
         <span ref={tags.target} className={css.offense}>{lastName(names.target.name)}</span>
-        <span ref={tags.nearest} className={css.defense}>{lastName(names.nearest.name)}</span>
-        <span ref={tags.gap} className={css.gap}>{!stolen(play, simulation) && spaceText(gapAt(simulation, play.target))}</span>
+        <span ref={tags.nearest} className={css.defense} hidden={!rival}>{rival && lastName(names.nearest.name)}</span>
+        <span ref={tags.gap} className={css.gap} hidden={!space}>{space && spaceText(gapAt(simulation, play.target))}</span>
       </div>
       {state !== "working" && (
         <p className={css.message}>
-          {state === "none" ? "The 3D field needs WebGL, which this browser doesn't have or has turned off. The numbers still work." : "The 3D field stopped, because the graphics card was needed elsewhere. The numbers still work."}
+          {state === "none" ? "The 3D field needs WebGL, which this browser doesn't have or has turned off. The rest still works." : "The 3D field stopped, because the graphics card was needed elsewhere. The rest still works."}
         </p>
       )}
     </div>

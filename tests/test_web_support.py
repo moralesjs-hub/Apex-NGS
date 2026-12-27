@@ -145,6 +145,12 @@ def test_each_page_says_what_it_is(site):
     assert title(site("/nothing")) == "Not found | Apex-NGS" and tag(site("/nothing"), "og:url") is None
 
 
+def test_the_simulator_names_both_of_its_parts(site):
+    about = tag(site("/simulator?round=2"), "description")
+    assert "chance of a catch" in about and "caught or picked" in about
+    assert len(about) <= 160  # Search engines cut what is longer.
+
+
 @pytest.mark.parametrize("address, expected", [
     ("/start-sit?p=00-1,00-2&week=16", 'Jahmyr Gibbs or Chuba "<b>" O\'Hubbard'),
     ("/start-sit?p=00-1", "Start/Sit"),
@@ -158,8 +164,10 @@ def test_each_page_says_what_it_is(site):
     ("/linebackers?player=00-9", "Linebackers"),
     ("/quarterbacks?wr=00-1", "Quarterbacks"),
     ("/simulator?play=2025_09_CHI_CIN-5069&cover=cover-1", "Simulator"),
+    ("/simulator?round=12", "Caught or picked? Round 12"),
+    ("/simulator?round=<b>1", "Caught or picked?"),
 ])
-def test_links_about_players_name_them(site, address, expected):
+def test_links_about_players_and_rounds_name_them(site, address, expected):
     page = site(address)
     assert title(page) == tag(page, "og:title") == f"{expected} | Apex-NGS"
     assert "<b>" not in page.text

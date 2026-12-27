@@ -107,8 +107,8 @@ function ballGeometry() {
   return geometry;
 }
 
-/** The men who matter for the throw. */
-export interface Stars { passer: number; target: number; nearest: number }
+/** The men who matter for the throw. Null is one who may not stand out, or doesn't matter. */
+export interface Stars { passer: number; target: number | null; nearest: number | null }
 
 /** Both teams, the ball, and what is on the ground beneath them. */
 export class Squad {
@@ -266,6 +266,7 @@ export class Squad {
 
     const { passer, target, nearest } = this.stars;
     [passer, target, nearest].forEach((man, i) => {
+      if (man === null) return this.rings.setMatrixAt(i, M.makeScale(0, 0, 0));
       const { x, y } = everyone[man]!;
       this.rings.setMatrixAt(i, M.compose(toScene({ x, y }, 0, V), Q.identity(), SIZE.setScalar(1.75 * scale)));
     });

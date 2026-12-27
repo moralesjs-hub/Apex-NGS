@@ -827,6 +827,25 @@ function carryOn(scene: Scene, spot: Spot, leaving: Spot, step: number): { track
   return { track: walk(way, times, step, Math.ceil(seconds / step)).slice(1), finish, seconds };
 }
 
+/** How a man who went all the way runs home with the ball he intercepted: around the crowd in the middle, and up the field on that side. */
+function runBack({ scene: { play: { defenders, situation: { yardsToEndZone } }, inside }, plan: { spot, place }, frames, step }: Stage, thief: number, path: Spot[]): { track: Spot[]; seconds: number } {
+  const before = path[frames - 1]!;
+  const leaving = { x: (spot.x - before.x) / step, y: (spot.y - before.y) / step };
+  const fast = Math.hypot(leaving.x, leaving.y);
+  // First he has to stop.
+  const turning = inside(towards(spot, { x: spot.x + leaving.x, y: spot.y + leaving.y }, fast < 0.5 ? 0 : fast ** 2 / (2 * HARD_BRAKE) + 0.3));
+  const goal = yardsToEndZone - 103;
+  const run = turning.x - goal;
+  const out = Math.abs(spot.y) > 8 ? Math.sign(spot.y) : Math.sign(spot.y - place.y) || 1;
+  const wide = turning.y + out * clamp(17 - out * turning.y, 0, run * 0.6);
+  const way = trace([
+    [spot.x, spot.y], [turning.x, turning.y, 1.5], [turning.x - Math.min(run * 0.3, 7), mix(turning.y, wide, 0.55), 4], [turning.x - Math.min(run * 0.7, 18), wide, 8], [goal, wide],
+  ]);
+  const times = timing(way, { cruise: Math.min(8.6, quickness(defenders[thief]!.pos)), from: fast, to: 0.4 });
+  const seconds = times.at(-1)! + 0.35;
+  return { track: walk(way, times, step, Math.ceil(seconds / step)).slice(1), seconds };
+}
+
 type Tracks = (Spot[] | undefined)[];
 
 /** Everything that is settled before the others are steered through the play. */
@@ -1087,7 +1106,7 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
   const chasers = new Map<number, Spot>();
   const gather = () => {
     if (!caught && !stolen) return;
-    const [team, first, run, last] = caught ? [theirs, ours.length, carrier.slice(frames), finish] : [ours, 0, [spot], spot];
+    const [team, first, run, last] = caught ? [theirs, ours.length, carrier.slice(frames), finish] : [ours, 0, result.returned ? paths[closest]!.slice(frames) : [spot], spot];
     /** How close he gets to the run if he goes for it now. */
     const off = (man: number) => Math.min(...run.map((at, k) => gap(at, team[man]!) - 6 * k * step));
     const others = team.map((_, i) => i).filter((i) => i !== (caught ? closest : passer)).sort((a, b) => off(a) - off(b)).slice(0, caught && !result.touchdown ? 4 : 3);
@@ -1114,11 +1133,11 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
     // The picture stops before anyone could react.
     if (!scene.real) return { x: body.x + body.vx * 0.22, y: body.y + body.vy * 0.22, top };
     if (stolen && man === closest) {
-      // In the end zone he stays, unless he went all the way. Elsewhere he starts back around the target, or away from the crowd in the middle.
-      if (spot.x >= yardsToEndZone && !result.returned) return coast(body, 3);
+      // In the end zone he stays. Elsewhere he starts back around the target, or away from the crowd in the middle.
+      if (spot.x >= yardsToEndZone) return coast(body, 3);
       const [dx, dy] = [spot.x - catcher.x, spot.y - catcher.y];
       const aside = dx > 1 && Math.abs(dy) > 0.8 ? Math.sign(dy) : Math.abs(spot.y) < 18 ? Math.sign(spot.y) : 0;
-      return { x: Math.max(yardsToEndZone - (result.returned ? 105 : 98), body.x - 3), y: body.y + aside * 2, top: result.returned ? 7.5 : 5 };
+      return { x: Math.max(yardsToEndZone - 98, body.x - 3), y: body.y + aside * 2, top: 5 };
     }
     const beside = chasers.get(ours.length + man);
     if (!beside) return coast(body, 3);
@@ -1133,6 +1152,8 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
     if (man === passer) return coast(body, 2);
     if (k <= frames && blockers.includes(man)) return block(man, body, time);
     const beside = chasers.get(man);
+    // Nobody catches the one who goes all the way, and those he comes towards are too late.
+    if (beside && result.returned) return { x: theirs[closest]!.x + 1.5 + Math.abs(beside.x), y: theirs[closest]!.y + beside.y, top: 7.5 };
     if (beside) return { x: theirs[closest]!.x + beside.x, y: theirs[closest]!.y + beside.y, top: 6 };
     return caught && leads.includes(man) && body.x < finish.x - 5 ? { x: body.x + 3, y: body.y, top: 5.5 } : coast(body, 3);
   };
@@ -1319,7 +1340,7 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   const route = walk(path, times.map((time) => (late < 1.04 ? time * late : time)), step, frames);
   route[frames] = { ...place };
   const leaving = { x: (place.x - route[frames - 1]!.x) / step, y: (place.y - route[frames - 1]!.y) / step };
-  const { track, finish, seconds } = carryOn(scene, place, leaving, step);
+  const { track, finish, seconds: usual } = carryOn(scene, place, leaving, step);
 
   // More rushers keep more men in to block: backs first, then tight ends.
   const { rushers } = setup;
@@ -1333,7 +1354,7 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   runRoutes({ scene, plan, frames, step, scripts, cuts, staying });
 
   const defense = lineUpDefense(scene, plan, staying, scripts);
-  const total = frames + Math.max(SPARE, Math.ceil(seconds / step));
+  const total = frames + Math.max(SPARE, Math.ceil(usual / step));
   const stage: Stage = { scene, plan, defense, arrival, step, frames, total, scripts, cuts, staying, finish };
   const rush = planRush(stage);
 
@@ -1344,7 +1365,12 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   const nearest = scene.thief >= 0 ? scene.thief : (covering.length ? covering : defense.rushing).reduce((best, i) => (missing(i) < missing(best) ? i : best));
   const paths = setPaths(stage, rush, alone, nearest, leaving);
   paths.forEach((way, i) => { if (way) defense.starts[i] = way[0]!; });
-  const tracks = runPlay(stage, rush, paths, nearest, total);
+  const back = scene.stolen && play.result.returned ? runBack(stage, nearest, paths[nearest]!) : null;
+  if (back) {
+    paths[nearest]!.splice(frames + 1, Infinity, ...back.track);
+    stage.total = frames + back.track.length;
+  }
+  const tracks = runPlay(stage, rush, paths, nearest, stage.total);
 
   // Whoever is still too close is moved a little, spread over the time before and after: unblocked rushers at the release, and everyone
   // but the closest at the arrival.
@@ -1372,7 +1398,7 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   const ball = followBall(stage, nearest, pose);
   // The last moments of a real play slow down to a still picture. Of any other nobody knows how it goes on, so it stops when the ball is there.
   const slow = real ? 0.8 : 0;
-  const end = arrival + seconds + slow / 2;
+  const end = arrival + (back?.seconds ?? usual) + slow / 2;
   return {
     release, arrival, end, spot, real, nearest, rushing: defense.rushing,
     at(time: number): Frame {

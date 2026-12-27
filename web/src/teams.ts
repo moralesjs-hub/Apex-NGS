@@ -36,6 +36,9 @@ const TEAMS: Record<string, string[]> = {
   WAS: ["Washington", "Commanders", "WSH"],
 };
 
+/** "Bears" for CHI. All of them end in an s. */
+export const NICKNAMES: Record<string, string> = Object.fromEntries(Object.entries(TEAMS).map(([code, [, nickname]]) => [code, nickname!]));
+
 /** Other sites' codes for teams, in lower case, such as "jac" for JAX. Without the ones that several teams could mean. */
 export const TEAM_ALIASES: Record<string, string> = Object.fromEntries(
   Object.entries(TEAMS).flatMap(([code, names]) =>

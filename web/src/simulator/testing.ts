@@ -1,4 +1,4 @@
-import type { Play } from "./types";
+import type { Play, Tally } from "./types";
 
 /** For tests: a real play, except for the receiver's averages. */
 export const PLAY: Play = {
@@ -154,11 +154,31 @@ export const PLAY: Play = {
     "intercepted": false,
     "interceptor": null,
     "returned": false,
+    "before": 42,
     "swing": 21.6
   },
+  "passing": [
+    [270, 203, 14, 2],
+    [106, 62, 5, 2],
+    [62, 26, 4, 2]
+  ],
   "receiver": {
     "separation": 2.8,
     "airYards": 11.2,
     "manShare": 0.31
   }
+};
+
+/** The same play, but it ended the other way: a catch was picked by a corner, and a pick was caught for a few yards. The passer's season then counts it as that. */
+export const turned = (play: Play): Play => {
+  const { result, setup, week, defenders, passing } = play;
+  const now = result.intercepted ? 1 : -1;
+  const depth = Number(setup.airYards >= 10) + Number(setup.airYards >= 20);
+  const [short, middle, deep] = passing.map(([throws, caught, touchdowns, picked], i): Tally => (i === depth && week <= 18 ? [throws, caught + now, touchdowns, picked - now] : [throws, caught, touchdowns, picked]));
+  return {
+    ...play, passing: [short!, middle!, deep!],
+    result: result.intercepted
+      ? { ...result, complete: true, yards: setup.airYards + 3, intercepted: false, interceptor: null, returned: false, swing: 21 }
+      : { ...result, complete: false, yards: 0, touchdown: false, intercepted: true, interceptor: defenders.findIndex(({ pos }) => pos === "CB"), swing: -21 },
+  };
 };

@@ -48,6 +48,9 @@ export interface Man {
   number: number | null;
 }
 
+/** How a passer's throws of one depth ended in a regular season. Incomplete ones are what is left. */
+export type Tally = [throws: number, caught: number, touchdowns: number, picked: number];
+
 /** A real pass. Who played, the setup, the situation and the result are real. Where everyone ran is not in the data. */
 export interface Play {
   /** Game and play, such as "2025_15_DET_MIN-1234". */
@@ -82,12 +85,18 @@ export interface Play {
     interceptor: number | null;
     /** Whether an interception was run back for a touchdown. */
     returned: boolean;
-    /** Change in the offense's chance to win, in points of a hundred. */
+    /** The offense's chance to win before the play, in percent, and how many points the play changed it by. */
+    before: number;
     swing: number;
   };
+  /** The passer's season: throws under 10 yards deep, from 10 to 19, and from 20 on. */
+  passing: [Tally, Tally, Tally];
   /** The target's Next Gen Stats average for the season, or null if he had too few targets. */
   receiver: { separation: number; airYards: number; manShare: number } | null;
 }
+
+/** The three ways a throw can end, as shares that make 1. */
+export interface Odds { caught: number; incomplete: number; picked: number }
 
 /** One thing behind the chance: how many points of a hundred it adds, against an average throw. */
 export interface Driver { key: string; label: string; points: number }
