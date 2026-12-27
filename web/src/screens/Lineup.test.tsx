@@ -456,6 +456,28 @@ it("ends with the league that was chosen last, whichever answers first", async (
   expect(url.get("roster")).toBe(HOME);
 });
 
+it("doesn't put a league on screen after Undo", async () => {
+  store("10001.10002");
+  const user = await withTwo();
+  const box = await leagueBox();
+  let answer = () => {};
+  const waiting = new Promise<void>((done) => { answer = done; });
+  const usual = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (to, init) => {
+    if (to.endsWith("/L2/rosters")) await waiting;
+    return usual(to, init);
+  });
+  await user.selectOptions(box, "Family");
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(url.get("roster")).toBe("10001.10002"));
+  answer();
+  await act(() => new Promise((done) => { setTimeout(done, 50); }));
+  fetchMock.mockImplementation(usual);
+  expect(url.get("roster")).toBe("10001.10002");
+  expect(saved()).toMatchObject({ roster: "10001.10002" });
+  expect(box.value).toBe("L1");
+});
+
 it("keeps who has started apart for each league", async () => {
   // Sleeper is still in week 15, so its starters say nothing about week 16.
   const user = await (async () => {

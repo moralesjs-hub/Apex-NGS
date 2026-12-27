@@ -310,6 +310,9 @@ export function Lineup() {
       text,
       whole: true,
       run: () => {
+        // A league that is still on its way was chosen before this.
+        lastSwitch.current++;
+        setSwitching(null);
         if (teamBefore) applyTeam(teamBefore);
         // Unless another tab has saved something new.
         now();
