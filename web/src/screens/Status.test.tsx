@@ -46,7 +46,7 @@ it("leads with when the numbers were updated, in the visitor's time, and through
   expect(screen.getAllByRole("term")[0]!.textContent).toBe("Player stats");
   await waitFor(() => expect(value("Fantasy projections")).toBe(`Updated ${localTime("2026-12-26T12:00:00Z")}`));
   await waitFor(() => expect(value("Quarterbacks in 2026")).toBe("2"));
-  expect(value("Receivers in 2026")).toBe("3");
+  expect(value("Receivers and tight ends in 2026")).toBe("3");
   expect(value("Seasons")).toBe("2026, 2025");
   cleanup();
 
@@ -81,7 +81,7 @@ it("notices on Check again that the API went away, and came back", async () => {
   healthy = false;
   await userEvent.click(again);
   await waitFor(() => expect(value("API")).toContain("Not reachable"));
-  expect(value("Receivers in 2026")).toBe("3");
+  expect(value("Receivers and tight ends in 2026")).toBe("3");
   healthy = true;
   await waitFor(() => expect(again.disabled).toBe(false));
   await userEvent.click(again);

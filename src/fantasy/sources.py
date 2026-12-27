@@ -77,7 +77,7 @@ def plain_name(name: str) -> str:
     return re.sub(r" (jr|sr|ii|iii|iv|v)$", "", text)
 
 
-def _download(client: httpx.Client, url: str) -> pd.DataFrame:
+def download(client: httpx.Client, url: str) -> pd.DataFrame:
     response = client.get(url)
     response.raise_for_status()
     return pd.read_parquet(io.BytesIO(response.content))
@@ -176,7 +176,7 @@ def may_be_unpublished(games: pd.DataFrame, season: int, now: datetime) -> bool:
 def load(seasons: Sequence[int], now: datetime, transport: Optional[httpx.BaseTransport] = None) -> Sources:
     """Downloads the given seasons, or `open_seasons` if there are none."""
     with httpx.Client(follow_redirects=True, timeout=60, transport=transport) as client, ThreadPoolExecutor(6) as pool:
-        schedule = _download(client, f"{NFLVERSE}/schedules/games.parquet")
+        schedule = download(client, f"{NFLVERSE}/schedules/games.parquet")
         games = tidy_games(schedule, schedule.season.unique())
         seasons = list(seasons) or open_seasons(games, now)
         unknown = sorted(set(seasons) - set(games.season))
@@ -186,14 +186,14 @@ def load(seasons: Sequence[int], now: datetime, transport: Optional[httpx.BaseTr
 
         def fetch(kind: str, season: int) -> Optional[pd.DataFrame]:
             try:
-                return _download(client, FILES[kind].format(season))
+                return download(client, FILES[kind].format(season))
             except httpx.HTTPStatusError as error:
                 if error.response.status_code == 404 and may_be_unpublished(games, season, now):
                     return None
                 raise
 
         wanted = list(product(FILES, seasons))
-        directory = pool.submit(_download, client, f"{NFLVERSE}/players/players.parquet")
+        directory = pool.submit(download, client, f"{NFLVERSE}/players/players.parquet")
         frames = dict(zip(wanted, pool.map(lambda file: fetch(*file), wanted)))
         players = directory.result()
 

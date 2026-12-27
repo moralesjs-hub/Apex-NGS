@@ -16,7 +16,7 @@ export interface ExplorerConfig<T> {
   title: string;
   lede: string;
   /** URL key that holds the selected player. */
-  urlKey: "wr" | "qb";
+  urlKey: "wr" | "qb" | "player";
   /** Plural, lower case. */
   noun: string;
   x: Measure<T>;
@@ -31,8 +31,11 @@ export interface ExplorerConfig<T> {
   leaders: [Leader<T>, ...Leader<T>[]];
   /** Plain explanations of the made-up measures. */
   notes: string[];
+  /** Said when the season has nobody. */
+  empty?: string;
 }
-interface Leader<T> { label: string; measure: Measure<T> }
+/** `lowest`: the smallest number leads. Not for the first one, which also sets the order of the table. */
+interface Leader<T> { label: string; measure: Measure<T>; lowest?: boolean }
 
 /** Players who fit the search. "brown" is A.J. Brown and not every Brown, so a part of a team's name counts only when it is in nobody's name. */
 export function search<T extends Player>(players: T[], query: string): T[] {
@@ -44,8 +47,8 @@ export function search<T extends Player>(players: T[], query: string): T[] {
   return found.filter(({ fit }) => !named || fit < Fit.TeamPart).map(({ player }) => player);
 }
 
-const leaderOf = <T,>(rows: T[], m: Measure<T>): T | undefined =>
-  rows.reduce<T | undefined>((best, row) => (best === undefined || m.value(row) > m.value(best) ? row : best), undefined);
+const leaderOf = <T,>(rows: T[], m: Measure<T>, lowest = false): T | undefined =>
+  rows.reduce<T | undefined>((best, row) => (best === undefined || (lowest ? m.value(row) < m.value(best) : m.value(row) > m.value(best)) ? row : best), undefined);
 
 export function ordinal(n: number): string {
   const tail = n % 100 > 10 && n % 100 < 14 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th");
@@ -111,7 +114,7 @@ export function Explorer<T extends SeasonRow>({ config, query, children }: Props
           The {season} {config.noun} could not be loaded.
         </Message>
       ) : query.data.length === 0 ? (
-        <Message title={`No ${config.noun} for ${season}`}>Pick another season above.</Message>
+        <Message title={`No ${config.noun} for ${season}`}>{config.empty ?? "Pick another season above."}</Message>
       ) : (
         <Loaded config={config} all={query.data} stale={query.isPlaceholderData}>{children}</Loaded>
       )}
@@ -233,8 +236,8 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
       {/* Below the search box, which would jump if these went away above it. The best of a search is not the best of the season. */}
       {rows.length > 0 && !q.trim() && (
         <ul className={css.leaders} aria-label={`Leaders among the ${noun} shown`}>
-          {config.leaders.map(({ label, measure }) => {
-            const leader = leaderOf(rows, measure)!;
+          {config.leaders.map(({ label, measure, lowest }) => {
+            const leader = leaderOf(rows, measure, lowest)!;
             return (
               <li key={label}>
                 <button type="button" onClick={() => select(leader.player_id)}>

@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import type { QuarterbackWeek, ReceiverWeek, Trend } from "../api";
+import type { Trend } from "../api";
 import { MEASURES, signed } from "../measures";
 import { useSeason } from "../state";
 import css from "./PlayerDetail.module.css";
@@ -93,11 +93,11 @@ interface WeeklyProps<W, T> {
   toPoint: (week: W) => TrendPoint;
   measure: Measure<T>;
   row: T;
-  /** What a week needs enough of to be listed. */
-  volume: string;
+  /** What a week needs enough of to be listed. Without it, every game is. */
+  volume?: string;
 }
 
-export function Weekly<W extends ReceiverWeek | QuarterbackWeek, T>({ title, query, toPoint, measure, row, volume }: WeeklyProps<W, T>) {
+export function Weekly<W, T>({ title, query, toPoint, measure, row, volume }: WeeklyProps<W, T>) {
   const points = query.data?.weeks.map(toPoint) ?? [];
   const playoffs = points.some((p) => p.week > LAST_REGULAR_WEEK && p.value !== null);
   return (
@@ -111,7 +111,7 @@ export function Weekly<W extends ReceiverWeek | QuarterbackWeek, T>({ title, que
           <button type="button" className="button" onClick={() => void query.refetch()}>Try again</button>
         </div>
       ) : points.every((p) => p.value === null) ? (
-        <p className="muted">No single week had enough {volume} to be listed.</p>
+        <p className="muted">{volume ? `No single week had enough ${volume} to be listed.` : "No games to show yet."}</p>
       ) : (
         <>
           <TrendChart
@@ -121,7 +121,7 @@ export function Weekly<W extends ReceiverWeek | QuarterbackWeek, T>({ title, que
             average={measure.value(row)}
           />
           <p className={css.note}>
-            By week. The dashed line is the season average{playoffs && ", which leaves out the playoffs"}. Gaps are weeks not played or with too few {volume}.
+            By week. The dashed line is the season average{playoffs && ", which leaves out the playoffs"}. Gaps are weeks not played{volume && ` or with too few ${volume}`}.
           </p>
         </>
       )}

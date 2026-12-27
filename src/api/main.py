@@ -14,10 +14,13 @@ from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
     LAST_REGULAR_WEEK,
+    add_positions,
     available_seasons,
     calculate_qb_pressure_profile,
     calculate_receiver_efficiency,
     find_player_record,
+    find_position_stats,
+    find_position_trend,
     find_season_history,
     find_weekly_trend,
     latest_season,
@@ -28,6 +31,7 @@ from src.api import fantasy, limits, refresh
 from src.api.web import mount_web
 from src.db.models import FantasyGame, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
+from src.ingestion.player_stats import Position
 from src.services.pdf_report import generate_scouting_pdf
 
 logging.basicConfig()  # without this, only warnings are shown, and without their source
@@ -295,6 +299,7 @@ def get_receivers(min_targets: int = 15, season: Optional[int] = None, db: Sessi
     season = season if season is not None else latest_season(db)
     results = calculate_receiver_efficiency(db=db, min_targets=min_targets, season=season)
     teams_now(db, results, season)
+    add_positions(db, results)
     return {"season": season, "count": len(results), "data": results}
 
 
@@ -304,6 +309,21 @@ def get_qbs(min_attempts: int = 20, season: Optional[int] = None, db: Session = 
     results = calculate_qb_pressure_profile(db=db, min_attempts=min_attempts, season=season)
     teams_now(db, results, season)
     return {"season": season, "count": len(results), "data": results}
+
+
+@app.get("/api/analytics/positions/{position}")
+def get_position(position: Position, season: Optional[int] = None, db: Session = Depends(get_db)):
+    """Season figures of everyone with enough plays at a position other than quarterback, receiver and tight end."""
+    season = season if season is not None else latest_season(db)
+    results = find_position_stats(db, position.value, season)
+    return {"season": season, "count": len(results), "data": results}
+
+
+@app.get("/api/analytics/positions/{position}/{player_id}")
+def get_position_trend(position: Position, player_id: str, season: Optional[int] = None, db: Session = Depends(get_db)):
+    """Game-by-game figures of one season, and the totals of every season he has, newest first."""
+    season = season if season is not None else latest_season(db)
+    return {"player_id": player_id, "season": season, **find_position_trend(db, position.value, player_id, season)}
 
 
 @app.get("/api/analytics/player-percentiles/{player_id}")

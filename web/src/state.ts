@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useState } from "react";
 import { UNSAFE_NavigationContext, useLocation, useNavigate, useSearchParams, type Location } from "react-router";
+import { POSITIONS } from "./positions";
 
 /** The season on screen. App only renders screens once it is known. */
 export const SeasonContext = createContext<number | null>(null);
@@ -56,6 +57,7 @@ export function useUrlState() {
 
 /** Keys that only their own screen understands. Its menu link brings them back; links to other screens never hold them. */
 const OWN: Record<string, string[]> = {
+  ...Object.fromEntries(POSITIONS.filter((p) => p.urlKey === "player").map((p) => [p.path, ["player"]])),
   "/start-sit": ["p", "week", "scoring"],
   "/lineup": ["roster", "slots", "started", "week", "scoring", "example"],
 };

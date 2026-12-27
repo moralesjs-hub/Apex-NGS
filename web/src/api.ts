@@ -16,6 +16,8 @@ export interface Receiver {
   air_yards: number;
   route_separation_index: number;
   cushion_delta: number;
+  /** "WR" or "TE". Missing or null when it isn't known. */
+  position?: string | null;
 }
 
 export interface Quarterback {
@@ -31,6 +33,13 @@ export interface Quarterback {
   passer_rating: number;
   pressure_risk_index: number;
 }
+
+/** The positions that have a list of their own in the API, by its name there. */
+export type StatPosition = "rb" | "edge" | "dt" | "lb" | "cb" | "s" | "k" | "p";
+/** Someone at one of those. `K` is the measures that his position has, by their keys in measures.ts. */
+export type Specialist<K extends string = string> = Player & { season: number } & Record<K, number>;
+/** One game. A figure that isn't out yet is null. */
+export type SpecialistWeek<K extends string = string> = { week: number } & Record<K, number | null>;
 
 export type Player = Pick<Receiver, "player_id" | "player_name" | "team" | "now_team">;
 
@@ -205,6 +214,20 @@ export const useQuarterbacks = (season: number) =>
     queryFn: async () =>
       (await request<{ data: Quarterback[] }>(`/api/analytics/qbs?min_attempts=${WHOLE_COHORT}&season=${season}`)).data,
     placeholderData: keepPreviousData,
+  });
+
+export const usePosition = <K extends string>(position: StatPosition, season: number) =>
+  useQuery({
+    queryKey: ["position", position, season],
+    queryFn: async () => (await request<{ data: Specialist<K>[] }>(`/api/analytics/positions/${position}?season=${season}`)).data,
+    placeholderData: keepPreviousData,
+  });
+
+export const usePositionTrend = <K extends string, W extends string>(position: StatPosition, playerId: string, season: number) =>
+  useQuery({
+    queryKey: ["position-trend", position, playerId, season],
+    queryFn: () =>
+      request<Trend<SpecialistWeek<W>, Specialist<K>>>(`/api/analytics/positions/${position}/${encodeURIComponent(playerId)}?season=${season}`),
   });
 
 export const usePercentiles = (playerId: string | undefined, season: number) =>

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from src.api import main, refresh
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.fantasy import ingest
-from src.ingestion import ngs_loader
+from src.ingestion import ngs_loader, player_stats
 from tests.conftest import passer, receiver
 
 SECRET = "a long random secret"
@@ -30,6 +30,7 @@ def loads(monkeypatch):
     monkeypatch.setenv("CRON_SECRET", SECRET)
     monkeypatch.setattr(ingest, "refresh", stand_in("fantasy"))
     monkeypatch.setattr(refresh, "refresh_ngs", stand_in("ngs"))
+    monkeypatch.setattr(player_stats, "refresh", stand_in("positions"))
     return ran, errors
 
 
@@ -38,11 +39,11 @@ def client():
     return TestClient(main.app)
 
 
-def test_the_scheduler_refreshes_both(client, loads):
+def test_the_scheduler_refreshes_everything(client, loads):
     response = client.get("/api/cron/refresh", headers=CALLED)
 
-    assert (response.status_code, response.json()) == (200, {"fantasy": "loaded", "next_gen_stats": "loaded"})
-    assert loads[0] == ["fantasy", "ngs"]
+    assert (response.status_code, response.json()) == (200, {"fantasy": "loaded", "next_gen_stats": "loaded", "positions": "loaded"})
+    assert loads[0] == ["fantasy", "ngs", "positions"]
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}, {"Authorization": SECRET}])
@@ -59,13 +60,13 @@ def test_without_a_secret_nobody_can(client, loads, monkeypatch, secret):
     assert loads[0] == []
 
 
-def test_one_failure_does_not_stop_the_other_but_fails_the_run(client, loads):
+def test_one_failure_does_not_stop_the_others_but_fails_the_run(client, loads):
     ran, errors = loads
     errors["fantasy"] = ValueError("postgresql://user:password@host")
     response = client.get("/api/cron/refresh", headers=CALLED)
 
-    assert (response.status_code, response.json()) == (500, {"fantasy": "failed", "next_gen_stats": "loaded"})
-    assert ran == ["fantasy", "ngs"]
+    assert (response.status_code, response.json()) == (500, {"fantasy": "failed", "next_gen_stats": "loaded", "positions": "loaded"})
+    assert ran == ["fantasy", "ngs", "positions"]
 
 
 def test_a_run_sent_twice_is_not_a_failure(client, loads):
