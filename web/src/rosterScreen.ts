@@ -1,5 +1,6 @@
 import type { FantasyPlayer } from "./fantasy";
-import { isSuffix, lastName, MAX_OPTIONS, POSITION, TEAM_ALIASES, wordsOf, type Unclear } from "./rosterText";
+import { edits, isSuffix, lastName, MAX_OPTIONS, POSITION, wordsOf, type Unclear } from "./rosterText";
+import { TEAM_ALIASES } from "./teams";
 
 export interface ReadRoster { found: FantasyPlayer[]; unclear: Unclear[] }
 
@@ -13,14 +14,7 @@ const alike = (text: string) => text.replace(/[1i|]/g, "l").replace(/0/g, "o").r
 
 /** Whether at most `most` letters have to be changed, added or left out. */
 function near(a: string, b: string, most: number): boolean {
-  if (Math.abs(a.length - b.length) > most) return false;
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-    row = next;
-  }
-  return row[b.length]! <= most;
+  return Math.abs(a.length - b.length) <= most && edits(a, b) <= most;
 }
 
 /**

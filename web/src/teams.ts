@@ -1,6 +1,6 @@
 import type { Player } from "./api";
 
-/** What people call each team, by the code in the data: city, nickname, then short forms and other sites' codes. */
+/** What people call each team, by the code in the data: city, nickname, then short forms, other sites' codes and old ones. */
 const TEAMS: Record<string, string[]> = {
   ARI: ["Arizona", "Cardinals", "ARZ"],
   ATL: ["Atlanta", "Falcons"],
@@ -18,9 +18,9 @@ const TEAMS: Record<string, string[]> = {
   IND: ["Indianapolis", "Colts"],
   JAX: ["Jacksonville", "Jaguars", "Jags", "JAC"],
   KC: ["Kansas City", "Chiefs", "KAN"],
-  LA: ["Los Angeles", "Rams", "LAR"],
-  LAC: ["Los Angeles", "Chargers", "LA"],
-  LV: ["Las Vegas", "Raiders", "LVR"],
+  LA: ["Los Angeles", "Rams", "LAR", "STL"],
+  LAC: ["Los Angeles", "Chargers", "LA", "SD"],
+  LV: ["Las Vegas", "Raiders", "LVR", "OAK"],
   MIA: ["Miami", "Dolphins"],
   MIN: ["Minnesota", "Vikings"],
   NE: ["New England", "Patriots", "Pats", "NWE"],
@@ -35,6 +35,13 @@ const TEAMS: Record<string, string[]> = {
   TEN: ["Tennessee", "Titans"],
   WAS: ["Washington", "Commanders", "WSH"],
 };
+
+/** Other sites' codes for teams, in lower case, such as "jac" for JAX. Without the ones that several teams could mean. */
+export const TEAM_ALIASES: Record<string, string> = Object.fromEntries(
+  Object.entries(TEAMS).flatMap(([code, names]) =>
+    names.filter((name) => /^[A-Z]{2,3}$/.test(name) && !(name in TEAMS) && name !== "NY").map((name) => [name.toLowerCase(), code]),
+  ),
+);
 
 /** Words without case, accents and punctuation, so "aj" finds "A.J." and "st brown" finds "St. Brown". */
 const wordsOf = (text: string) =>

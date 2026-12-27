@@ -919,6 +919,33 @@ def make_pick(db: Session, player_ids: Sequence[str], week: Optional[int], scori
 
 EXAMPLE_POSITIONS = ("WR", "RB", "TE")
 EXAMPLES = 2
+EXAMPLE_ROSTER = {"QB": 2, "RB": 4, "WR": 4, "TE": 2}
+EXAMPLE_STEP = 5  # the example roster has about every fifth player, because nobody has only the best ones
+
+
+def _healthy(db: Session, calendar: Calendar, week: int, now: datetime, limits: Dict[str, int]) -> Dict[str, List[Candidate]]:
+    """The best healthy players of a week who can still play, or who did if the week is over. Best first, by position."""
+    replay = calendar.is_replay(week, now)
+    teams = {team for game in calendar.games.get(week, ()) if replay or game.kickoff > now
+             for team in (game.home_team, game.away_team)}
+    best = func.coalesce(FantasyProjection.points, FantasyProjection.points_without_lines).desc()
+    ids = [
+        player_id for position, limit in limits.items() for player_id, in
+        db.query(FantasyProjection.player_id)
+        .join(FantasyPlayer, FantasyPlayer.player_id == FantasyProjection.player_id)
+        .filter(FantasyProjection.season == calendar.season, FantasyProjection.week == week, FantasyProjection.scoring == "ppr",
+                FantasyPlayer.position == position, FantasyPlayer.team.in_(teams))
+        .order_by(best, FantasyProjection.player_id).limit(limit)
+    ] if teams else []
+    entries = _load(db, ids, calendar, week, "ppr", replay) if ids else []
+    passers = _passers(db, calendar.season, week, teams) if "QB" in limits and entries else {}
+    for entry in entries:
+        _set_status(entry, now, calendar, replay)
+        if entry.status == "ok":
+            _set_idle(entry, calendar, week, passers)
+    ready = sorted((entry for entry in entries if entry.status == "ok" and not entry.note and not entry.idle),
+                   key=lambda entry: -_projected(entry))
+    return {position: [entry for entry in ready if entry.player.position == position] for position in limits}
 
 
 def examples(db: Session, now: datetime) -> List[List[str]]:
@@ -927,30 +954,40 @@ def examples(db: Session, now: datetime) -> List[List[str]]:
         season = _latest_season(db)
         week = _current_week(db, season, now)
         calendar = Calendar.load(db, season)
-        teams = {team for game in calendar.games.get(week, ()) if game.kickoff > now
-                 for team in (game.home_team, game.away_team)}
-        best = func.coalesce(FantasyProjection.points, FantasyProjection.points_without_lines).desc()
-        ids = [
-            player_id for position in EXAMPLE_POSITIONS for player_id, in
-            db.query(FantasyProjection.player_id)
-            .join(FantasyPlayer, FantasyPlayer.player_id == FantasyProjection.player_id)
-            .filter(FantasyProjection.season == season, FantasyProjection.week == week, FantasyProjection.scoring == "ppr",
-                    FantasyPlayer.position == position, FantasyPlayer.team.in_(teams))
-            .order_by(best, FantasyProjection.player_id).limit(12)
-        ] if teams else []
-        entries = _load(db, ids, calendar, week, "ppr", False) if ids else []
-        for entry in entries:
-            _set_status(entry, now, calendar, False)
-            if entry.status == "ok":
-                _set_idle(entry, calendar, week, {})
+        if calendar.kicked_off(week, now):
+            return []
+        healthy = _healthy(db, calendar, week, now, dict.fromkeys(EXAMPLE_POSITIONS, 12))
     found = []
-    for position in EXAMPLE_POSITIONS:
-        ready = sorted((entry for entry in entries if entry.player.position == position and entry.status == "ok"
-                        and not entry.note and not entry.idle), key=lambda entry: -_projected(entry))
+    for ready in healthy.values():
         other = next((entry for entry in ready[1:] if entry.team != ready[0].team), None)
         if other:
             found.append([ready[0].player.player_id, other.player.player_id])
     return found[:EXAMPLES]
+
+
+def example_lineup(db: Session, now: datetime) -> Optional[dict]:
+    """A roster to try, and the week to show it in: the first one in which nobody has played yet.
+
+    Once the last week of the season has begun there is no such week. Then it takes those who can still play, and
+    in the end the latest week that is over.
+    """
+    with _loaded(db):
+        season = _latest_season(db)
+        current = _current_week(db, season, now)
+        calendar = Calendar.load(db, season)
+        projected = {week for week, in db.query(FantasyProjection.week).filter_by(season=season).distinct()}
+        begun = any(game.kickoff <= now for game in calendar.games[current])
+        for week in (current + 1, *range(current, 0, -1)) if begun else (current,):
+            if week not in projected:
+                continue
+            limits = {position: count * EXAMPLE_STEP * 2 for position, count in EXAMPLE_ROSTER.items()}
+            healthy = _healthy(db, calendar, week, now, limits)
+            if all(len(healthy[position]) >= count for position, count in EXAMPLE_ROSTER.items()):
+                return {"week": week, "player_ids": [
+                    entry.player.player_id for position, count in EXAMPLE_ROSTER.items()
+                    for entry in healthy[position][::min(EXAMPLE_STEP, len(healthy[position]) // count)][:count]
+                ]}
+    return None
 
 
 # Keeping score

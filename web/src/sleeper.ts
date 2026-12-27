@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "./api";
 import type { Scoring } from "./fantasy";
 import { describeSlots, MAX_ROSTER, readRoster, readSlots, slotInfo, USUAL_SLOTS, writeRoster, writeSlots, type Lineup, type Slot, type Slots } from "./lineup";
@@ -200,25 +201,36 @@ export function storedSynced(): string | null {
   }
 }
 
+/** A league as it was written. */
+function readKept(league: Row | undefined): SleeperLeague | null {
+  const slots = readSlots(league?.slots);
+  if (!league || !slots) return null;
+  const kept = {
+    league_id: league.league_id as string, name: league.name as string, teams: league.teams as number, slots,
+    scoring: league.scoring as Scoring, notes: texts(league.notes), apart: typeof league.apart === "string" ? league.apart : null,
+  };
+  const sound = [kept.league_id, kept.name].every((v) => typeof v === "string" && v) && Number.isFinite(kept.teams)
+    && ["ppr", "half", "standard"].includes(kept.scoring);
+  return sound ? kept : null;
+}
+const writeKept = (league: SleeperLeague) => ({ ...league, slots: writeSlots(league.slots) });
+
 export function readSynced(): Synced | null {
   try {
     const s = JSON.parse(storedSynced() ?? "null") as Row | null;
-    const [user, league] = [s?.user, s?.league] as (Row | undefined)[];
-    const slots = readSlots(league?.slots);
-    if (!s || !user || !league || !slots) return null;
+    const user = s?.user as Row | undefined;
+    const league = readKept(s?.league as Row | undefined);
+    if (!s || !user || !league) return null;
     const list = (value: unknown) => readRoster(typeof value === "string" ? value : null);
     const synced: Synced = {
       user: { user_id: user.user_id as string, name: user.name as string },
-      league: {
-        league_id: league.league_id as string, name: league.name as string, teams: league.teams as number, slots,
-        scoring: league.scoring as Scoring, notes: texts(league.notes), apart: typeof league.apart === "string" ? league.apart : null,
-      },
+      league,
       roster: list(s.roster), starters: list(s.starters), reserve: list(s.reserve), notes: texts(s.notes),
       unseen: s.unseen as number, week: s.week as number, season: s.season as number, at: s.at as number,
     };
     const { unseen, week, season, at } = synced;
-    const sound = synced.roster.length > 0 && [synced.user.user_id, synced.user.name, synced.league.league_id, synced.league.name].every((v) => typeof v === "string" && v)
-      && [unseen, week, season, at, synced.league.teams].every(Number.isFinite) && ["ppr", "half", "standard"].includes(synced.league.scoring);
+    const sound = synced.roster.length > 0 && [synced.user.user_id, synced.user.name].every((v) => typeof v === "string" && v)
+      && [unseen, week, season, at].every(Number.isFinite);
     return sound ? synced : null;
   } catch {
     // Not ours.
@@ -230,11 +242,62 @@ export function saveSynced(synced: Synced) {
   try {
     const { roster, starters, reserve, league } = synced;
     window.localStorage.setItem(KEY, JSON.stringify({
-      ...synced, roster: writeRoster(roster), starters: writeRoster(starters), reserve: writeRoster(reserve), league: { ...league, slots: writeSlots(league.slots) },
+      ...synced, roster: writeRoster(roster), starters: writeRoster(starters), reserve: writeRoster(reserve), league: writeKept(league),
     }));
   } catch {
     // It has to be entered again next time.
   }
+}
+
+const LEAGUES_KEY = "apex-ngs.sleeper-leagues";
+interface Leagues { leagues: SleeperLeague[]; /** When Sleeper listed them. */ at: number }
+
+function readLeagues(userId: string, season: number): Leagues | null {
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(LEAGUES_KEY) ?? "null") as Row | null;
+    if (!kept || kept.user_id !== userId || kept.season !== season || !Number.isFinite(kept.at)) return null;
+    return { leagues: rows(kept.leagues).flatMap((league) => readKept(league) ?? []), at: kept.at as number };
+  } catch {
+    // Not ours.
+    return null;
+  }
+}
+
+function saveLeagues(userId: string, season: number, leagues: SleeperLeague[]) {
+  try {
+    window.localStorage.setItem(LEAGUES_KEY, JSON.stringify({ user_id: userId, season, at: Date.now(), leagues: leagues.map(writeKept) }));
+  } catch {
+    // They are asked for again next time.
+  }
+}
+
+/** The leagues of whoever's team is on this device. They are there at once, and asked for again when the page opens. */
+export function useLeagues(user: SleeperUser | undefined, season: number | null | undefined) {
+  const client = useQueryClient();
+  const key = (userId: string, year: number) => ["sleeper-leagues", userId, year];
+  const [userId, year] = [user?.user_id ?? "", season ?? 0];
+  const { data } = useQuery({
+    queryKey: key(userId, year),
+    queryFn: async () => {
+      const leagues = await findLeagues(user!, year);
+      saveLeagues(userId, year, leagues);
+      return leagues;
+    },
+    enabled: user !== undefined && year > 0,
+    initialData: () => readLeagues(userId, year)?.leagues,
+    initialDataUpdatedAt: () => readLeagues(userId, year)?.at,
+    staleTime: 10 * 60_000,
+    // Without an answer the list on this device still works.
+    retry: false,
+  });
+  return {
+    leagues: data ?? [],
+    /** Keeps a list that was just read. */
+    remember: (of: SleeperUser, leagues: SleeperLeague[]) => {
+      saveLeagues(of.user_id, year, leagues);
+      client.setQueryData(key(of.user_id, year), leagues);
+    },
+  };
 }
 
 export const describeLeague = ({ teams, scoring, slots }: SleeperLeague) =>

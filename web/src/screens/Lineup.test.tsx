@@ -48,7 +48,7 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/status") {
     return json({
       loaded, season: 2026, week: 16, updated_at: null, questions: { enabled: false, left: 0, limit: 0 },
-      weeks: [{ week: 5, upcoming: false }, { week: 16, upcoming: true }],
+      weeks: [{ week: 5, upcoming: false }, { week: 16, upcoming: true }, { week: 17, upcoming: true }],
     });
   }
   if (url === "/api/fantasy/players") return json({ players: all });
@@ -57,6 +57,7 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/lineup") return lineup(JSON.parse(String(init.body)));
   if (url === "/api/fantasy/weather?week=16") return weather();
   if (url === "/api/fantasy/lineup/history") return history();
+  if (url === "/api/fantasy/lineup/example") return json({ week: 17, player_ids: all.map((p) => p.player_id) });
   return json({ detail: "Not in this test" }, 404);
 });
 const sent = (path = "lineup") =>
@@ -378,6 +379,148 @@ async function withTeam(team: Record<string, unknown> = TEAM, search = "") {
   await screen.findByText(/^From Sleeper, checked/);
   return user;
 }
+
+const OTHER = { players: ["3", "4", "6"], starters: ["3"] };
+/** Two leagues with a team of their own. The second one scores PPR and has a spot for a tight end. */
+const twoLeagues = (path: string) => {
+  const leagues = [league("L1", "Office"), { ...league("L2", "Family"), roster_positions: ["QB", "RB", "WR", "TE"], scoring_settings: { rec: 1 } }];
+  return onSleeper(leagues, path.includes("L2") ? OTHER : TEAM)(path);
+};
+const place = () => ["roster", "slots", "scoring", "week"].map((key) => url.get(key));
+async function withTwo() {
+  sleeper = twoLeagues;
+  const user = open();
+  await enter(user, "jaden");
+  await user.click(await screen.findByRole("button", { name: /^Office/ }));
+  await waitFor(() => expect(place()).toEqual([HOME, "1-1-1-0-1-0", "half", "16"]));
+  return user;
+}
+const leagueBox = () => screen.findByRole<HTMLSelectElement>("combobox", { name: "Sleeper league" });
+
+it("switches between Sleeper leagues from the bar, and back with Undo", async () => {
+  const user = await withTwo();
+  const box = await leagueBox();
+  expect([...box.options].map((o) => o.text)).toEqual(["Office", "Family"]);
+  await user.selectOptions(screen.getByRole("combobox", { name: "Week" }), "17");
+  await user.selectOptions(box, "Family");
+  await waitFor(() => expect(place()).toEqual(["10003.10004.10006", "1-1-1-1-0-0", "ppr", "17"]));
+  expect(box.value).toBe("L2");
+  expect(document.activeElement).toBe(box);
+  expect(screen.getByText("Switched to Family.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(place()).toEqual([HOME, "1-1-1-0-1-0", "half", "17"]));
+  expect(box.value).toBe("L1");
+});
+
+it("offers the leagues on the next visit, also when Sleeper doesn't answer", async () => {
+  await withTwo();
+  cleanup();
+  sleeper = () => { throw new TypeError("offline"); };
+  const user = open();
+  const box = await leagueBox();
+  await user.selectOptions(box, "Family");
+  expect((await screen.findByRole("alert")).textContent).toMatch(/^Sleeper can't be reached/);
+  expect(box.value).toBe("L1");
+  expect(url.get("roster")).toBe(HOME);
+  sleeper = twoLeagues;
+  await user.selectOptions(box, "Family");
+  await waitFor(() => expect(url.get("roster")).toBe("10003.10004.10006"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("finds the leagues of a team that was read before they were remembered", async () => {
+  await withTwo();
+  cleanup();
+  window.localStorage.removeItem("apex-ngs.sleeper-leagues");
+  open();
+  expect([...(await leagueBox()).options].map((o) => o.text)).toEqual(["Office", "Family"]);
+});
+
+it("ends with the league that was chosen last, whichever answers first", async () => {
+  const user = await withTwo();
+  const box = await leagueBox();
+  let answer = () => {};
+  const waiting = new Promise<void>((done) => { answer = done; });
+  const usual = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (to, init) => {
+    if (to.endsWith("/L2/rosters")) await waiting;
+    return usual(to, init);
+  });
+  await user.selectOptions(box, "Family");
+  expect(box.value).toBe("L2");
+  await user.selectOptions(box, "Office");
+  answer();
+  await act(() => new Promise((done) => { setTimeout(done, 50); }));
+  fetchMock.mockImplementation(usual);
+  expect(box.value).toBe("L1");
+  expect(url.get("roster")).toBe(HOME);
+});
+
+it("keeps who has started apart for each league", async () => {
+  // Sleeper is still in week 15, so its starters say nothing about week 16.
+  const user = await (async () => {
+    const before = twoLeagues;
+    sleeper = (path) => (path === "/state/nfl" ? json({ week: 15 }) : before(path));
+    const user = open();
+    await enter(user, "jaden");
+    await user.click(await screen.findByRole("button", { name: /^Office/ }));
+    return user;
+  })();
+  // Chase is on both teams.
+  await user.click(await screen.findByRole("button", { name: "I started Ja'Marr Chase" }));
+  await waitFor(() => expect(url.get("started")).toBe("10004"));
+  await user.selectOptions(await leagueBox(), "Family");
+  await waitFor(() => expect(url.get("roster")).toBe("10003.10004.10006"));
+  expect(url.get("started")).toBeNull();
+  await user.selectOptions(await leagueBox(), "Office");
+  await waitFor(() => expect(url.get("roster")).toBe(HOME));
+  expect(url.get("started")).toBe("10004");
+});
+
+it("shows an example in the week it is for, and starts over with this week", async () => {
+  const user = open();
+  await user.click(await screen.findByRole("button", { name: "See an example" }));
+  await waitFor(() => expect(url.get("week")).toBe("17"));
+  expect(url.get("roster")).toBe(FULL);
+  expect(await screen.findByText(/^This is an example roster/)).toBeTruthy();
+  expect(saved()).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Clear" }));
+  expect([url.get("roster"), url.get("week")]).toEqual([null, null]);
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect([url.get("roster"), url.get("week")]).toEqual([FULL, "17"]);
+  expect(await screen.findByText(/^This is an example roster/)).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: "Remove Josh Allen" }));
+  // Changed, it is the visitor's own.
+  expect(screen.queryByText(/^This is an example roster/)).toBeNull();
+});
+
+it("closes a weather note on Escape or a tap elsewhere, which still does what it does", async () => {
+  weather = () => json({ games: [{ teams: ["BUF", "MIN", "HOU"], kind: "rain", text: "Rain, 40 degrees" }] });
+  const user = open(`?roster=${FULL}`);
+  const symbol = (name: string) => screen.findByRole("button", { name: `Weather for ${name}` });
+  const notes = () => screen.queryAllByText("Rain, 40 degrees.");
+  const allen = await symbol("Josh Allen");
+  await user.click(allen);
+  await user.keyboard("{Escape}");
+  expect(notes()).toHaveLength(0);
+  expect(document.activeElement).toBe(allen);
+  await user.click(allen);
+  await user.click(notes()[0]!);
+  expect(notes()).toHaveLength(1);
+  await user.click(await symbol("Nico Collins"));
+  expect(notes()).toHaveLength(1);
+  expect(allen.getAttribute("aria-expanded")).toBe("false");
+  await user.click(screen.getByRole("heading", { name: "Bench" }));
+  expect(notes()).toHaveLength(0);
+  await user.click(allen);
+  await user.click(screen.getByRole("button", { name: "Remove Travis Kelce" }));
+  expect(notes()).toHaveLength(0);
+  expect(url.get("roster")).not.toContain("10006");
+  // Before the click the note is still there, or the button would move away from under a finger.
+  await user.click(allen);
+  await user.pointer({ keys: "[MouseLeft>]", target: screen.getByRole("button", { name: "Clear" }) });
+  expect(notes()).toHaveLength(1);
+});
 
 it("only gives Sleeper advice for the lineup spots of the league", async () => {
   const user = await withTeam();
