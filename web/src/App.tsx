@@ -24,6 +24,7 @@ const Coverage = screen(async () => (await import("./screens/Coverage")).Coverag
 const Lineup = screen(async () => (await import("./screens/Lineup")).Lineup);
 const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks")).Quarterbacks);
 const Specialists = screen(async () => (await import("./screens/Specialists")).Specialists);
+const Simulator = screen(async () => (await import("./screens/Simulator")).Simulator);
 const Search = screen(async () => (await import("./screens/Search")).Search);
 const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
@@ -44,6 +45,7 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
       ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage /> },
+      { path: "/simulator", label: "Simulator", element: <Simulator />, ownData: true },
       { path: "/search", label: "Search", element: <Search /> },
       { path: "/go-long", label: "Go Long", element: <GoLong />, ownData: true },
     ],

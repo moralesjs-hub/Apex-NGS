@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { finishToday } from "./goLong/testing";
+import { loadPlays, SEASONS } from "./simulator/model";
 
 /** Holds the Compare download back until a test lets it finish. */
 const download = vi.hoisted(() => {
@@ -85,7 +86,7 @@ it("groups the screens under two sections and reopens each where it was left", a
 
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/receivers");
-  expect(tabs()).toEqual(["Players", "Compare", "Coverage", "Search", "Go Long"]);
+  expect(tabs()).toEqual(["Players", "Compare", "Coverage", "Simulator", "Search", "Go Long"]);
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Fantasy helper"));
@@ -97,6 +98,36 @@ it("groups the screens under two sections and reopens each where it was left", a
   expect(address()).toBe("/status");
   await waitFor(() => expect(section("Stats").getAttribute("aria-current")).toBeNull());
   expect(screen.queryByRole("navigation", { name: "Screens" })).toBeNull();
+});
+
+it("opens the simulator without the stats, and brings its play back from another screen", async () => {
+  broken = true;
+  const play = `play=${(await loadPlays(SEASONS[0]!))[5]!.id}&route=slant`;
+  open(`/simulator?season=2025&${play}`);
+  expect(await screen.findByRole("heading", { name: "Play simulator" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Reset" })).toBeTruthy();
+  await waitFor(() => expect(document.title).toBe("Simulator | Apex-NGS"));
+  await userEvent.click(menu("Coverage"));
+  expect(address()).toBe("/coverage?season=2025");
+  await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
+  await userEvent.click(menu("Simulator"));
+  expect(address()).toBe(`/simulator?season=2025&${play}`);
+});
+
+it("leaves the address of the play before alone when Back comes right after a change", async () => {
+  const [first, ...others] = await loadPlays(SEASONS[0]!);
+  const second = others.find((p) => p.offense === first!.offense)!;
+  open(`/simulator?play=${first!.id}`);
+  await screen.findByTestId("chance");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Play" }), second.id);
+  await waitFor(() => expect(address()).toBe(`/simulator?play=${second.id}`));
+  const depth = await screen.findByRole<HTMLInputElement>("slider", { name: "Throw depth" });
+  fireEvent.change(depth, { target: { value: depth.min } });
+  act(() => window.history.back());
+  await waitFor(() => expect(address()).toBe(`/simulator?play=${first!.id}`));
+  await pause(400);
+  expect(address()).toBe(`/simulator?play=${first!.id}`);
+  expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
 });
 
 it("says when a season in the link isn't there, and puts the one it shows in the address", async () => {

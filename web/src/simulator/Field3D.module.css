@@ -1,0 +1,28 @@
+.field {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 380px; max-height: max(380px, min(640px, 74svh));
+  overflow: hidden; background: #0a130f; user-select: none; -webkit-user-select: none;
+  /* Sideways turns the camera. Up and down still scrolls the page. */
+  touch-action: pan-y; cursor: grab;
+}
+.field:active { cursor: grabbing; }
+
+.picture { position: absolute; inset: 0; pointer-events: none; }
+.picture canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.picture span {
+  /* Until the scene puts them where they belong. */
+  opacity: 0;
+  position: absolute; left: 0; top: 0; padding: 3px 7px 4px; border-radius: 4px; white-space: nowrap; will-change: transform;
+  background: rgb(10 19 15 / 0.84); font-size: 13px; font-weight: 640; line-height: 1.2;
+}
+.picture .offense { box-shadow: inset 0 -2px var(--offense-bright); }
+.picture .defense { box-shadow: inset 0 -2px var(--defense-bright); }
+.picture .gap { background: var(--chalk); color: var(--turf); }
+
+.message { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px max(24px, calc(50% - 26ch)); text-align: center; color: var(--muted); }
+.field:not([data-state="working"]) { cursor: auto; }
+.field:not([data-state="working"]) .picture > * { display: none; }
+.field[data-state="none"] { aspect-ratio: auto; min-height: 160px; }
+
+@media (max-width: 760px) {
+  .picture span { padding: 2px 6px 3px; font-size: 12px; }
+}

@@ -44,6 +44,7 @@ PAGES = {
     "/punters": ("Punters", "How far NFL punters kick, and how much of it counts."),
     "/compare": ("Compare", "Two NFL players side by side, ranked against everyone at the position."),
     "/coverage": ("Coverage", "Which coverages suit an NFL receiver, and which slow him down."),
+    "/simulator": ("Simulator", "Real NFL passes on a simulated 3D field. Change the throw or the defense and see the chance of a catch move."),
     "/search": ("Search", "Find NFL players by describing how they play."),
     "/go-long": ("Go Long", "Name NFL players. The less obvious your answer, the farther you throw."),
     "/status": ("Data status", "When the numbers on this site were last updated."),

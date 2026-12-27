@@ -1,0 +1,419 @@
+"""Makes the data of the play simulator: python scripts/build_simulator.py [--cache FOLDER]
+
+It downloads play-by-play, participation, FTN charting and Next Gen Stats from nflverse, fits the completion model, tests it
+on seasons it hasn't seen, and writes web/src/simulator/data. The same downloads always give the same files.
+"""
+import argparse
+import json
+import re
+import unicodedata
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import httpx
+import numpy as np
+import pandas as pd
+
+SOURCE = "https://github.com/nflverse/nflverse-data/releases/download"
+OUT = Path(__file__).resolve().parents[1] / "web" / "src" / "simulator" / "data"
+# FTN charts routes, coverages, pressure and time to throw since 2023. Before that they were charted differently.
+SEASONS = [2023, 2024, 2025]
+
+# As in web/src/simulator/types.ts.
+ROUTES = ["SCREEN", "SWING", "QUICK OUT", "TEXAS/ANGLE", "SHALLOW CROSS/DRAG", "SLANT", "HITCH/CURL", "IN/DIG", "DEEP OUT", "WHEEL", "CORNER", "POST", "GO"]
+# Left out: BLOWN, which is only called that because of how the play went, and COMBO, of which there are too few.
+COVERAGES = ["COVER_0", "COVER_1", "COVER_2", "2_MAN", "COVER_3", "COVER_4", "COVER_6", "COVER_9"]
+MAN = ["COVER_0", "COVER_1", "2_MAN"]
+SIDES = ["left", "middle", "right"]
+FORMATIONS = ["SHOTGUN", "UNDER CENTER", "PISTOL"]
+# These are never meant for behind the line. A throw that ended there was knocked down or charted wrong, so its depth says nothing.
+DOWNFIELD = ["SLANT", "IN/DIG", "DEEP OUT", "CORNER", "POST", "GO"]
+
+# Where the curve of the depth may bend.
+KNOTS = [0, 5, 10, 20, 30, 40]
+GROUPS = ["depth", "side", "route", "coverage", "rush", "time", "situation"]
+RIDGE = 3.0
+# How the depth works for one route rather than for all. Held back more, so that what all routes share ends up in the shared curve.
+ROUTE_RIDGE = 1000.0
+
+# Where the next depth begins that no longer counts as alike when real throws are looked up. Throws into the end zone are apart, and fewer.
+BANDS = [0, 5, 10, 15, 20, 30]
+END_ZONE_BANDS = [10, 20]
+
+PLAYS = 12
+MISSES = 3
+
+
+def read(cache: Path, release: str, name: str) -> Path:
+    path = cache / name
+    if not path.is_file():
+        part = path.with_suffix(".part")
+        with httpx.stream("GET", f"{SOURCE}/{release}/{name}", follow_redirects=True, timeout=120) as response:
+            response.raise_for_status()
+            with part.open("wb") as file:
+                for chunk in response.iter_bytes():
+                    file.write(chunk)
+        part.rename(path)
+    return path
+
+
+def load(cache: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    played = [
+        "game_id", "play_id", "season", "week", "home_team", "posteam", "defteam", "qtr", "time", "posteam_score", "defteam_score", "down", "ydstogo",
+        "yardline_100", "play_type", "pass_attempt", "sack", "qb_spike", "two_point_attempt", "air_yards", "pass_location", "complete_pass",
+        "interception", "pass_touchdown", "return_touchdown", "td_team", "yards_gained", "wpa", "cp", "penalty", "fumble", "lateral_reception",
+        "receiver_player_id", "receiver_player_name", "passer_player_id", "passer_player_name", "interception_player_id", "interception_player_name"]
+    men = [f"{side}_{what}" for side in ("offense", "defense") for what in ("players", "names", "positions", "numbers")]
+    seen = ["nflverse_game_id", "play_id", "offense_formation", "number_of_pass_rushers", "time_to_throw", "was_pressure", "route", "defense_coverage_type", *men]
+    charted = ["nflverse_game_id", "nflverse_play_id", "is_play_action", "is_qb_out_of_pocket", "is_throw_away", "is_trick_play"]
+    seasons = []
+    for year in SEASONS:
+        plays = pd.read_parquet(read(cache, "pbp", f"play_by_play_{year}.parquet"), columns=played)
+        part = pd.read_parquet(read(cache, "pbp_participation", f"pbp_participation_{year}.parquet"), columns=seen)
+        chart = pd.read_parquet(read(cache, "ftn_charting", f"ftn_charting_{year}.parquet"), columns=charted)
+        seasons.append(join(plays, part, chart))
+    ngs = pd.read_parquet(read(cache, "nextgen_stats", "ngs_receiving.parquet"))
+    return pd.concat(seasons, ignore_index=True), ngs[ngs.season.isin(SEASONS) & (ngs.season_type == "REG")]
+
+
+def join(plays: pd.DataFrame, part: pd.DataFrame, chart: pd.DataFrame) -> pd.DataFrame:
+    """The throws of a season that can be used: aimed at someone, and with everything the model asks for."""
+    part = part.rename(columns={"nflverse_game_id": "game_id"}).astype({"play_id": float})
+    chart = chart.rename(columns={"nflverse_game_id": "game_id", "nflverse_play_id": "play_id"}).astype({"play_id": float})
+    plays = plays[(plays.pass_attempt == 1) & (plays.sack == 0) & (plays.qb_spike == 0) & (plays.two_point_attempt == 0)]
+    throws = plays.dropna(subset=["air_yards", "receiver_player_id", "down", "yardline_100"]).astype({"play_id": float})
+    throws = throws.merge(part, on=["game_id", "play_id"], validate="1:1").merge(chart, on=["game_id", "play_id"], how="left", validate="1:1")
+    for flag in ("is_play_action", "is_qb_out_of_pocket", "is_throw_away", "is_trick_play"):
+        throws[flag] = throws[flag].fillna(0).astype(bool)
+    known = throws.route.isin(ROUTES) & throws.defense_coverage_type.isin(COVERAGES) & throws.pass_location.isin(SIDES)
+    known &= throws.time_to_throw.notna() & throws.was_pressure.notna()
+    # 0 stands for not counted.
+    known &= throws.number_of_pass_rushers.between(1, 11)
+    odd = (throws.air_yards <= 0) & throws.route.isin(DOWNFIELD)
+    throws = throws[known & ~odd & ~throws.is_throw_away]
+    throws = throws.assign(man=throws.defense_coverage_type.isin(MAN).astype(float), pressure=throws.was_pressure.astype(float))
+    return throws.sort_values(["game_id", "play_id"], kind="stable").reset_index(drop=True)
+
+
+def route_depths(throws: pd.DataFrame) -> Dict[str, dict]:
+    """For each route: how deep it is thrown on average, where it gets deeper than usual, and what is still seen now and then."""
+    out = {}
+    for route in ROUTES:
+        yards = throws.air_yards[throws.route == route]
+        low, usual, high = (int(q) for q in yards.quantile([0.02, 0.75, 0.98], interpolation="nearest"))
+        out[route] = {"mean": round(float(yards.mean()), 1), "far": usual, "from": low, "to": high}
+    return out
+
+
+def features(t: pd.DataFrame, depths: Dict[str, dict]) -> Dict[str, pd.DataFrame]:
+    """What the chance is made of, in the groups that the page shows. web/src/simulator/model.ts does the same, and a test compares them.
+
+    Rushers and time count from the usual, so that what they do at some depth isn't mistaken for what the depth does.
+    """
+    goal = t.yardline_100.astype(float)
+    # Play-by-play measures a throw into the end zone to the goal line, however deep it was.
+    depth = t.air_yards.clip(-8, 50).clip(upper=goal).astype(float)
+    short = goal - t.air_yards
+    pressure, rushers, time = t.pressure, t.number_of_pass_rushers.clip(3, 7).astype(float), t.time_to_throw.clip(1, 6)
+    ahead = depth.clip(0, 20) / 10
+    route = {name: (t.route == name).astype(float) for name in ROUTES}
+    return {
+        "depth": pd.DataFrame({
+            "depth": depth, **{f"depth>{k}": (depth - k).clip(lower=0) for k in KNOTS},
+            **{f"{name} depth": is_it * (depth - depths[name]["mean"]) for name, is_it in route.items()},
+            **{f"{name} far": is_it * (depth - depths[name]["far"]).clip(lower=0) for name, is_it in route.items()},
+            "past sticks": (t.air_yards >= t.ydstogo).astype(float),
+            "near goal": (4 - short).clip(lower=0) * (short > 0), "end zone": (short <= 0).astype(float),
+        }),
+        "side": pd.DataFrame({"middle": (t.pass_location == "middle").astype(float)}),
+        "route": pd.DataFrame(route),
+        "coverage": pd.DataFrame({name: (t.defense_coverage_type == name).astype(float) for name in COVERAGES}),
+        "rush": pd.DataFrame({"pressure": pressure, "pressure ahead": pressure * depth.clip(0, 15), "rushers": rushers - 4}),
+        "time": pd.DataFrame({
+            "time": time - 2.6, "time>4": (time - 4).clip(lower=0), "time ahead": (time - 2.6) * ahead, "time>4 ahead": (time - 4).clip(lower=0) * ahead,
+        }),
+        "situation": pd.DataFrame({
+            "out of pocket": t.is_qb_out_of_pocket.astype(float), "play action": t.is_play_action.astype(float),
+            "late down": (t.down >= 3).astype(float), "red zone": (20 - goal).clip(lower=0),
+        }),
+    }
+
+
+def table(groups: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+    return pd.concat([groups[group] for group in GROUPS], axis=1)
+
+
+def fit(x: pd.DataFrame, y: np.ndarray) -> pd.Series:
+    """Logistic regression by Newton's method, with a ridge on the standardized features. The first weight is the constant."""
+    mean, spread = x.mean().to_numpy(), x.std(ddof=0).to_numpy()
+    spread = np.where(spread > 0, spread, 1)
+    z = np.column_stack([np.ones(len(x)), (x.to_numpy() - mean) / spread])
+    ridge = np.array([0.0] + [ROUTE_RIDGE if name.endswith((" depth", " far")) else RIDGE for name in x.columns])
+    w = np.zeros(z.shape[1])
+    w[0] = np.log(y.mean() / (1 - y.mean()))
+    for _ in range(50):
+        p = 1 / (1 + np.exp(-z @ w))
+        step = np.linalg.solve((z * (p * (1 - p))[:, None]).T @ z + np.diag(ridge), z.T @ (y - p) - ridge * w)
+        w += step
+        if np.abs(step).max() < 1e-10:
+            break
+    raw = w[1:] / spread
+    return pd.Series(np.concatenate([[w[0] - raw @ mean], raw]), index=["constant", *x.columns])
+
+
+def predict(weights: pd.Series, x: pd.DataFrame) -> np.ndarray:
+    return 1 / (1 + np.exp(-(weights["constant"] + x.to_numpy() @ weights[x.columns].to_numpy())))
+
+
+def log_loss(y: np.ndarray, p: np.ndarray) -> float:
+    p = np.clip(p, 1e-9, 1 - 1e-9)
+    return float(-(y * np.log(p) + (1 - y) * np.log(1 - p)).mean())
+
+
+def ranked_right(y: np.ndarray, p: np.ndarray) -> float:
+    """How often a caught throw got a higher chance than one that wasn't (the area under the ROC curve)."""
+    rank, caught = pd.Series(p).rank().to_numpy(), y.sum()
+    return float((rank[y == 1].sum() - caught * (caught + 1) / 2) / (caught * (len(y) - caught)))
+
+
+def held_out(throws: pd.DataFrame, x: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
+    """The chance of every throw from a model that never saw its season, and what the other seasons' completion rate alone would say."""
+    y = throws.complete_pass.to_numpy()
+    chance, plain = np.zeros(len(y)), np.zeros(len(y))
+    for season in SEASONS:
+        now = (throws.season == season).to_numpy()
+        chance[now], plain[now] = predict(fit(x[~now], y[~now]), x[now]), y[~now].mean()
+    return chance, plain
+
+
+def accuracy(throws: pd.DataFrame, chance: np.ndarray, plain: np.ndarray) -> dict:
+    y = throws.complete_pass.to_numpy()
+    seasons = []
+    for season in SEASONS:
+        # Against the chance that comes with play-by-play, on the throws that have one.
+        k = ((throws.season == season) & throws.cp.notna()).to_numpy()
+        seasons.append({"season": season, "throws": int(k.sum()), "ranked": round(ranked_right(y[k], chance[k]), 3), "logLoss": round(log_loss(y[k], chance[k]), 4),
+                        "plain": round(log_loss(y[k], plain[k]), 4), "nflverse": round(log_loss(y[k], throws.cp.to_numpy()[k]), 4)})
+    order = np.argsort(chance, kind="stable")
+    tenths = [{"said": round(100 * float(chance[part].mean()), 1), "caught": round(100 * float(y[part].mean()), 1)} for part in np.array_split(order, 10)]
+    return {"throws": len(throws), "right": round(100 * float(((chance >= 0.5) == (y == 1)).mean()), 1), "always": round(100 * float(y.mean()), 1),
+            "widest": max(round(abs(t["said"] - t["caught"]), 1) for t in tenths), "tenths": tenths, "seasons": seasons}
+
+
+def real_throws(t: pd.DataFrame) -> dict:
+    """How many throws there were, how many were caught, and the yards each catch gained: by depth, side, zone or man, and without or with pressure."""
+    yards, caught = t.air_yards.to_numpy(), t.complete_pass.astype(int).to_numpy()
+    band = np.where(t.air_yards >= t.yardline_100, len(BANDS) + 1 + np.searchsorted(END_ZONE_BANDS, yards, side="right"), np.searchsorted(BANDS, yards, side="right"))
+    where = (band, t.pass_location.map(SIDES.index).to_numpy(), t.man.astype(int).to_numpy(), t.pressure.astype(int).to_numpy())
+    out = np.zeros((len(BANDS) + len(END_ZONE_BANDS) + 2, len(SIDES), 2, 2, 3), dtype=int)
+    for i, value in enumerate((1, caught, caught * t.yards_gained.fillna(0).astype(int).to_numpy())):
+        np.add.at(out, (*where, i), value)
+
+    def cell(counts):
+        return [cell(inner) for inner in counts] if isinstance(counts[0], list) else [*counts[:2], round(counts[2] / max(counts[1], 1), 1)]
+
+    return {"bands": BANDS, "endZoneBands": END_ZONE_BANDS, "throws": cell(out.tolist())}
+
+
+def averages(throws: pd.DataFrame, ngs: pd.DataFrame) -> pd.DataFrame:
+    """Every receiver's season: his Next Gen Stats averages, and how often he was thrown to against man coverage."""
+    season = ngs[ngs.week == 0].drop_duplicates(["season", "player_gsis_id"]).set_index(["season", "player_gsis_id"])
+    aimed = throws[throws.week <= 18].groupby(["season", "receiver_player_id"]).man.mean()
+    season = season[["avg_separation", "avg_intended_air_yards", "targets"]].join(aimed.rename_axis(season.index.names), how="inner")
+    return season.rename(columns={"avg_separation": "separation", "avg_intended_air_yards": "airYards", "man": "manShare"}).sort_index()
+
+
+def fit_separation(throws: pd.DataFrame, ngs: pd.DataFrame, receivers: pd.DataFrame) -> dict:
+    """How a receiver's space changes with the depth and with man coverage, from his weeks against his own season.
+
+    Next Gen Stats only publishes averages. So this shows how his average moves in weeks when he is thrown to differently, not what
+    happens on one throw, which is far more random. It is good enough to place a defender in a simulation, and is used for nothing else.
+    """
+    parts = ["behind", "short", "deep", "man"]
+    yards = throws.air_yards
+    throws = throws.assign(behind=yards.clip(upper=0), short=yards.clip(0, 10), deep=(yards - 10).clip(lower=0))
+    keys = ["season", "week", "player_gsis_id"]
+    weeks = ngs[ngs.week > 0].drop_duplicates(keys).set_index(keys)[["avg_separation", "targets"]]
+    weeks = weeks.join(throws.groupby(["season", "week", "receiver_player_id"])[parts].mean().rename_axis(keys), how="inner").dropna().sort_index()
+    season = weeks.index.get_level_values("season").to_numpy()
+    who = [season, weeks.index.get_level_values("player_gsis_id")]
+    size = weeks.pop("targets")
+    off = weeks - weeks.mul(size, axis=0).groupby(who).transform("sum").div(size.groupby(who).transform("sum"), axis=0)
+    x, y, root = off[parts].to_numpy(), off.avg_separation.to_numpy(), np.sqrt(size.to_numpy())
+
+    def solve(k: np.ndarray) -> np.ndarray:
+        return np.linalg.lstsq(x[k] * root[k, None], y[k] * root[k], rcond=None)[0]
+
+    left = np.zeros(len(y))
+    for year in sorted(set(season)):
+        left[season == year] = y[season == year] - x[season == year] @ solve(season != year)
+    miss, without = (float(np.sqrt(np.average(gap ** 2, weights=size))) for gap in (left, y))
+    slopes = solve(np.ones(len(y), dtype=bool))
+
+    # What the depth does to his usual throws isn't in his averages, but follows closely from his average depth.
+    curve = (throws[parts[:3]] @ slopes[:3]).groupby([throws.season, throws.receiver_player_id]).mean().rename_axis(receivers.index.names)
+    slope, start = np.polyfit(receivers.airYards, curve.reindex(receivers.index), 1)
+    league = receivers[["separation", "airYards", "manShare"]].mul(receivers.targets, axis=0).sum() / receivers.targets.sum()
+    return {**{part: round(float(value), 4) for part, value in zip(parts, slopes)}, "usual": [round(float(start), 4), round(float(slope), 4)],
+            "league": league.round(2).to_dict(),
+            "test": {"weeks": len(y), "explained": round(100 * (1 - miss ** 2 / without ** 2), 1), "miss": round(miss, 2), "missWithout": round(without, 2)}}
+
+
+def same_man(name: str, short: str) -> bool:
+    """Whether "Amon-Ra St. Brown" is the "A.St. Brown" of play-by-play. First names differ too often to be of use, so only the last ones count."""
+    def last(text: str) -> str:
+        letters = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+        return re.sub(r"[^a-z]", "", re.sub(r" (jr\.?|sr\.?|ii|iii|iv|v)$", "", letters.strip()))
+
+    end = last(short.partition(".")[2])
+    return bool(end) and last(name).endswith(end)
+
+
+def men(row, side: str) -> List[dict]:
+    lists = (getattr(row, f"{side}_{what}").split(";") for what in ("names", "positions", "numbers"))
+    return [{"name": name, "pos": pos, "number": int(number) if number.isdigit() else None} for name, pos, number in zip(*lists)]
+
+
+def as_setup(row) -> dict:
+    return {"route": row.route, "airYards": int(row.air_yards), "side": row.pass_location, "coverage": row.defense_coverage_type,
+            "rushers": int(min(max(row.number_of_pass_rushers, 3), 7)), "pressure": bool(row.pressure), "timeToThrow": round(float(row.time_to_throw), 1)}
+
+
+def as_situation(row) -> dict:
+    return {"down": int(row.down), "toGo": int(row.ydstogo), "yardsToEndZone": int(row.yardline_100),
+            "outOfPocket": bool(row.is_qb_out_of_pocket), "playAction": bool(row.is_play_action)}
+
+
+def as_play(row, receivers: pd.DataFrame) -> Optional[dict]:
+    """A throw as the page wants it (Play in types.ts), or None if the lists of players don't fit it."""
+    sides = {side: men(row, side) for side in ("offense", "defense")}
+    ids, others = row.offense_players.split(";"), row.defense_players.split(";")
+    if any(len(side) != 11 or not all(man["name"] and man["pos"] for man in side) for side in sides.values()) or not len(set(ids)) == len(set(others)) == 11:
+        return None
+    if row.passer_player_id not in ids or row.receiver_player_id not in ids:
+        return None
+    passer, target = ids.index(row.passer_player_id), ids.index(row.receiver_player_id)
+    thrower, catcher = sides["offense"][passer], sides["offense"][target]
+    if thrower["pos"] != "QB" or catcher["pos"] not in ("WR", "TE", "RB", "FB"):
+        return None
+    if not same_man(thrower["name"], row.passer_player_name) or not same_man(catcher["name"], row.receiver_player_name):
+        return None
+    intercepted = bool(row.interception)
+    interceptor = others.index(row.interception_player_id) if intercepted and row.interception_player_id in others else None
+    if intercepted and (interceptor is None or not same_man(sides["defense"][interceptor]["name"], row.interception_player_name)):
+        return None
+    known = (row.season, row.receiver_player_id)
+    receiver = receivers.loc[known] if known in receivers.index else None
+    complete = bool(row.complete_pass)
+    return {
+        "id": f"{row.game_id}-{int(row.play_id)}", "season": int(row.season), "week": int(row.week), "offense": row.posteam, "defense": row.defteam,
+        "home": row.home_team, "quarter": int(row.qtr), "clock": row.time, "score": [int(row.posteam_score), int(row.defteam_score)],
+        "formation": row.offense_formation, "attackers": sides["offense"], "defenders": sides["defense"], "passer": passer, "target": target,
+        "setup": as_setup(row), "situation": as_situation(row),
+        "result": {"complete": complete, "yards": int(row.yards_gained) if complete else 0, "touchdown": complete and bool(row.pass_touchdown),
+                   "intercepted": intercepted, "interceptor": interceptor, "returned": intercepted and row.return_touchdown == 1 and row.td_team == row.defteam,
+                   "swing": round(100 * float(row.wpa), 1)},
+        "receiver": None if receiver is None else {
+            "separation": round(float(receiver.separation), 1), "airYards": round(float(receiver.airYards), 1), "manShare": round(float(receiver.manShare), 2)},
+    }
+
+
+def pick_plays(throws: pd.DataFrame, depths: Dict[str, dict], receivers: pd.DataFrame) -> List[dict]:
+    """Each offense's throws that moved its chance to win the most, up or down. Some always went wrong, and no man or game takes over the list."""
+    low, high = (throws.route.map(lambda route: depths[route][end]) for end in ("from", "to"))
+    plain = (throws.play_type == "pass") & (throws.penalty != 1) & (throws.fumble != 1) & (throws.lateral_reception != 1) & ~throws.is_trick_play
+    fits = throws.offense_formation.isin(FORMATIONS) & throws.number_of_pass_rushers.between(3, 7) & throws.time_to_throw.between(0.7, 8)
+    fits &= throws.air_yards.between(low, high)
+    lists = [f"{side}_{what}" for side in ("offense", "defense") for what in ("players", "names", "positions", "numbers")]
+    whole = throws[["wpa", "time", "posteam_score", "defteam_score", "yards_gained", "passer_player_name", "receiver_player_name", *lists]].notna().all(axis=1)
+    # A first down that still cost the offense was about the clock or something else that the page can't explain.
+    whole &= ~((throws.complete_pass == 1) & (throws.yards_gained >= throws.ydstogo) & (throws.wpa < 0))
+    order = throws[plain & fits & whole].assign(size=lambda t: t.wpa.abs())
+    order = order.sort_values(["posteam", "size", "game_id", "play_id"], ascending=[True, False, True, True], kind="stable")
+    out = []
+    for _, group in order.groupby("posteam", sort=True):
+        chosen: List[tuple] = []
+
+        def add(rows, until: int) -> None:
+            for row in rows:
+                if len(chosen) >= until:
+                    return
+                near = [other for other, _ in chosen]
+                if any(row.Index == other.Index for other in near) or sum(row.receiver_player_id == other.receiver_player_id for other in near) >= 3:
+                    continue
+                if sum(row.game_id == other.game_id for other in near) >= 2 or sum(row.route == other.route for other in near) >= 4:
+                    continue
+                play = as_play(row, receivers)
+                if play:
+                    chosen.append((row, play))
+
+        add(group[group.complete_pass == 0].itertuples(), MISSES)
+        add(group.itertuples(), PLAYS)
+        out += [play for row, play in sorted(chosen, key=lambda pair: -pair[0].size)]
+    return out
+
+
+def checks(throws: pd.DataFrame, weights: pd.Series, depths: Dict[str, dict]) -> List[dict]:
+    """Setups with the chance worked out here, to test that the page works it out the same way: real ones, and made up ones at every edge."""
+    real = throws.iloc[np.linspace(0, len(throws) - 1, 21).astype(int)]
+    # The lists have different lengths, so that everything meets everything else.
+    goals, times, downs = [99, 1, 40, 3, 20, 7, 60, 21, 4, 12, 90], [0.7, 8, 2.6, 4, 1, 4.1, 6, 3.3], [(1, 10), (2, 3), (3, 15), (4, 1), (2, 30)]
+    rows = [{
+        "route": route, "air_yards": min(depths[route][end], goals[i % 11]), "pass_location": SIDES[i % 3], "defense_coverage_type": COVERAGES[(i + i // 8) % 8],
+        "number_of_pass_rushers": 3 + i % 5, "pressure": float(i // 2 % 2), "time_to_throw": times[(i + i // 8) % 8], "yardline_100": goals[i % 11],
+        "down": downs[i % 5][0], "ydstogo": min(downs[i % 5][1], goals[i % 11]), "is_qb_out_of_pocket": i % 3 == 0, "is_play_action": i % 4 == 0,
+    } for i, (end, route) in enumerate((end, route) for end in ("from", "far", "to") for route in ROUTES)]
+    rows = pd.concat([real, pd.DataFrame(rows)], ignore_index=True)
+    # As the page has them, which is rounded.
+    rows = rows.assign(time_to_throw=rows.time_to_throw.round(1), number_of_pass_rushers=rows.number_of_pass_rushers.clip(3, 7))
+    chance = predict(weights, table(features(rows, depths)))
+    return [{"setup": as_setup(row), "situation": as_situation(row), "chance": round(float(p), 6)} for row, p in zip(rows.itertuples(), chance)]
+
+
+def write(path: Path, content, deep: int = 1) -> None:
+    """Small, but with a line for each entry down to this level, so that a change can be read."""
+    def text(value, level: int) -> str:
+        entries = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+        if not level or not any(isinstance(entry, (dict, list)) for entry in entries):
+            return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        rows = [text(entry, level - 1) for entry in entries]
+        if isinstance(value, dict):
+            return "{\n" + ",\n".join(f"{json.dumps(key)}:{row}" for key, row in zip(value, rows)) + "\n}"
+        return "[\n" + ",\n".join(rows) + "\n]"
+
+    path.write_text(text(content, deep) + "\n", encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, default=Path(".simulator-cache"), help="folder for the downloads, kept between runs")
+    args = parser.parse_args()
+    args.cache.mkdir(parents=True, exist_ok=True)
+
+    throws, ngs = load(args.cache)
+    depths = route_depths(throws)
+    groups = features(throws, depths)
+    x = table(groups)
+    tested = accuracy(throws, *held_out(throws, x))
+    weights = fit(x, throws.complete_pass.to_numpy()).round(5)
+    receivers = averages(throws, ngs)
+    space = fit_separation(throws, ngs, receivers)
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    write(OUT / "model.json", {
+        "seasons": SEASONS[::-1], "knots": KNOTS, "routes": depths, "constant": float(weights["constant"]),
+        # `average` is what the group adds to the average throw.
+        "groups": {name: {"average": round(float((group @ weights[group.columns]).mean()), 5), "weights": weights[group.columns].to_dict()}
+                   for name, group in groups.items()},
+        "real": real_throws(throws), "separation": space, "accuracy": tested,
+    }, deep=3)
+    write(OUT / "checks.json", checks(throws, weights, depths))
+    for season in SEASONS:
+        plays = pick_plays(throws[throws.season == season], depths, receivers)
+        write(OUT / f"plays-{season}.json", plays)
+        print(f"{season}: {len(plays)} plays")
+    print(json.dumps({"accuracy": tested, "separation": space}, indent=1))
+
+
+if __name__ == "__main__":
+    main()

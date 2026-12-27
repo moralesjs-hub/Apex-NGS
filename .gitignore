@@ -10,3 +10,4 @@ web/dist/
 
 .vercel/
 .go-long-cache/
+.simulator-cache/

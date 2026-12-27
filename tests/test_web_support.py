@@ -157,6 +157,7 @@ def test_each_page_says_what_it_is(site):
     ("/linebackers?player=00-7", "Roquan Smith"),
     ("/linebackers?player=00-9", "Linebackers"),
     ("/quarterbacks?wr=00-1", "Quarterbacks"),
+    ("/simulator?play=2025_09_CHI_CIN-5069&cover=cover-1", "Simulator"),
 ])
 def test_links_about_players_name_them(site, address, expected):
     page = site(address)
