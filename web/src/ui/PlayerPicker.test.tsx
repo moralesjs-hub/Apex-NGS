@@ -38,6 +38,25 @@ test("finds by name or team, ignores punctuation, sorts by name", () => {
   expect(names(findPlayers(players, "brown det"))).toEqual(["Amon-Ra St. Brown"]);
 });
 
+test("finds by city, nickname and other codes, with names ahead of teams", () => {
+  const more: Player[] = [
+    { player_id: "1", player_name: "Brock Purdy", team: "QB, SF" },
+    { player_id: "2", player_name: "Miles Sanders", team: "RB, DAL" },
+    { player_id: "3", player_name: "Davante Adams", team: "WR, LA" },
+    { player_id: "4", player_name: "Sam LaPorta", team: "TE, DET" },
+    { player_id: "5", player_name: "Breece Hall", team: "RB, NYJ" },
+    { player_id: "6", player_name: "Ladd McConkey", team: "WR, LAC" },
+    { player_id: "7", player_name: "CeeDee Lamb", team: "WR, DAL" },
+  ];
+  expect(names(findPlayers(more, "san"))).toEqual(["Miles Sanders", "Brock Purdy"]);
+  expect(names(findPlayers(more, "la"))).toEqual(["CeeDee Lamb", "Ladd McConkey", "Sam LaPorta", "Davante Adams"]);
+  expect(names(findPlayers(more, "LAR"))).toEqual(["Davante Adams"]);
+  expect(names(findPlayers(more, "la rams"))).toEqual(["Davante Adams"]);
+  expect(names(findPlayers(more, "new york"))).toEqual(["Breece Hall"]);
+  expect(names(findPlayers(more, "Cowboys rb"))).toEqual(["Miles Sanders"]);
+  expect(findPlayers(more, "chiefs")).toEqual([]);
+});
+
 test("clears to search on focus and gets the current player back on blur", async () => {
   const { user, input, onChange } = setup();
   expect(input.value).toBe("Jaylen Waddle, MIA");
