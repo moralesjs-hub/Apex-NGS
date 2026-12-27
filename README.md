@@ -49,7 +49,7 @@ docker compose exec apex-ngs python -m src.fantasy.ingest
 ```
 
 ### 4. Open the App
-- Web app: http://localhost:8000 (start/sit is at http://localhost:8000/start-sit)
+- Web app: http://localhost:8000 (it opens on fantasy start/sit; the player stats start at http://localhost:8000/receivers)
 - API docs: http://localhost:8000/docs
 
 Stop everything with `docker compose down`. Add `-v` to also delete the loaded data.
@@ -82,7 +82,7 @@ npm install
 npm run dev
 ```
 
-To have the API serve it on port 8000 instead, as Docker does, run `npm run build` and restart the API. `npm test` runs its tests.
+To have the API serve it on port 8000 instead, as Docker does, run `npm run build` and restart the API. `npm test` runs its tests. The picture shown with shared links is `web/public/share.png`, made from `web/share-image.html`.
 
 In VS Code, the "Launch Apex-NGS (Port 8000)" configuration starts the database and the API.
 
@@ -128,7 +128,7 @@ Set these in `.env` or your host's settings. `.env.example` explains each one.
 - `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
 - `ADMIN_TOKEN`: stops visitors from rebuilding the search index and replacing saved scouting reports. In the web app the index buttons and "Write again" are then hidden; [use the token instead](#replacing-a-saved-report).
 - `TRUSTED_PROXIES`: not needed on Vercel. Elsewhere, 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
-- `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
+- `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, so that shared links show a preview picture. On Vercel that works without it. Also needed if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
 - `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
   - Questions can use at most two thirds of `AI_REQUESTS_PER_DAY`, and so can reports and searches together: 200 each of the default 300. If one runs out, the other still works. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use up either part, or both.
   - A request that Gemini refused or never got isn't counted. Failed reports and searches that Gemini may have charged for count in full. A question that Gemini was too slow to answer counts for the site, but not for the visitor.

@@ -169,13 +169,21 @@ export async function downloadPdf(playerId: string, season: number) {
   setTimeout(() => URL.revokeObjectURL(link.href), 40_000);
 }
 
-export const useSeasons = () =>
-  useQuery({
-    queryKey: ["seasons"],
-    queryFn: () => request<{ seasons: number[]; default: number | null; last_week?: Record<string, number> }>("/api/analytics/seasons"),
-  });
+/** Older versions of the API only send the first two. */
+interface Seasons {
+  seasons: number[];
+  default: number | null;
+  /** The latest week with figures, by season. Playoff weeks don't count, as in the season totals. */
+  last_week?: Record<string, number>;
+  /** Whether the default season's last week still has games to come. */
+  in_progress?: boolean;
+  updated_at?: string | null;
+}
 
-/** The latest week with stats in the season on screen, or null when that isn't known. */
+export const useSeasons = () =>
+  useQuery({ queryKey: ["seasons"], queryFn: () => request<Seasons>("/api/analytics/seasons") });
+
+/** The latest week in the figures of the season on screen, or null if that isn't known. */
 export function useStatsWeek(): number | null {
   const season = useSeason();
   return useSeasons().data?.last_week?.[season] ?? null;

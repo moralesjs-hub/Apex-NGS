@@ -5,7 +5,7 @@ import {
   type SearchMatch, type SearchResponse,
 } from "../api";
 import { useSeason, useUrlState } from "../state";
-import { Message } from "../ui/Message";
+import { DevHint, Message } from "../ui/Message";
 import { Prose } from "../ui/Prose";
 import { ScreenLink } from "../ui/ScreenLink";
 import css from "./Search.module.css";
@@ -33,6 +33,7 @@ export function Search() {
 
   const canIndex = status.data?.can_index === true;
   const hasKey = status.data?.gemini_configured === true;
+  const off = status.data !== undefined && !hasKey;
   // Not every season has reports. Without any for the one on screen, search the newest that has some.
   const counts = status.data?.indexed_dossiers ?? {};
   const withReports = Object.keys(counts).map(Number).filter((year) => counts[String(year)]);
@@ -70,64 +71,64 @@ export function Search() {
     <div className={css.screen}>
       <header>
         <h1>Search scouting reports</h1>
-        <p className="lede">Describe a kind of player in your own words to find reports with a similar meaning.</p>
+        {!off && <p className="lede">Describe a kind of player in your own words to find reports with a similar meaning.</p>}
       </header>
 
-      <section className={`panel ${css.controls}`} aria-label="Search controls">
-        <SearchForm query={query} disabled={!hasKey} busy={search.isFetching} onSubmit={run} />
-        <div className={css.presets} role="group" aria-label="Example searches">
-          {PRESETS.map((p) => (
-            <button key={p.label} type="button" className="button" aria-pressed={p.query === query} disabled={!hasKey} onClick={() => run(p.query)}>
-              {p.label}
-            </button>
-          ))}
-        </div>
-        {canIndex && (
-          <div className={css.index}>
-            <p className="muted" id="index-help">
-              Indexing makes the 6 most-targeted receivers and the 4 highest-rated quarterbacks of {season} searchable. It
-              replaces any report already saved for them.
-            </p>
-            <button
-              type="button" className="button" aria-describedby="index-help"
-              disabled={!hasKey || indexing} data-busy={indexing || undefined}
-              onClick={() => index.mutate(season)}
-            >
-              {indexing ? "Indexing players" : "Index top players"}
-            </button>
+      {hasKey && (
+        <section className={`panel ${css.controls}`} aria-label="Search controls">
+          <SearchForm query={query} busy={search.isFetching} onSubmit={run} />
+          <div className={css.presets} role="group" aria-label="Example searches">
+            {PRESETS.map((p) => (
+              <button key={p.label} type="button" className="button" aria-pressed={p.query === query} onClick={() => run(p.query)}>
+                {p.label}
+              </button>
+            ))}
           </div>
-        )}
-        <div role="status" className={css.outcome}>
-          {indexing ? (
-            <p>Indexing players. This can take up to 3 minutes.</p>
-          ) : index.isSuccess ? (
-            <p>
-              {index.data.indexed_count > 0
-                ? `Indexed ${index.data.indexed_count} ${index.data.indexed_count === 1 ? "player" : "players"} for ${index.variables}.`
-                : `No players were indexed for ${index.variables}. Check that GEMINI_API_KEY is valid and has quota left.`}
-            </p>
-          ) : index.isError ? (
-            <p className={css.error}>
-              Indexing did not finish. {index.error.message}
-              {index.error instanceof ApiError && index.error.status === 0 && " Players finished before then are kept."}
-            </p>
-          ) : null}
-        </div>
-      </section>
+          {canIndex && (
+            <div className={css.index}>
+              <p className="muted" id="index-help">
+                Indexing makes the 6 most-targeted receivers and the 4 highest-rated quarterbacks of {season} searchable. It
+                replaces any report already saved for them.
+              </p>
+              <button
+                type="button" className="button" aria-describedby="index-help"
+                disabled={indexing} data-busy={indexing || undefined}
+                onClick={() => index.mutate(season)}
+              >
+                {indexing ? "Indexing players" : "Index top players"}
+              </button>
+            </div>
+          )}
+          <div role="status" className={css.outcome}>
+            {indexing ? (
+              <p>Indexing players. This can take up to 3 minutes.</p>
+            ) : index.isSuccess ? (
+              <p>
+                {index.data.indexed_count > 0
+                  ? `Indexed ${index.data.indexed_count} ${index.data.indexed_count === 1 ? "player" : "players"} for ${index.variables}.`
+                  : `No players were indexed for ${index.variables}. Check that GEMINI_API_KEY is valid and has quota left.`}
+              </p>
+            ) : index.isError ? (
+              <p className={css.error}>
+                Indexing did not finish. {index.error.message}
+                {index.error instanceof ApiError && index.error.status === 0 && " Players finished before then are kept."}
+              </p>
+            ) : null}
+          </div>
+        </section>
+      )}
 
       {hasKey && indexed > 0 && searched !== season && (
         <p>No {season} reports yet, so this searches the {indexed === 1 ? "only one" : indexed} from {searched}.</p>
       )}
       {status.isPending ? (
-        <Message title="Checking what can be searched" busy />
+        <Message title="Loading" busy />
       ) : !status.data ? (
-        <Message title={status.error?.message ?? "Status unavailable"} onRetry={() => void status.refetch()}>
-          Search needs the API to say what is indexed.
-        </Message>
+        <Message title="Search didn't load" onRetry={() => void status.refetch()}>{status.error?.message}</Message>
       ) : !hasKey ? (
-        <Message title="Search needs a Gemini key" onRetry={() => void status.refetch()}>
-          Add <code>GEMINI_API_KEY</code> to <code>.env</code> and restart the API, then try again. Gemini turns your words
-          and the reports into numbers that can be compared.
+        <Message title="Search is off right now.">
+          You can still look players up by name in Receivers and Quarterbacks.
+          <DevHint>To turn it on, add <code>GEMINI_API_KEY</code> to <code>.env</code> and restart the API.</DevHint>
         </Message>
       ) : indexed === 0 ? (
         !indexing && (
@@ -147,11 +148,15 @@ export function Search() {
       ) : (
         <>
           {search.isError ? (
-            <Message title={search.error.message} onRetry={() => void search.refetch()}>
-              {search.error instanceof ApiError && search.error.status === 400
-                ? "Gemini could not read the search text. Check that the key is valid and has quota left."
-                : "The search did not finish."}
-            </Message>
+            // 400 means that Gemini gave no answer, and the API words it for developers.
+            search.error instanceof ApiError && search.error.status === 400 ? (
+              <Message title="The search didn't work" onRetry={() => void search.refetch()}>
+                Try again in a minute.
+                <DevHint>Gemini gave no answer. Check that the key is valid and has quota left.</DevHint>
+              </Message>
+            ) : (
+              <Message title={search.error.message} onRetry={() => void search.refetch()}>The search didn't finish.</Message>
+            )
           ) : (
             !search.data && <Message title="Searching" busy />
           )}
@@ -163,9 +168,9 @@ export function Search() {
   );
 }
 
-interface FormProps { query: string; disabled: boolean; busy: boolean; onSubmit: (text: string) => void }
+interface FormProps { query: string; busy: boolean; onSubmit: (text: string) => void }
 
-function SearchForm({ query, disabled, busy, onSubmit }: FormProps) {
+function SearchForm({ query, busy, onSubmit }: FormProps) {
   const [text, setText] = useState(query);
   // Follow the URL when an example or the back button changes it. A key would do it too, but would drop focus.
   const [shown, setShown] = useState(query);
@@ -181,10 +186,10 @@ function SearchForm({ query, disabled, busy, onSubmit }: FormProps) {
     <form role="search" className={css.form} onSubmit={submit}>
       <label htmlFor="report-search">Kind of player</label>
       <input
-        id="report-search" type="search" className="input" value={text} disabled={disabled} autoComplete="off"
+        id="report-search" type="search" className="input" value={text} autoComplete="off"
         placeholder="For example, a deep receiver who beats man coverage" onChange={(e) => setText(e.target.value)}
       />
-      <button type="submit" className="button primary" disabled={disabled}>{busy ? "Searching" : "Search"}</button>
+      <button type="submit" className="button primary">{busy ? "Searching" : "Search"}</button>
     </form>
   );
 }
@@ -199,7 +204,7 @@ function Results({ data, season, stale }: { data: SearchResponse; season: number
   const inSeason: Record<string, string> = season === onScreen ? {} : { season: String(season) };
 
   const screenFor = (id: string): Destination | null => {
-    if (receivers?.some((p) => p.player_id === id)) return { name: "Receivers", path: "/", extra: { ...inSeason, wr: id } };
+    if (receivers?.some((p) => p.player_id === id)) return { name: "Receivers", path: "/receivers", extra: { ...inSeason, wr: id } };
     if (quarterbacks?.some((p) => p.player_id === id)) return { name: "Quarterbacks", path: "/quarterbacks", extra: { ...inSeason, qb: id } };
     return null;
   };

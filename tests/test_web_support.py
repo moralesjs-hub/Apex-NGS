@@ -1,11 +1,16 @@
 """Endpoints added for the web app, and serving its build."""
+import re
+import threading
+from html import unescape
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
-from src.api import main
+from src.api import main, web
 from src.api.web import mount_web
-from src.db.models import ScoutingDossier
+from src.db.models import FantasyPlayer, ScoutingDossier
 from src.db.session import get_db
 
 
@@ -99,3 +104,112 @@ def test_built_web_app_is_served_without_hiding_the_api(tmp_path):
 
 def test_api_runs_without_a_web_build(tmp_path):
     assert not mount_web(FastAPI(), tmp_path)
+
+
+@pytest.fixture
+def site(tmp_path, session_factory, monkeypatch):
+    """The built web app with two players in the database. Call it with an address to get the page."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<head>\n    <title>Apex-NGS</title>\n  </head>")
+    (tmp_path / "share.png").write_bytes(b"png")
+    for name in ("VERCEL", "VERCEL_ENV", "VERCEL_PROJECT_PRODUCTION_URL", "ALLOWED_ORIGINS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(web, "SessionLocal", session_factory)
+    with session_factory() as db:
+        for player_id, name in [("00-1", "Jahmyr Gibbs"), ("00-2", 'Chuba "<b>" O\'Hubbard')]:
+            db.add(FantasyPlayer(player_id=player_id, player_name=name, search_name=name, position="RB", last_season=2026))
+        db.commit()
+    app = FastAPI()
+    mount_web(app, tmp_path)
+    client = TestClient(app, base_url="http://localhost:8000")
+    return lambda address, **headers: client.get(address, headers=headers)
+
+
+def tag(page, name):
+    found = re.search(f'<meta (?:property|name)="{name}" content="([^"]*)" />', page.text)
+    return unescape(found[1]) if found else None
+
+
+def title(page):
+    return unescape(re.search("<title>(.*)</title>", page.text)[1])
+
+
+def test_each_page_says_what_it_is(site):
+    first, search = site("/"), site("/Search/")
+    assert title(first) == "Apex-NGS" and title(search) == "Search | Apex-NGS"
+    assert "start or sit" in tag(first, "description")
+    assert tag(first, "og:description") == tag(first, "description") != tag(search, "description")
+    assert tag(first, "og:image") == "http://localhost:8000/share.png"
+    assert tag(first, "twitter:card") == "summary_large_image"
+    assert title(site("/nothing")) == "Not found | Apex-NGS" and tag(site("/nothing"), "og:url") is None
+
+
+@pytest.mark.parametrize("address, expected", [
+    ("/start-sit?p=00-1,00-2&week=16", 'Jahmyr Gibbs or Chuba "<b>" O\'Hubbard'),
+    ("/start-sit?p=00-1", "Start/Sit"),
+    ("/start-sit?p=00-1,00-9", "Start/Sit"),
+    ("/compare?a=00-1&b=00-2", 'Jahmyr Gibbs and Chuba "<b>" O\'Hubbard compared'),
+    ("/compare?a=00-1&b=00-1", "Compare"),
+    ("/receivers?wr=00-1", "Jahmyr Gibbs"),
+    ("/?wr=00-1&season=2026", "Jahmyr Gibbs"),
+    ("/?q=gibbs", "Receivers"),
+    ("/quarterbacks?wr=00-1", "Quarterbacks"),
+])
+def test_links_about_players_name_them(site, address, expected):
+    page = site(address)
+    assert title(page) == tag(page, "og:title") == f"{expected} | Apex-NGS"
+    assert "<b>" not in page.text
+
+
+@pytest.mark.parametrize("address", [
+    '/start-sit?p="><script>alert(1)</script>,00-1', "/compare?a=%22%3E%3Cscript%3E&b='onload=x", '/receivers?wr="><script>&"><script>=1',
+    "/%22%3E%3Cscript%3E", "/quarterbacks?qb=" + "x" * 5000,
+])
+def test_an_address_cannot_add_markup(site, address):
+    page = site(address, host='localhost"><script>')
+    assert page.status_code == 200
+    assert "<script" not in page.text and "onload=x" not in page.text.replace("%27onload%3Dx", "")
+    assert set(re.sub(r"<title>[^<>]*</title>|<meta (property|name)=\"[a-z:_]+\" content=\"[^\"<>]*\" />", "", page.text).split()) == {"<head>", "</head>"}
+
+
+def test_a_shared_lineup_keeps_the_roster_out_of_the_preview(site):
+    page = site("/lineup?roster=00-1,00-2")
+    assert "00-1" not in page.text and "Gibbs" not in page.text
+    assert title(page) == "Lineup | Apex-NGS" and tag(page, "og:url") is None
+    assert tag(site("/lineup"), "og:url") == "http://localhost:8000/lineup"
+
+
+def test_tags_only_name_an_address_that_is_known_to_be_this_site(site, monkeypatch):
+    assert tag(site("/", host="evil.example"), "og:image") is None
+    assert tag(site("/", host="evil.example"), "twitter:card") == "summary"
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://stats.example.com")
+    assert tag(site("/", host="evil.example"), "og:image") == "https://stats.example.com/share.png"
+    monkeypatch.setenv("VERCEL", "1")
+    assert tag(site("/", host="preview.vercel.app"), "og:url") == "https://preview.vercel.app/"
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("VERCEL_PROJECT_PRODUCTION_URL", "apex.example")
+    assert tag(site("/start-sit?p=00-1,00-2", host="other.example"), "og:url") == "https://apex.example/start-sit?p=00-1%2C00-2"
+
+
+def test_pages_load_without_names_when_the_database_is_down_or_slow(site, monkeypatch):
+    def down():
+        raise OperationalError("select", {}, Exception("down"))
+
+    monkeypatch.setattr(web, "SessionLocal", down)
+    assert title(site("/receivers?wr=00-1")) == "Receivers | Apex-NGS"
+
+    release = threading.Event()
+    monkeypatch.setattr(web, "NAMES_TIMEOUT", 0.05)
+    monkeypatch.setattr(web, "_read_names", lambda ids: release.wait(5))
+    try:
+        for _ in range(4):
+            assert title(site("/receivers?wr=00-1")) == "Receivers | Apex-NGS"
+    finally:
+        release.set()
+
+
+def test_the_preview_picture_is_served_as_a_picture(site):
+    picture = site("/share.png")
+    assert picture.content == b"png" and picture.headers["content-type"] == "image/png"
+    assert "max-age=86400" in picture.headers["cache-control"]
+    assert "<title>" in site("/index.html").text and "<title>" in site("/%2e%2e/share.png").text
