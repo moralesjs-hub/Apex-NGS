@@ -417,8 +417,8 @@ function Timeline({ clock, simulation, stopped }: { clock: PlayClock; simulation
     return clock.subscribe(show);
   }, [clock, simulation]);
 
-  // The last step may fall just short of the end.
-  const jump = (at: number) => { stopped.current = true; clock.pause(); clock.seek(end - at < STEP ? end : at); };
+  // The last step falls just short of the end. The one before it has to stay where it is, or the arrow keys could not leave the end.
+  const jump = (at: number) => { stopped.current = true; clock.pause(); clock.seek(end - at < step / 2 ? end : at); };
   const toggle = () => { stopped.current = playing; if (playing) clock.pause(); else clock.play(); };
   const action = playing ? "Pause" : over ? "Play again" : "Play";
   const marks: [string, number][] = [["Snap", 0], ["Throw", release], ["Arrives", arrival]];

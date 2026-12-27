@@ -350,6 +350,29 @@ describe("the timeline", () => {
     expect(slider("Time in the play").getAttribute("aria-valuetext")).toBe("0.5 seconds, before the throw");
   });
 
+  it("can be stepped back from the end of a play, and on to it again", async () => {
+    // What an arrow key does. The browser counts the steps from zero, so the last one ends just before the play does.
+    const steps = (count: number) => {
+      const { max, step } = slider("Time in the play");
+      const each = Number(step);
+      fireEvent.change(slider("Time in the play"), { target: { value: String((Math.floor(Number(max) / each) - count) * each) } });
+    };
+    for (const search of [`?play=${FIRST.id}`, `?play=${FIRST.id}&time=4.4`]) {
+      await show(search);
+      const end = Number(slider("Time in the play").max);
+      steps(0);
+      expect(time()).toBe(end);
+      expect(screen.getByRole("button", { name: "Play again" })).toBeTruthy();
+      steps(1);
+      expect(end - time()).toBeGreaterThan(0.04);
+      expect(end - time()).toBeLessThan(0.06);
+      expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
+      steps(0);
+      expect(time()).toBe(end);
+      cleanup();
+    }
+  });
+
   it("starts by itself and again with a pick, but not once it was stopped", async () => {
     still = false;
     const pass = holdFrames();
