@@ -1,7 +1,7 @@
 import type { Ref } from "react";
-import { formatPoints, formatResults, localTime, useWeather, zone, type Pick, type PickPlayer, type Weather } from "../fantasy";
+import { formatPoints, formatResults, localTime, useWeather, zone, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
-import { WeatherNote } from "./StartSitShared";
+import { WeatherButton } from "./Weather";
 import css from "./StartSit.module.css";
 
 /** Yellow is player one and blue is player two, as chosen. Players three and four share a neutral mark. */
@@ -97,7 +97,6 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
         <Points title="What would change this" items={pick.would_change} />
       </div>
       <PlayerTable pick={pick} slots={slots} weather={weather} />
-      <WeatherNote players={pick.players} weather={weather} />
       {pick.upcoming && <p className={`muted ${css.fine}`}>Injury news isn't live. Check who is inactive before kickoff.</p>}
     </section>
   );
@@ -113,7 +112,7 @@ function Points({ title, items }: { title: string; items: string[] }) {
   );
 }
 
-function PlayerTable({ pick, slots, weather }: { pick: Pick; slots: string[]; weather: Weather }) {
+function PlayerTable({ pick, slots, weather }: { pick: Pick; slots: string[]; weather: ReturnType<typeof useWeather> }) {
   const scored = pick.players.some((p) => p.actual !== null);
   const kickoff = pick.players.find((p) => p.kickoff)?.kickoff;
   const number = (value: number | null) => (value === null ? <span className="muted">None</span> : formatPoints(value));
@@ -143,9 +142,13 @@ function PlayerTable({ pick, slots, weather }: { pick: Pick; slots: string[]; we
                 {[p.position, p.team].filter(Boolean).join(", ")}
                 {p.opponent && ` ${p.home === false ? "at" : "vs"} ${p.opponent}`}
               </span>
-              {p.kickoff && <span className={css.game}>{localTime(p.kickoff)}</span>}
+              {p.kickoff && (
+                <span className={`${css.game} ${css.time}`}>
+                  {localTime(p.kickoff)}
+                  {weather(p) && <WeatherButton player={p} weather={weather(p)!} />}
+                </span>
+              )}
               {statusNote(p) && <span className={css.note}>{statusNote(p)}</span>}
-              {weather.of(p) && <span className={css.note}>{weather.of(p)!.text}</span>}
             </th>
             <td>{number(p.points)}</td>
             <td>{number(p.season_average)}</td>

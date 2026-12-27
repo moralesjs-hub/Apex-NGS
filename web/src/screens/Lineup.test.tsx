@@ -66,7 +66,7 @@ beforeEach(() => {
   loaded = true;
   lineup = (body) => json(makeLineup({ week: (body.week as number | null) ?? 16 }));
   history = () => json(makeHistory());
-  weather = () => json({ games: [], checked: [] });
+  weather = () => json({ games: [] });
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
   window.localStorage.clear();
@@ -642,28 +642,26 @@ it("explains an empty spot, a total and a call without a percentage", () => {
   expect(sureness({ label: null, chance: null, gap: 0.4 })).toBe("0.4 points apart.");
 });
 
-it("warns about the weather of games still to come, and says what wind does", async () => {
-  weather = () => json({ games: [{ teams: ["DET", "MIN"], text: "Wind about 18 mph, snow likely", windy: true }, { teams: ["CIN", "ATL"], text: "Rain likely", windy: false }], checked: ["ATL", "CIN", "DET", "MIN"] });
-  open(`?roster=${FULL}&week=16`);
+it("has a weather symbol for each player still to play, which says more when tapped", async () => {
+  weather = () => json({ games: [{ teams: ["DET", "MIN"], kind: "wind", text: "28°F, wind 18 mph, snow likely" }, { teams: ["CIN", "ATL"], kind: "fair", text: "50°F, wind 5 mph" }] });
+  const user = open(`?roster=${FULL}&week=16`);
   await title();
   const list = screen.getByRole("list", { name: "Starters" });
-  await waitFor(() => expect(within(list).getByText("Wind about 18 mph, snow likely").closest("li")!.textContent).toContain("Justin Jefferson"));
-  // Chase has started already and Robinson is out.
-  expect(screen.queryByText("Rain likely")).toBeNull();
-  expect(screen.getByText("The projections don't include the weather.")).toBeTruthy();
-  expect(screen.getByText("What wind does to scoring")).toBeTruthy();
+  const symbol = await within(list).findByRole("button", { name: "Weather for Justin Jefferson" });
+  expect(screen.queryByText(/wind 18 mph/)).toBeNull();
+  // Chase has started already.
+  expect(screen.queryByRole("button", { name: "Weather for Ja'Marr Chase" })).toBeNull();
+  await user.click(symbol);
+  expect(symbol.getAttribute("aria-expanded")).toBe("true");
+  expect(within(list).getByText(/wind 18 mph, snow likely\. Wind like this has cost receivers and tight ends about 0\.7 points/)).toBeTruthy();
+  await user.click(symbol);
+  expect(screen.queryByText(/wind 18 mph/)).toBeNull();
 });
 
-it("says when the weather is no worry", async () => {
-  weather = () => json({ games: [], checked: ["MIN"] });
-  open(`?roster=${FULL}&week=16`);
-  expect(await screen.findByText(/^No strong wind, rain, snow or deep cold/)).toBeTruthy();
-});
-
-it("says nothing about the weather without a forecast", async () => {
+it("has no weather symbols without an answer", async () => {
   weather = () => json({ detail: "no" }, 500);
   open(`?roster=${FULL}&week=16`);
   await title();
-  expect(screen.queryByText(/include the weather/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Weather for/ })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -65,7 +65,7 @@ class Sources:
     games: pd.DataFrame
     players: pd.DataFrame
     injuries: pd.DataFrame
-    venues: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["game_id", "season", "stadium_id"]))
+    venues: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["game_id", "season", "stadium_id", "roof"]))
 
 
 def plain_name(name: str) -> str:
@@ -126,11 +126,11 @@ def tidy_games(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
 
 
 def tidy_venues(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
-    """Games in the open air. A roof that can open is only known shortly before the game. Neutral games are left out,
-    because the source has listed some of them under the home team's own stadium."""
-    outside = games.roof.isin(["outdoors", "open"]) & (games.location == "Home") & games.stadium_id.notna()
-    games = games[games.season.isin(seasons) & (games.game_type == "REG") & outside]
-    return games[["game_id", "season", "stadium_id"]].reset_index(drop=True)
+    """Stadium and roof. Neutral games are left out, because the source has listed some of them under the home team's
+    own stadium."""
+    known = (games.location == "Home") & games.stadium_id.notna()
+    games = games[games.season.isin(seasons) & (games.game_type == "REG") & known]
+    return games[["game_id", "season", "stadium_id", "roof"]].reset_index(drop=True)
 
 
 def tidy_injuries(injuries: pd.DataFrame) -> pd.DataFrame:

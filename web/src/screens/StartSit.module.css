@@ -167,8 +167,4 @@
   .week { padding-inline: 4px; }
   .scoring button { min-width: 44px; padding-inline: 6px; font-size: 13px; }
 }
-.weatherNote { max-width: 68ch; color: var(--muted); font-size: 14px; }
-.weatherNote summary { width: fit-content; padding: 6px 0; cursor: pointer; }
-.weatherNote summary:hover { color: var(--chalk); }
-.weatherNote p { text-wrap: pretty; }
-@media (max-width: 760px) { .weatherNote summary { padding-block: 10px; } }
+.game.time { display: flex; flex-wrap: wrap; gap: 0 14px; }

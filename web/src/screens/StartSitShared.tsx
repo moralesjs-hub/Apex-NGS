@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ApiError } from "../api";
-import { localTime, SCORINGS, type FantasyPlayer, type FantasyStatus, type PickPlayer, type Scoring, type Weather } from "../fantasy";
+import { localTime, SCORINGS, type FantasyPlayer, type FantasyStatus, type Scoring } from "../fantasy";
 import { Message } from "../ui/Message";
 import css from "./StartSit.module.css";
 
@@ -90,28 +90,6 @@ export function NotLoaded({ onRetry }: { onRetry: () => void }) {
     <Message title="Fantasy data isn't loaded yet" onRetry={onRetry}>
       If you run this site, load it with <code>python -m src.fantasy.ingest</code>, then try again.
     </Message>
-  );
-}
-
-/** What the weather warnings on screen mean for the projections. */
-export function WeatherNote({ players, weather }: { players: PickPlayer[]; weather: Weather }) {
-  const known = players.map(weather.of).filter((game) => game !== undefined);
-  const shown = known.filter((game) => game !== null);
-  if (known.length === 0) return null;
-  if (shown.length === 0) return <p className={css.weatherNote}>No strong wind, rain, snow or deep cold in the forecast for the outdoor games.</p>;
-  return (
-    <div className={css.weatherNote}>
-      <p>The projections don't include the weather.</p>
-      {shown.some((game) => game.windy) && (
-        <details>
-          <summary>What wind does to scoring</summary>
-          <p>
-            In games since 2012 with wind of 15 mph or more, quarterbacks scored about 1.8 points less than in calm ones, compared with their own
-            averages. Receivers and tight ends scored about 0.7 less, and running backs about the same (half PPR). So it can settle a close call, but not much more.
-          </p>
-        </details>
-      )}
-    </div>
   );
 }
 

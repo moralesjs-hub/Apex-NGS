@@ -1,4 +1,4 @@
-"""Warnings about the weather at games in the open air.
+"""The weather at the games still to come.
 
 Forecasts: Open-Meteo (https://open-meteo.com), free for non-commercial use under CC BY 4.0. Projections leave weather
 out. What wind has done to scoring is on the page, measured on the games since 2012.
@@ -26,7 +26,7 @@ WET = 0.1  # inches over the game
 SNOWY = 0.5
 LIKELY = 50  # percent
 
-# Latitude and longitude. A stadium that isn't here gets no warnings.
+# Latitude and longitude. A stadium that isn't here gets no forecast.
 STADIUMS = {
     "ATL97": (33.755, -84.401), "BAL00": (39.278, -76.623), "BOS00": (42.091, -71.264), "BUF00": (42.774, -78.792),
     "CAR00": (35.226, -80.853), "CHI98": (41.862, -87.617), "CIN00": (39.095, -84.516), "CLE00": (41.506, -81.700),
@@ -44,26 +44,44 @@ class Game(NamedTuple):
     teams: Tuple[str, str]
     kickoff: datetime  # UTC
     stadium: str
+    roof: Optional[str]
 
 
 _lock = threading.Lock()
-_kept: Dict[Tuple[Game, ...], Tuple[float, Optional[List[dict]]]] = {}  # good until, and the warnings
+_kept: Dict[Tuple[Game, ...], Tuple[float, Optional[List[dict]]]] = {}  # good until, and what to say of each game
 
 
-def outside(db: Session, season: int, week: int, now: datetime) -> Tuple[Game, ...]:
-    """The games in the open air that are still to come and close enough to forecast."""
-    found = db.query(FantasyGame, FantasyVenue.stadium_id).join(
-        FantasyVenue, FantasyVenue.game_id == FantasyGame.game_id
-    ).filter(
+def upcoming(db: Session, season: int, week: int, now: datetime) -> Tuple[Game, ...]:
+    found = db.query(FantasyGame, FantasyVenue).join(FantasyVenue, FantasyVenue.game_id == FantasyGame.game_id).filter(
         FantasyGame.season == season, FantasyGame.week == week, FantasyGame.kickoff > now,
-        FantasyGame.kickoff <= now + AHEAD,
     ).order_by(FantasyGame.kickoff, FantasyGame.game_id)
     try:
-        return tuple(Game(game.game_id, (game.home_team, game.away_team), game.kickoff, stadium)
-                     for game, stadium in found if stadium in STADIUMS)
+        return tuple(Game(game.game_id, (game.home_team, game.away_team), game.kickoff, venue.stadium_id, venue.roof)
+                     for game, venue in found)
     except (OperationalError, ProgrammingError):  # the table is made by the first load after an update
         db.rollback()
         return ()
+
+
+def _say(game: Game, kind: str, text: str) -> dict:
+    return {"teams": list(game.teams), "kind": kind, "text": text}
+
+
+def describe_all(games: Sequence[Game], now: datetime,
+                 transport: Optional[httpx.BaseTransport] = None) -> Tuple[List[dict], bool]:
+    """What to say of each game, and whether every forecast that should be there is."""
+    out, outside = [], []
+    for game in games:
+        if game.roof in ("dome", "closed"):
+            out.append(_say(game, "indoors", "Indoors"))
+        elif game.roof is None:
+            out.append(_say(game, "roof", "The roof can open. The forecast shows here if it does"))
+        elif game.kickoff > now + AHEAD:
+            out.append(_say(game, "later", "The forecast shows here 7 days before the game"))
+        elif game.stadium in STADIUMS:
+            outside.append(game)
+    forecasts = _forecasts(tuple(outside), transport)
+    return out + (forecasts or []), forecasts is not None
 
 
 def _download(games: Sequence[Game], transport: Optional[httpx.BaseTransport]) -> List[dict]:
@@ -86,32 +104,25 @@ def _download(games: Sequence[Game], transport: Optional[httpx.BaseTransport]) -
     for game in games:
         hourly = forecasts[game.stadium]["hourly"]
         start = hourly["time"].index(game.kickoff.strftime(hour))
-        text, windy = describe({name: hourly[name][start:start + GAME] for name in HOURLY})
-        if text:
-            out.append({"teams": list(game.teams), "text": text, "windy": windy})
+        out.append(_say(game, *describe({name: hourly[name][start:start + GAME] for name in HOURLY})))
     return out
 
 
-def describe(hours: Dict[str, List[float]]) -> Tuple[Optional[str], bool]:
-    """What is worth knowing about these hours, and whether that includes strong wind."""
-    wind = sum(hours["wind_speed_10m"]) / len(hours["wind_speed_10m"])
+def describe(hours: Dict[str, List[float]]) -> Tuple[str, str]:
+    """The kind of weather that matters most in these hours, and all of it in words."""
+    wind = round(sum(hours["wind_speed_10m"]) / len(hours["wind_speed_10m"]))
     likely = max(hours["precipitation_probability"]) >= LIKELY
-    found = []
-    if round(wind) >= WINDY:
-        found.append(f"wind about {round(wind)} mph")
-    if likely and sum(hours["snowfall"]) >= SNOWY:
-        found.append("snow likely")
-    elif likely and sum(hours["precipitation"]) >= WET:
-        found.append("rain likely")
-    coldest = round(min(hours["temperature_2m"]))
-    if coldest <= COLD:
-        found.append(f"down to {str(coldest).replace('-', '−')}°F")
-    text = ", ".join(found)
-    return (text[0].upper() + text[1:] if text else None), round(wind) >= WINDY
+    snow = likely and sum(hours["snowfall"]) >= SNOWY
+    rain = likely and not snow and sum(hours["precipitation"]) >= WET
+    temperature = round(hours["temperature_2m"][0])
+    kind = ("wind" if wind >= WINDY else "snow" if snow else "rain" if rain
+            else "cold" if temperature <= COLD else "fair")
+    text = f"{str(temperature).replace('-', '−')}°F, wind {wind} mph"
+    return kind, f"{text}, {'snow' if snow else 'rain'} likely" if snow or rain else text
 
 
-def warnings(games: Tuple[Game, ...], transport: Optional[httpx.BaseTransport] = None) -> Optional[List[dict]]:
-    """For each game with something to warn about. None when there is no forecast. Kept for half an hour."""
+def _forecasts(games: Tuple[Game, ...], transport: Optional[httpx.BaseTransport]) -> Optional[List[dict]]:
+    """None when there is no answer. Kept for half an hour."""
     if not games:
         return []
     until, found = _kept.get(games, (0.0, None))

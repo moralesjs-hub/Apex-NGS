@@ -53,10 +53,10 @@ def test_reloading_replaces_rows_instead_of_adding_them(db):
 
 def test_venues_are_replaced_with_their_season(db):
     data = league()
-    data.venues = pd.DataFrame([{"game_id": "g", "season": 2024, "stadium_id": "CIN00"}])
+    data.venues = pd.DataFrame([{"game_id": "g", "season": 2024, "stadium_id": "CIN00", "roof": None}])
     for _ in range(2):
         ingest.save(db, data)
-        assert [(row.game_id, row.stadium_id) for row in db.query(FantasyVenue)] == [("g", "CIN00")]
+        assert [(row.game_id, row.stadium_id, row.roof) for row in db.query(FantasyVenue)] == [("g", "CIN00", None)]
     data.venues = data.venues.iloc[:0]
     ingest.save(db, data)
     assert db.query(FantasyVenue).count() == 0

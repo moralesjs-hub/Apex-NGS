@@ -127,26 +127,23 @@ export const useFantasyPlayers = () =>
     queryFn: async () => (await request<{ players: FantasyPlayer[] }>("/api/fantasy/players")).players,
   });
 
-export interface GameWeather { teams: string[]; text: string; windy: boolean }
-
-export interface Weather {
-  /** What to expect at the player's game. Null when it is nothing to warn about, undefined when it isn't known or he won't play. */
-  of: (p: PickPlayer) => GameWeather | null | undefined;
+export interface GameWeather {
+  teams: string[];
+  kind: "fair" | "wind" | "rain" | "snow" | "cold" | "indoors" | "roof" | "later";
+  text: string;
 }
 
-/** Only an extra, so the page works without any answer. */
-export function useWeather(week: number, upcoming: boolean): Weather {
+/** What to expect at a player's game, if it is still to come. Only an extra, so the page works without any answer. */
+export function useWeather(week: number, upcoming: boolean): (player: PickPlayer) => GameWeather | undefined {
   const { data } = useQuery({
     queryKey: ["fantasy-weather", week],
-    queryFn: () => request<{ games?: GameWeather[]; checked?: string[] }>(`/api/fantasy/weather?week=${week}`),
+    queryFn: () => request<{ games?: GameWeather[] }>(`/api/fantasy/weather?week=${week}`),
     enabled: upcoming,
     staleTime: 30 * 60_000,
     retry: false,
   });
-  return {
-    of: ({ team, status }) =>
-      upcoming && team && status === "ok" && data?.checked?.includes(team) ? data.games?.find((game) => game.teams.includes(team)) ?? null : undefined,
-  };
+  return ({ team, status, actual }) =>
+    upcoming && team && status !== "started" && actual === null ? data?.games?.find((game) => game.teams.includes(team)) : undefined;
 }
 
 export const useTrackRecord = (scoring: Scoring) =>

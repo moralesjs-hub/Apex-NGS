@@ -249,17 +249,13 @@ def get_sleeper_ids(response: Response, db: Session = Depends(get_db), now: date
 @router.get("/weather")
 def get_weather(response: Response, week: Annotated[int, Query(ge=1, le=18)], db: Session = Depends(get_db),
                 now: datetime = Depends(get_now)):
-    """Games of the week with wind, rain, snow or cold ahead. Only an extra, so a failure is no error."""
+    """What to expect at each game still to come. Only an extra, so a failure is no error."""
     season, _ = picks.current_week(db, now)
-    games = weather.outside(db, season, week, now)
+    games = weather.upcoming(db, season, week, now)
     db.rollback()  # gives the connection back, because the forecast can take seconds
-    warnings = weather.warnings(games)
-    response.headers["Cache-Control"] = f"public, max-age=600, s-maxage={300 if warnings is None else 1800}"
-    return {
-        "week": week, "games": warnings or [],
-        # Teams with a forecast, to tell calm weather from none known.
-        "checked": [] if warnings is None else sorted({team for game in games for team in game.teams}),
-    }
+    found, complete = weather.describe_all(games, now)
+    response.headers["Cache-Control"] = f"public, max-age=600, s-maxage={1800 if complete else 300}"
+    return {"week": week, "games": found}
 
 
 @router.post("/pick", dependencies=[Depends(limits.own_pages_only)])

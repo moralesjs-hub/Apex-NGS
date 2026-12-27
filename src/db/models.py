@@ -119,12 +119,13 @@ class FantasyGame(Base):
 
 
 class FantasyVenue(Base):
-    """Where the games are played that can have weather. A table of its own, because FantasyGame exists already."""
+    """Where the games are played, for the weather. A table of its own, because FantasyGame exists already."""
     __tablename__ = "fantasy_venues"
 
     game_id = Column(String(20), primary_key=True)
     season = Column(Integer, index=True, nullable=False)
     stadium_id = Column(String(10), nullable=False)
+    roof = Column(String(10), nullable=True)  # outdoors, dome, open or closed; empty until a roof that can open is set
 
 
 class FantasyInjury(Base):

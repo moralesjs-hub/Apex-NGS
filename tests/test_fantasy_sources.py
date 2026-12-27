@@ -73,12 +73,14 @@ def test_kickoffs_are_in_utc():
     assert games.kickoff.tolist()[:2] == [datetime(2026, 9, 11, 0, 20), datetime(2026, 9, 13, 17)]
 
 
-def test_only_home_games_in_the_open_air_get_a_venue():
+def test_home_games_get_a_venue_with_its_roof():
     games = pd.concat([schedule(seasons=(2026,))] * 3, ignore_index=True)
     games["game_id"] = list("abcdef")
     games["roof"] = ["outdoors", "open", "dome", "closed", None, "outdoors"]
     games.loc[5, "location"] = "Neutral"
-    assert sources.tidy_venues(games, [2026]).values.tolist() == [["a", 2026, "CIN00"], ["b", 2026, "CIN00"]]
+    venues = sources.tidy_venues(games, [2026])
+    assert venues.game_id.tolist() == list("abcde") and venues.roof.tolist()[:4] == ["outdoors", "open", "dome", "closed"]
+    assert venues.roof.isna().tolist()[4]
     assert sources.tidy_venues(games, [2025]).empty
 
 
