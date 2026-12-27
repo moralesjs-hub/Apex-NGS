@@ -1,0 +1,12 @@
+.odds { display: grid; gap: 5px; }
+.bar { display: flex; gap: 2px; height: 10px; }
+.bar i { flex: 0 0 0; min-width: 3px; background: var(--offense); transition: flex-grow 0.2s var(--ease); }
+.bar i:first-child { border-radius: 3px 0 0 3px; }
+.bar i:nth-child(2) { background: var(--line); }
+.bar i:last-child { background: var(--defense); border-radius: 0 3px 3px 0; }
+.odds p { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+/* Below the parts they name, which end the bar. */
+.odds p[data-rest] { justify-content: flex-end; gap: 16px; }
+.odds [data-part="caught"] { color: var(--offense-bright); }
+.odds [data-part="picked"] { color: var(--defense-bright); }
+@media (forced-colors: active) { .bar i { forced-color-adjust: none; } }

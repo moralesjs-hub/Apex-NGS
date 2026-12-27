@@ -1,4 +1,4 @@
-import { type BallPose, type Coverage, type Frame, HALF_WIDTH, type Play, type Pose, type Route, type Simulation, type Spot, type ThrowSetup } from "./types";
+import { type BallPose, type Coverage, type Frame, HALF_WIDTH, type Play, type Pose, type Role, type Route, type Simulation, type Spot, type ThrowSetup, type Unit, unitOf } from "./types";
 
 /**
  * Makes a believable play from what is known about a real one: who was on the field, the route, the coverage and the timing.
@@ -138,60 +138,69 @@ function walk(path: Path, times: number[], step: number, count: number): Spot[] 
   return track;
 }
 
-const LINE = new Set(["T", "G", "C", "OL", "LS"]);
-const BACKS = new Set(["RB", "FB", "HB"]);
-const TIGHT = new Set(["TE", "T", "G", "C", "OL", "LS", "DE", "DT", "NT", "DL", "OLB", "ILB", "MLB", "LB"]);
-type Build = "back" | "tight" | "wide";
-const build = (pos: string): Build => (BACKS.has(pos) ? "back" : TIGHT.has(pos) ? "tight" : "wide");
+/** The offensive line from left to right. */
+const LINE: Role[] = ["LT", "LG", "C", "RG", "RT"];
+/** Roster positions of men who block, even if one of them is a sixth lineman. */
+const BLOCKERS = new Set(["T", "G", "C", "OL", "LS"]);
+/** How a man lines up: in the backfield, beside the line, in the slot or outside. */
+type Build = "back" | "tight" | "slot" | "wide";
+const build = (role: Role): Build => (role === "RB" ? "back" : role === "TE" ? "tight" : role === "WR" ? "wide" : "slot");
+/** The least and the most yards from the ball at which a receiver lines up. */
+const SPLIT: Record<Exclude<Build, "back">, [least: number, most: number]> = { tight: [5.7, 11], slot: [6.8, 13.5], wide: [9.5, 17.5] };
 
-/** Routes that a back runs out of the backfield. For any other he lines up as a receiver. */
+/** Routes that a back runs straight out of the backfield. For any other he gets around the tackle first, and goes on like a receiver. */
 const BACKFIELD: Partial<Record<Route, true>> = { SCREEN: true, SWING: true, "QUICK OUT": true, "TEXAS/ANGLE": true, "SHALLOW CROSS/DRAG": true, "HITCH/CURL": true, WHEEL: true };
 
-/** How far from the middle the ball comes down: for a throw to a side by the target's build, and for one to the middle. */
+/** How far from the middle the ball comes down: for a throw to a side by how the target lines up, and for one to the middle. */
 const LANDING: Record<Route, Record<Build | "middle", number>> = {
-  "SCREEN": { wide: 14.5, tight: 11, back: 11.5, middle: 6 },
-  "SWING": { wide: 17, tight: 14, back: 15, middle: 7 },
-  "QUICK OUT": { wide: 19, tight: 13.5, back: 13.5, middle: 6.8 },
-  "TEXAS/ANGLE": { wide: 10.8, tight: 10.5, back: 10.5, middle: 2.8 },
-  "SHALLOW CROSS/DRAG": { wide: 12, tight: 11.5, back: 11.5, middle: 2.5 },
-  "SLANT": { wide: 13, tight: 10.8, back: 11, middle: 4.2 },
-  "HITCH/CURL": { wide: 17.5, tight: 11, back: 10.8, middle: 4.6 },
-  "IN/DIG": { wide: 11.5, tight: 10.8, back: 11, middle: 3 },
-  "DEEP OUT": { wide: 21.5, tight: 17, back: 18, middle: 6.6 },
-  "WHEEL": { wide: 21, tight: 20, back: 20, middle: 7 },
-  "CORNER": { wide: 21, tight: 18.5, back: 19, middle: 7 },
-  "POST": { wide: 11, tight: 10.6, back: 10.8, middle: 3 },
-  "GO": { wide: 21, tight: 13.5, back: 20, middle: 5.2 },
+  "SCREEN": { wide: 12.5, slot: 13.5, tight: 10.8, back: 11.5, middle: 6 },
+  "SWING": { wide: 17, slot: 15.5, tight: 14, back: 15, middle: 7 },
+  "QUICK OUT": { wide: 20, slot: 16, tight: 13, back: 13.5, middle: 6.8 },
+  "TEXAS/ANGLE": { wide: 11, slot: 10.6, tight: 10.2, back: 10.5, middle: 2.8 },
+  "SHALLOW CROSS/DRAG": { wide: 12, slot: 11.5, tight: 11.5, back: 11.5, middle: 2.5 },
+  "SLANT": { wide: 11.5, slot: 10, tight: 10, back: 11, middle: 4.2 },
+  "HITCH/CURL": { wide: 15.2, slot: 10.8, tight: 10, back: 10.8, middle: 4.6 },
+  "IN/DIG": { wide: 10.8, slot: 10, tight: 10, back: 11, middle: 3 },
+  "DEEP OUT": { wide: 21.5, slot: 18.5, tight: 16, back: 18, middle: 6.6 },
+  "WHEEL": { wide: 21, slot: 20, tight: 19, back: 20, middle: 7 },
+  "CORNER": { wide: 21, slot: 19.5, tight: 17.5, back: 19, middle: 7 },
+  "POST": { wide: 11, slot: 10.2, tight: 10, back: 10.8, middle: 3 },
+  "GO": { wide: 20.5, slot: 14, tight: 11, back: 20, middle: 5.2 },
 };
 
 /**
  * How far from the middle a receiver lines up to run this route to `spot`, on the side of the result's sign. `width` is how much of the
  * route's usual width there is time for, up to 1.
  */
-function lineUpFor(route: Route, spot: Spot, tight: boolean, time: number, width: number): number {
+function lineUpFor(route: Route, spot: Spot, kind: Exclude<Build, "back">, time: number, width: number): number {
   const out = Math.sign(spot.y);
   const wide = Math.abs(spot.y);
-  const from = (yards: number) => out * clamp(yards, 5.7, tight ? 14 : 23.8);
+  const [least, usual] = SPLIT[kind];
+  // For a throw to the middle a tight end stays near the line.
+  const most = kind === "tight" && wide < 8 ? 8 : usual;
+  const from = (yards: number) => out * clamp(yards, least, most);
   /** Inside of the spot, with room to break out. */
   const inside = (yards: number) => from(wide - Math.max(3.6, yards * width));
   switch (route) {
-    case "SCREEN": return from(wide + (tight ? -4.5 : 4) * width);
+    case "SCREEN": return from(wide + (kind === "wide" ? 4 : -4.5) * width);
     case "SWING": return inside(8);
     case "QUICK OUT": return inside(7);
     case "TEXAS/ANGLE": return from(wide + 3 * width);
     // With enough time he comes from the other side of the field, else from the outside in.
     case "SHALLOW CROSS/DRAG": {
       const across = (time * width - 1) * 6.3 - wide;
-      return wide < 8 ? from(clamp((time * width - 0.9) * 5, 6, 17)) : across > 5.7 ? -out * clamp(across, 5.7, tight ? 7 : 12) : from(wide + 8 * width);
+      const near = Math.min(least, 7.8);
+      return wide < 8 ? from(clamp((time * width - 0.9) * 5, 6, 17)) : across > near ? -out * clamp(across, near, kind === "wide" ? 12 : 9) : from(wide + 8 * width);
     }
     case "SLANT": return from(wide + clamp((spot.x - 2) * 1.15 + 1.5, 4.5, 11) * width);
-    case "HITCH/CURL": return from(wide + 0.9);
+    // A tight end leaves on the outside of whoever covers him.
+    case "HITCH/CURL": return from(wide + (kind === "tight" ? -3 : 0.9));
     case "IN/DIG": return from(wide + 9.5 * width);
-    case "DEEP OUT": return inside(9);
+    case "DEEP OUT": return inside(8);
     case "WHEEL": return inside(9.5);
     case "CORNER": return inside(clamp(spot.x * 0.4, 3, 9.5));
     case "POST": return from(wide + clamp(spot.x * 0.4, 3, 10) * width);
-    case "GO": return from(wide - 0.8);
+    case "GO": return from(wide - 4);
   }
 }
 
@@ -264,16 +273,9 @@ interface Offense {
 function lineUpOffense(play: Play, target: Spot | null, side: number): Offense {
   const { attackers, formation, passer } = play;
   const starts: Spot[] = attackers.map(() => ({ x: 0, y: 0 }));
-  const pool = attackers.map((_, i) => i).filter((i) => i !== passer && i !== play.target);
-  const take = (...order: string[]): number => {
-    const found = [...order, "T", "G", "C", "OL", "LS"].map((pos) => pool.findIndex((i) => attackers[i]!.pos === pos)).find((i) => i >= 0)
-      ?? Math.max(0, pool.findIndex((i) => build(attackers[i]!.pos) === "tight"));
-    return pool.splice(found, 1)[0]!;
-  };
-  const center = take("C", "G");
-  const guards = [take("G", "C"), take("G", "C")];
-  const tackles = [take("T"), take("T")];
-  const line = [tackles[0]!, guards[0]!, center, guards[1]!, tackles[1]!];
+  const all = attackers.map((_, i) => i);
+  const role = (i: number) => attackers[i]!.role;
+  const line = LINE.map((place) => all.find((i) => role(i) === place)!);
   line.forEach((man, i) => { starts[man] = { x: i === 2 ? -0.5 : -1, y: (i - 2) * 1.65 }; });
 
   const under = formation === "UNDER CENTER";
@@ -282,59 +284,67 @@ function lineUpOffense(play: Play, target: Spot | null, side: number): Offense {
   const sides = new Map([[-1, [] as number[]], [1, [] as number[]]]);
   const strong = luck(play, 1) < 0.5 ? -1 : 1;
   const thinner = () => { const extra = sides.get(-1)!.length - sides.get(1)!.length; return extra === 0 ? strong : extra > 0 ? 1 : -1; };
-  const put = (man: number, where: number, options: number[], room: number) => {
-    const taken = sides.get(where)!.map((i) => Math.abs(starts[i]!.y));
-    const free = (y: number) => Math.min(Infinity, ...taken.map((other) => Math.abs(other - y)));
-    const y = options.find((option) => free(option) >= room) ?? options.reduce((best, option) => (free(option) > free(best) ? option : best));
-    starts[man] = { x: -1.9, y: where * y };
-    sides.get(where)!.push(man);
-  };
-  if (target) { starts[play.target] = { ...target }; sides.get(Math.sign(target.y))!.push(play.target); }
-
-  const extra = pool.filter((i) => LINE.has(attackers[i]!.pos));
-  for (const man of extra) put(man, thinner(), [5, 6.7], 1.4);
-  const backs = pool.filter((i) => build(attackers[i]!.pos) === "back").sort((a, b) => Number(attackers[b]!.pos === "FB") - Number(attackers[a]!.pos === "FB"));
-  const tights = pool.filter((i) => build(attackers[i]!.pos) === "tight" && !extra.includes(i));
-  const wides = pool.filter((i) => build(attackers[i]!.pos) === "wide");
-  // Seven on the line need somebody on both sides of it.
-  while (extra.length + tights.length + wides.length + Number(!!target) < 2 && backs.length) wides.push(backs.pop()!);
-  for (const man of tights) put(man, thinner(), extra.some((i) => starts[i]!.y * starts[man]!.y > 0) ? [6.8, 9] : [5.7, 7.4, 10], 1.6);
-  const split = 19.5 + luck(play, 2) * 2.5;
-  for (const man of wides) put(man, thinner(), [split, 11 + luck(play, 3) * 1.5, 15.5, 8, 23.6], 3.3);
-
-  for (const men of sides.values()) {
-    const onLine = men.find((i) => extra.includes(i))
-      ?? men.filter((i) => Math.abs(starts[i]!.y) < 7 && build(attackers[i]!.pos) === "tight").sort((a, b) => Math.abs(starts[a]!.y) - Math.abs(starts[b]!.y))[0]
-      ?? [...men].sort((a, b) => Math.abs(starts[b]!.y) - Math.abs(starts[a]!.y))[0];
-    for (const man of men) starts[man]!.x = man === onLine ? -0.9 : -1.9;
+  const outside = (where: number) => sides.get(where)!.some((i) => role(i) === "WR");
+  if (target) sides.get(Math.sign(target.y))!.push(play.target);
+  // One goes outside on each side, if there are that many. Then the tight ends and the men in the slot fill up the thinner side.
+  const receivers = all.filter((i) => ["WR", "TE", "SL"].includes(role(i)) && i !== play.target);
+  for (const place of ["WR", "TE", "SL"]) for (const man of receivers) {
+    if (role(man) === place) sides.get(place === "WR" && outside(-1) !== outside(1) ? (outside(-1) ? 1 : -1) : thinner())!.push(man);
   }
 
-  const backfield = target ? backs : [...backs, play.target].sort((a, b) => Number(attackers[b]!.pos === "FB") - Number(attackers[a]!.pos === "FB"));
-  const near = target ? strong : side;
-  backfield.forEach((man, i) => {
-    const which = man === play.target ? side : (i === 0 || !target) && backfield.length > 1 ? -near : near;
-    const fullback = attackers[man]!.pos === "FB" && backfield.length > 1;
-    if (under || formation === "PISTOL") {
-      const deep = under ? -6.7 : -7;
-      const pair = backfield.length > 1 && !fullback && !backfield.some((other) => attackers[other]!.pos === "FB");
-      starts[man] = fullback ? { x: -4.2, y: under ? which * 0.4 : which * 1.9 } : { x: pair ? deep + 1 : deep, y: pair ? which * 1.7 : which * 0.2 };
-    } else starts[man] = { x: fullback ? -3.7 : -5.1, y: which * (fullback ? 2.1 : 1.9) };
-    if (i > 1) starts[man] = { x: -6.9, y: which * 2.4 };
+  for (const [where, men] of sides) {
+    const his = target && Math.sign(target.y) === where ? Math.abs(target.y) : 0;
+    const split = (i: number) => role(i) === "WR" || role(i) === "SL";
+    /** The widest of this side, which is the target unless he lines up closer than one of the others would. */
+    const widest = (["WR", "SL"] as const).map((place) => (his > 12.5 && role(play.target) === place ? play.target : men.find((i) => i !== play.target && role(i) === place) ?? men.find((i) => role(i) === place))).find((i) => i !== undefined);
+    const usual = (i: number) => {
+      if (i === play.target) return his;
+      if (i === widest) return Math.max(his + 0.1, 12.6 + luck(play, where < 0 ? 2 : 9) * 3.8);
+      if (!split(i)) return BLOCKERS.has(attackers[i]!.pos) ? 5.1 : 5.7;
+      const slot = 8.8 + luck(play, 3) * 1.4;
+      return !his || role(i) === role(play.target) ? slot : role(i) === "WR" ? Math.max(slot, his + 0.1) : role(play.target) === "WR" ? Math.min(slot, his - 0.1) : slot;
+    };
+    men.sort((a, b) => usual(a) - usual(b));
+    // Nobody stands on another's feet. The target has his place, and the others make room for him.
+    const wide = men.map(usual);
+    const room = (i: number) => (split(men[i]!) || split(men[i + 1]!) ? 2.7 : 1.7);
+    const fixed = Math.max(0, men.indexOf(play.target));
+    wide[fixed] = Math.max(wide[fixed] ?? 0, 5.1 + fixed * 1.8);
+    for (let i = fixed + 1; i < men.length; i++) wide[i] = Math.max(wide[i]!, wide[i - 1]! + room(i - 1));
+    for (let i = fixed - 1; i >= 0; i--) wide[i] = Math.min(wide[i]!, Math.max(5.1 + i * 1.8, wide[i + 1]! - room(i)));
+    // The one at the end of the line is beside the tackle, or the widest.
+    const end = men.findIndex((i, at) => !split(i) && wide[at]! < 7);
+    men.forEach((man, i) => { starts[man] = { x: i === (end < 0 ? men.length - 1 : end) ? -0.9 : -1.9, y: where * wide[i]! }; });
+  }
+
+  // Whoever isn't a halfback stands in front of him, if there is one.
+  const backs = all.filter((i) => role(i) === "RB" && !(target && i === play.target));
+  const leads = backs.filter((i) => !["RB", "HB", "WR"].includes(attackers[i]!.pos)).slice(0, Math.max(0, backs.length - 1));
+  const halves = backs.filter((i) => !leads.includes(i)).sort((a, b) => Number(b === play.target) - Number(a === play.target));
+  let next = target ? strong : -side;
+  const flank = (man: number) => { if (man === play.target) return side; next = -next; return -next; };
+  for (const man of leads) {
+    const which = flank(man);
+    starts[man] = attackers[man]!.pos !== "FB" ? { x: -3.1, y: which * 3.3 } : under ? { x: -4.2, y: which * 0.4 } : { x: formation === "PISTOL" ? -4.2 : -3.7, y: which * 2 };
+  }
+  let first = 0;
+  halves.forEach((man, i) => {
+    // Two of them stand on different sides.
+    const which = i === 1 ? -first : flank(man);
+    first ||= which;
+    const pair = halves.length > 1;
+    starts[man] = i > 1 ? { x: -6.9, y: which * 2.4 } : formation === "SHOTGUN" ? { x: -5.1, y: which * 1.9 } : { x: (under ? -6.7 : -7) + Number(pair), y: which * (pair ? 1.7 : 0.2) };
   });
-  return { starts, line, eligible: [...backfield, ...sides.get(-1)!, ...sides.get(1)!].filter((i) => !extra.includes(i)), backfield };
+  const backfield = [...leads, ...halves];
+  return { starts, line, eligible: [...backfield, ...sides.get(-1)!, ...sides.get(1)!].filter((i) => !BLOCKERS.has(attackers[i]!.pos)), backfield };
 }
 
-/** From the edge of the field to its middle: who belongs where in a defense. */
-const OUTSIDE = ["CB", "WR", "DB", "FS", "S", "SS", "OLB", "LB", "ILB", "MLB", "DE", "DL", "DT", "NT"];
-const rank = (pos: string) => { const place = OUTSIDE.indexOf(pos); return place < 0 ? 5 : place; };
-const isLineman = (pos: string) => rank(pos) >= OUTSIDE.indexOf("DE");
-const isSafety = (pos: string) => pos === "FS" || pos === "SS" || pos === "S" || pos === "DB";
-/** Corners, safeties, linebackers or linemen. */
-const rankOf = (pos: string): 0 | 1 | 2 | 3 => (isLineman(pos) ? 3 : rank(pos) >= OUTSIDE.indexOf("OLB") ? 2 : isSafety(pos) ? 1 : 0);
+/** The defensive line, from the offense's left to its right. */
+const FRONT: Role[] = ["RDE", "RDT", "NT", "LDT", "LDE"];
 /** How far from the middle each of them may intercept a ball that was thrown to a side. */
-const RANGE = [Infinity, 17, 12.5, 9.6] as const;
+const RANGE: Record<Unit, number> = { corner: Infinity, nickel: 19, safety: 17, backer: 12.5, lineman: 9.6 };
 
-/** Deep zones: middle, half of the width, depth. The safeties take those marked, corners the others. */
+/** Deep zones: middle, half of the width, depth. Those marked are for the safeties, and the others for the corners. */
 const DEEP: Record<Coverage, [y: number, reach: number, depth: number, safety: boolean][]> = {
   COVER_0: [],
   COVER_1: [[0, 13, 17, true]],
@@ -361,108 +371,164 @@ function shortZones(coverage: Coverage, men: number): Spot[] {
   return zones.slice(0, men).map(([x, y]) => ({ x, y }));
 }
 
+/** What there is to cover, by who does it best: how much it goes against the others to have it, in yards that they would rather run. */
+const UNFIT: Record<"deep" | "wide" | "slot" | "hook" | "tight" | "back" | "free", Record<Unit, number>> = {
+  deep: { safety: 0, nickel: 15, corner: 45, backer: 30, lineman: 200 },
+  wide: { corner: 0, nickel: 25, safety: 40, backer: 70, lineman: 200 },
+  slot: { nickel: 0, safety: 12, corner: 25, backer: 25, lineman: 150 },
+  hook: { backer: 0, nickel: 3, safety: 10, corner: 45, lineman: 45 },
+  tight: { safety: 0, backer: 5, nickel: 15, corner: 45, lineman: 80 },
+  back: { backer: 0, safety: 12, nickel: 20, corner: 60, lineman: 45 },
+  free: { safety: 0, backer: 4, nickel: 25, corner: 70, lineman: 60 },
+};
+interface Task { job: Job; asks: keyof typeof UNFIT; /** Where it is, across the field. */ y: number }
+
+/** Gives each man one of the tasks, of which there are at least as many, so that together it costs as little as it can. */
+function share(men: number[], tasks: Task[], cost: (man: number, task: Task) => number): Task[] {
+  const known = new Map<number, [cost: number, tasks: Task[]]>();
+  /** For the men from this one on. The bits of `taken` are the tasks that others have. */
+  const best = (at: number, taken: number): [cost: number, tasks: Task[]] => {
+    if (at === men.length) return [0, []];
+    const found = known.get(taken);
+    if (found) return found;
+    let least: [number, Task[]] = [Infinity, []];
+    tasks.forEach((task, i) => {
+      if (taken & (1 << i)) return;
+      const [rest, others] = best(at + 1, taken | (1 << i));
+      const all = rest + cost(men[at]!, task);
+      if (all < least[0]) least = [all, [task, ...others]];
+    });
+    known.set(taken, least);
+    return least;
+  };
+  return best(0, 0)[1];
+}
+
 interface Defense { starts: Spot[]; jobs: Job[]; rushing: number[] }
 
 /** Who does what against this offense, and where he lines up for it. `staying` are the eligible men who block, and `scripts` where the others run. */
-function lineUpDefense({ play, setup, thief, far }: Scene, { offense, spot }: Plan, staying: number[], scripts: Tracks): Defense {
-  const { defenders } = play;
-  const pos = (i: number) => defenders[i]!.pos;
+function lineUpDefense({ play, setup, thief, far, side: throwSide }: Scene, { offense, spot, ball }: Plan, staying: number[], scripts: Tracks): Defense {
+  const { defenders, box } = play;
   const all = defenders.map((_, i) => i);
+  const role = (i: number) => defenders[i]!.role;
+  const unit = (i: number) => unitOf(role(i));
+  /** Safeties by trade are safeties, unless they played corner. */
+  const kind = (i: number): Unit => (unit(i) !== "corner" && ["FS", "SS", "S"].includes(defenders[i]!.pos) ? "safety" : unit(i));
   const jobs: Job[] = defenders.map(() => ({ kind: "rush" }));
-  const starts: Spot[] = defenders.map(() => ({ x: 1, y: 0 }));
+  const starts: Spot[] = defenders.map(() => ({ x: 1.1, y: 0 }));
 
-  // The line rushes first and corners last. Of a line that is too many, an end drops out. Who intercepts the ball covers, unless he is
-  // a lineman and it comes down behind the line.
+  // The line rushes first, from the inside out, and corners and the safeties whom the coverage needs last. Who intercepts the ball covers, unless he is a
+  // lineman and it comes down behind the line. Of those who are alike, the first is one who does it by trade.
   const order = ["DT", "NT", "DL", "DE", "OLB", "LB", "ILB", "MLB", "SS", "S", "DB", "CB", "FS"];
-  const willing = (i: number) => { const place = order.indexOf(pos(i)); return i === thief ? (isLineman(pos(i)) && spot.x < 1 ? -1 : 99) : place < 0 ? 9 : place; };
-  const rushing = [...all].sort((a, b) => willing(a) - willing(b) || a - b).slice(0, clamp(setup.rushers, 1, 11));
-  const free = all.filter((i) => !rushing.includes(i)).sort((a, b) => rank(pos(a)) - rank(pos(b)) || a - b);
-  const covering = [...free];
-
-  const zones = DEEP[setup.coverage];
-  const picked = zones.map(() => -1);
-  const pick = (zone: number, fits: (i: number) => boolean) => {
-    if (picked[zone]! >= 0) return;
-    const man = free.findIndex(fits);
-    if (man >= 0) picked[zone] = free.splice(man, 1)[0]!;
+  const needed = all.filter((i) => unit(i) === "safety").sort((a, b) => order.indexOf(defenders[b]!.pos) - order.indexOf(defenders[a]!.pos)).slice(0, DEEP[setup.coverage].filter(([, , , safety]) => safety).length);
+  const willing = (i: number) => {
+    const { pos } = defenders[i]!;
+    if (i === thief) return unit(i) === "lineman" && spot.x < 1 ? -1 : 1e4;
+    const turn = needed.includes(i) ? 6 : { lineman: Number(role(i).endsWith("E")), backer: 2, safety: 3, nickel: 4, corner: 5 }[unit(i)];
+    return turn * 100 + (order.indexOf(pos) + order.length) % order.length;
   };
-  zones.forEach((zone, i) => { if (zone[3]) pick(i, (man) => isSafety(pos(man))); else pick(i, (man) => pos(man) === "CB"); });
-  zones.forEach((_, i) => pick(i, (man) => !isLineman(pos(man)) && rank(pos(man)) < OUTSIDE.indexOf("OLB")));
-  zones.forEach((_, i) => pick(i, () => true));
+  const rushing = [...all].sort((a, b) => willing(a) - willing(b) || a - b).slice(0, clamp(setup.rushers, 1, 11));
+  const covering = all.filter((i) => !rushing.includes(i));
 
-  /** The widest attacker on a side. The corners look for him. */
-  const widest = (side: number) => side * Math.max(12, ...offense.eligible.map((i) => offense.starts[i]!.y * side));
-  picked.forEach((man, i) => {
-    if (man < 0) return;
-    const [y, reach, depth, safety] = zones[i]!;
-    jobs[man] = { kind: "deep", spot: { x: Math.min(depth, far - 1), y }, reach };
-    starts[man] = safety ? { x: Math.min(12 + luck(play, 20 + i) * 1.5, far - 4), y: y * 0.85 } : { x: 7, y: widest(Math.sign(y)) - Math.sign(y) * 0.8 };
-  });
+  /** Where they stand who go out for a pass, the widest first. */
+  const at = offense.starts;
+  const out = offense.eligible.filter((i) => !offense.backfield.includes(i)).sort((a, b) => Math.abs(at[b]!.y) - Math.abs(at[a]!.y));
+  const widest = (side: number) => out.find((i) => at[i]!.y * side > 0);
+  const nickels = all.filter((i) => unit(i) === "nickel").sort((a, b) => Number(b === thief) - Number(a === thief));
+  // Those in the slot go to the receivers there first, and to the side of the throw before the other. Who made an interception was on that side.
+  const inner = out.filter((i) => i !== widest(-1) && i !== widest(1));
+  const pull = (i: number) => Number(at[i]!.y * throwSide > 0) + (Math.abs(at[i]!.y) > 7 && nickels.every((man) => man !== thief) ? 2 : 0);
+  inner.sort((a, b) => pull(b) - pull(a));
+  /** A corner stands over the widest man of his side, or outside of a lone tight end. */
+  const wing = (side: number) => { const wide = Math.abs(at[widest(side) ?? -1]?.y ?? 0); return side * (wide > 8 ? wide - 0.7 : Math.max(8, wide + 2.3)); };
+  /** Those in the slot stand over the men there, or beside a tight end. */
+  const slot = (i: number) => { const y = at[inner[nickels.indexOf(i)] ?? -1]?.y ?? 0; return Math.abs(y) > 7 ? y - Math.sign(y) * 0.7 : (Math.sign(y) || throwSide * (nickels.indexOf(i) % 2 ? -1 : 1)) * 7.6; };
+  /** Where each of them plays, across the field. */
+  const home = all.map((i) => (role(i) === "LCB" ? 15 : role(i) === "RCB" ? -15 : unit(i) === "nickel" ? slot(i) : 0));
 
+  const tasks: Task[] = DEEP[setup.coverage].map(([y, reach, depth, safety]) => ({ job: { kind: "deep", spot: { x: Math.min(depth, far - 1), y }, reach }, asks: safety ? "deep" : "wide", y }));
+  const left = Math.max(0, covering.length - tasks.length);
   if (MAN[setup.coverage]) {
-    const worth = (i: number) => (i === play.target ? 2 : staying.includes(i) ? 0 : 1);
-    const wanted = [...offense.eligible].sort((a, b) => worth(b) - worth(a)).slice(0, free.length);
-    const kind = (i: number) => (offense.backfield.includes(i) ? 2 : Math.abs(offense.starts[i]!.y) < 7.5 ? 1 : 0);
-    wanted.sort((a, b) => kind(a) - kind(b) || Math.abs(offense.starts[b]!.y) - Math.abs(offense.starts[a]!.y));
-    for (const man of wanted) {
-      const cover = free.shift()!;
-      const from = offense.starts[man]!;
-      jobs[cover] = { kind: "man", man };
-      const off = kind(man) === 0 ? (luck(play, 30 + cover) < 0.45 ? 2.2 : 5.5) : kind(man) === 1 ? 4.5 : 4.6;
-      starts[cover] = { x: off, y: kind(man) === 2 ? clamp(from.y * 1.6, -5, 5) : from.y - Math.sign(from.y) * 0.7 };
-    }
-    free.forEach((man, i) => { jobs[man] = { kind: "under", spot: { x: i ? 5 : 8, y: i ? (i % 2 ? 5 : -5) : 0 }, reach: 7 }; });
-  } else shortZones(setup.coverage, free.length).forEach((spot, i) => { jobs[free[i]!] = { kind: "under", spot, reach: Math.abs(spot.y) > 11 ? 8 : 6 }; });
+    const place = (i: number) => (offense.backfield.includes(i) ? "back" : Math.abs(at[i]!.y) < 7.5 ? "tight" : i === widest(Math.sign(at[i]!.y)) ? "wide" : "slot");
+    // If there are too few to cover everybody, it is a back or a tight end who is left alone.
+    const worth = (i: number) => (i === play.target ? 4 : staying.includes(i) ? 0 : { wide: 3, slot: 2, tight: 1, back: 1 }[place(i)]);
+    const marks = [...offense.eligible].sort((a, b) => worth(b) - worth(a)).slice(0, left);
+    tasks.push(...marks.map((man): Task => ({ job: { kind: "man", man }, asks: place(man), y: at[man]!.y })));
+    for (const y of [0, -5, 5, -9, 9].slice(0, left - marks.length)) tasks.push({ job: { kind: "under", spot: { x: y ? 5 : 8, y }, reach: 7 }, asks: "free", y });
+  } else for (const zone of shortZones(setup.coverage, left)) {
+    const wide = Math.abs(zone.y);
+    tasks.push({ job: { kind: "under", spot: zone, reach: wide > 11 ? 8 : 6 }, asks: wide > 16 ? "wide" : wide > 11 ? "slot" : wide > 6 ? "hook" : "back", y: zone.y });
+  }
+  // The free safety stays deep before another one does, then any safety by trade, then a corner.
+  const deep = (i: number) => (defenders[i]!.pos === "FS" ? 0 : kind(i) === "safety" ? 2 : defenders[i]!.pos === "CB" ? 20 : 40);
+  share(covering, tasks, (i, task) => UNFIT[task.asks][unit(i)] + Math.abs(home[i]! - task.y) + (task.asks === "deep" ? deep(i) : 0)).forEach((task, i) => { jobs[covering[i]!] = task.job; });
 
   if (covering.includes(thief)) {
-    // Of the jobs that men like him have, or that are like his on the other side, he gets the one that has him closest to the ball.
+    // Of the jobs that men of his kind have, he gets the one that has him closest to the ball. So a corner who made it on the other side played there.
+    // Between the corners he also trades with the others, but not for a deep zone, and only if that helps.
+    const short = (i: number) => kind(i) !== "corner" && jobs[i]!.kind !== "deep";
     const off = (i: number) => {
       const job = jobs[i]!;
       if (job.kind === "rush") return Infinity;
-      if (job.kind === "man") return gap(job.man === play.target ? spot : scripts[job.man]?.at(-1) ?? offense.starts[job.man]!, spot);
-      return gap({ x: job.kind === "deep" ? Math.max(job.spot.x, spot.x) : job.spot.x, y: job.spot.y }, spot);
+      const from = job.kind === "man" ? { x: 5, y: at[job.man]!.y } : job.spot;
+      const to = job.kind === "man" ? (job.man === play.target ? spot : scripts[job.man]?.at(-1) ?? from) : { x: job.kind === "deep" ? Math.max(from.x, spot.x) : from.x, y: from.y };
+      // He has to be able to get there from where that has him line up.
+      return gap(to, spot) + Math.max(0, gap(from, spot) - 6 * ball) * 4 + (kind(i) === kind(thief) ? 0 : 4);
     };
-    const depth = (i: number) => { const job = jobs[i]!; return job.kind === "man" ? 0 : job.kind === "rush" ? -1 : job.spot.x; };
-    const alike = (i: number) => rankOf(pos(i)) === rankOf(pos(thief)) || (Math.max(rankOf(pos(i)), rankOf(pos(thief))) < 2 && jobs[i]!.kind === jobs[thief]!.kind && depth(i) === depth(thief));
-    const other = covering.filter(alike).reduce((best, i) => (off(i) < off(best) ? i : best), thief);
-    for (const list of [jobs, starts]) [list[thief], list[other]] = [list[other]!, list[thief]!];
-    picked.forEach((man, i) => { if (man === thief) picked[i] = other; else if (man === other) picked[i] = thief; });
+    const other = covering.filter((i) => (kind(i) === kind(thief) ? kind(i) !== "corner" || setup.side !== "middle" : short(i) && short(thief))).reduce((best, i) => (off(i) < off(best) ? i : best), thief);
+    [jobs[thief], jobs[other]] = [jobs[other]!, jobs[thief]!];
+    [home[thief], home[other]] = [home[other]!, home[thief]!];
   }
+  const across = (i: number) => { const job = jobs[i]!; return job.kind === "rush" ? 0 : job.kind === "man" ? at[job.man]!.y : job.spot.y; };
 
-  // Those who rush from the line, and the linemen who fake it.
-  const front = all.filter((i) => isLineman(pos(i)) || (pos(i) === "OLB" && rushing.includes(i)));
-  const inside = front.filter((i) => pos(i) === "DT" || pos(i) === "NT" || pos(i) === "DL");
-  const edges = front.filter((i) => !inside.includes(i)).sort((a, b) => Number(pos(a) === "DE") - Number(pos(b) === "DE"));
-  const row: number[] = [...inside];
-  edges.reverse().forEach((man, i) => { if (i % 2) row.push(man); else row.unshift(man); });
-  const spread = [0, 0, 2, 4.4, 5.1, 5.7, 6.3, 6.9, 7.5][Math.min(row.length, 8)]!;
-  row.forEach((man, i) => {
-    const y = row.length > 1 ? mix(-spread, spread, i / (row.length - 1)) : 0;
-    starts[man] = { x: 1.1, y: row.length === 4 && Math.abs(y) < spread ? Math.sign(y) * 1.6 : y };
+  // The line, with those of it who don't rush this time.
+  const front = all.filter((i) => unit(i) === "lineman").sort((a, b) => FRONT.indexOf(role(a)) - FRONT.indexOf(role(b)));
+  const spread = [0, 0, 2, 4.4, 5.1, 5.7, 6.3, 6.9, 7.5][Math.min(front.length, 8)]!;
+  front.forEach((man, i) => {
+    const y = front.length > 1 ? mix(-spread, spread, i / (front.length - 1)) : 0;
+    starts[man]!.y = front.length === 4 && Math.abs(y) < spread ? Math.sign(y) * 1.6 : y;
     // Inside of a tight end, who has to get past him.
-    if (Math.abs(y) > 4.3 && offense.eligible.some((other) => Math.abs(offense.starts[other]!.y - y) < 1.8 && offense.starts[other]!.x > -3)) starts[man]!.y = Math.sign(y) * 4.2;
+    if (Math.abs(y) > 4.3 && out.some((other) => Math.abs(at[other]!.y - y) < 1.8)) starts[man]!.y = Math.sign(y) * 4.2;
   });
-
-  // A lineman who intercepts it comes from the side it goes to.
-  if (rushing.includes(thief)) {
-    const other = front.filter((i) => isLineman(pos(i))).reduce((best, i) => (gap(starts[i]!, spot) < gap(starts[best]!, spot) ? i : best), thief);
+  if (front.includes(thief) && setup.side !== "middle") {
+    // He made it on the side it went to.
+    const end = role(thief).endsWith("E");
+    const other = front.filter((i) => role(i).endsWith("E") === end).reduce((best, i) => (gap(starts[i]!, spot) < gap(starts[best]!, spot) ? i : best), thief);
     [starts[thief], starts[other]] = [starts[other]!, starts[thief]!];
   }
 
-  const box = (i: number) => !front.includes(i) && !isSafety(pos(i)) && rank(pos(i)) >= OUTSIDE.indexOf("OLB");
-  let blitzers = 0;
+  // As many stand in the box behind them as were counted. Those who cover farthest outside leave it first, and safeties who aren't deep come into it before
+  // the men in the slot.
+  const outside = (i: number) => jobs[i]!.kind === "man" && Math.abs(across(i)) > 7.5;
+  const backers = all.filter((i) => unit(i) === "backer" && jobs[i]!.kind !== "deep").sort((a, b) => Number(jobs[a]!.kind !== "rush") - Number(jobs[b]!.kind !== "rush") || Math.abs(across(a)) - Math.abs(across(b)));
+  const later = (i: number) => Number(unit(i) === "nickel") * 2 + Number(outside(i));
+  const spare = all.filter((i) => (unit(i) === "safety" || unit(i) === "nickel") && jobs[i]!.kind !== "deep").sort((a, b) => later(a) - later(b));
+  const near = [...backers, ...spare].slice(0, box === null ? backers.length : Math.max(0, box - front.length));
+  const [edge, row] = [near.filter((i) => later(i) > 0), near.filter((i) => later(i) === 0).sort((a, b) => across(a) - across(b) || a - b)];
+  const depth = (i: number) => (unit(i) === "safety" ? 5.6 : jobs[i]!.kind === "rush" ? 3.6 : 4.6);
+  const second = [0, 0, 1.9, 3.7, 4.8, 5.4][Math.min(row.length, 5)]!;
+  row.forEach((man, i) => { starts[man] = { x: depth(man), y: row.length > 1 ? mix(-second, second, i / (row.length - 1)) : clamp(across(man) * 0.3, -1.5, 1.5) }; });
+  // Whoever has to get out to the slot is at the edge of it.
+  for (const man of edge) starts[man] = { x: depth(man), y: (Math.sign(outside(man) ? across(man) : home[man]!) || 1) * 5.9 };
+
+  let blitzers = Number(luck(play, 4) < 0.5);
   for (const man of all) {
-    if (front.includes(man) || picked.includes(man)) continue;
-    const job = jobs[man]!;
-    if (job.kind === "rush") {
-      const side = (blitzers++ + Number(luck(play, 4) < 0.5)) % 2 ? 1 : -1;
-      starts[man] = box(man) ? { x: 3.6, y: side * (blitzers > 2 ? 3.6 : 1.7) } : { x: isSafety(pos(man)) ? 5 : 3, y: side * (7 + Math.floor(blitzers / 3)) };
-    } else if (job.kind === "under") {
-      const { y } = job.spot;
-      if (box(man)) starts[man] = { x: 4.6, y: clamp(y * 0.6, -6.5, 6.5) };
-      else if (Math.abs(y) > 16) starts[man] = { x: 5, y: widest(Math.sign(y)) - Math.sign(y) * 0.6 };
-      else starts[man] = { x: isSafety(pos(man)) ? 7.5 : 5, y: clamp(y * 0.9, -12, 12) };
-    }
+    if (front.includes(man) || near.includes(man)) continue;
+    const [job, who] = [jobs[man]!, unit(man)];
+    const y = across(man);
+    const side = Math.sign(home[man]! || y) || (blitzers++ % 2 ? 1 : -1);
+    // The deep zones at the sidelines are covered from where a corner stands.
+    if (job.kind === "deep") starts[man] = Math.abs(y) > 14 ? { x: 7, y: wing(Math.sign(y)) } : { x: Math.min(12 + luck(play, 20 + man) * 1.5, far - 4), y: clamp(y * 0.85, -7.5, 7.5) };
+    else if (job.kind === "man") {
+      const tight = Math.abs(y) < 7.5;
+      // Over his man, a little inside. Safeties watch tight ends and backs from farther away.
+      starts[man] = !tight ? { x: who === "corner" ? (luck(play, 30 + man) < 0.45 ? 2.2 : 5.5) : 4.8, y: y - Math.sign(y) * 0.7 } : who === "corner" ? { x: 5, y: wing(side) } : { x: who === "safety" ? 7.4 : 5, y: side * Math.max(7.2, Math.abs(y) + 1.4) };
+    } else if (who === "corner") starts[man] = { x: job.kind === "rush" ? 3 : 5, y: wing(side) };
+    else if (who === "safety" && job.kind === "under") {
+      // Inside of the corner.
+      const most = Math.min(9, Math.abs(wing(Math.sign(y) || side)) - 2.2);
+      starts[man] = { x: 7.5, y: clamp(y * 0.9, -most, most) };
+    } else starts[man] = { x: job.kind !== "rush" ? 5 : who === "safety" ? 5.5 : 3.3, y: who === "nickel" ? home[man]! || side * 7.6 : side * (job.kind === "rush" ? 7.2 : 7.6) };
   }
   for (const start of starts) start.x = Math.min(start.x, Math.max(far - 1.5, 2));
 
@@ -595,7 +661,7 @@ interface Scene {
   far: number;
   /** Which side the ball goes to. A throw to the middle comes down a little to this side of it. */
   side: number;
-  /** How the target lines up. "back" only if he starts in the backfield. */
+  /** How the target lines up. */
   kind: Build;
   inside(spot: Spot): Spot;
 }
@@ -606,7 +672,6 @@ function readScene(play: Play, setup: ThrowSetup, separation: number): Scene {
   const caught = real && result.complete;
   const near = situation.yardsToEndZone - 110 + 0.4;
   const far = situation.yardsToEndZone + 9.6;
-  const body = build(play.attackers[play.target]!.pos);
   const stolen = real && !caught && result.intercepted;
   return {
     play, setup, separation, real, caught, stolen, near, far,
@@ -614,7 +679,7 @@ function readScene(play: Play, setup: ThrowSetup, separation: number): Scene {
     // The snap has to reach him first.
     release: Math.max(setup.timeToThrow, 0.7),
     side: setup.side === "left" ? -1 : setup.side === "right" ? 1 : luck(play, 5) < 0.5 ? -1 : 1,
-    kind: body === "back" && !BACKFIELD[setup.route] ? "wide" : body,
+    kind: build(play.attackers[play.target]!.role),
     inside: (spot) => ({ x: clamp(spot.x, near, far), y: clamp(spot.y, -EDGE, EDGE) }),
   };
 }
@@ -629,8 +694,9 @@ interface Way {
   width: number;
 }
 
-/** The offense's part up to the catch. */
+/** The offense's part up to the catch. How it lines up and what the others run doesn't depend on how it ends. */
 interface Plan {
+  way: Way;
   /** Where the ball comes down. */
   spot: Spot;
   /** Where the target is by then. The same, unless somebody else has the ball. */
@@ -650,12 +716,13 @@ interface Plan {
   passer(step: number, count: number): Spot[];
 }
 
-function planThrow(scene: Scene, { fakes, flexed, width }: Way): Plan {
+function planThrow(scene: Scene, way: Way): Plan {
+  const { fakes, flexed, width } = way;
   const { play, setup, separation, release, stolen, thief, near, far, side, inside } = scene;
   const { situation, formation, passer, target, result } = play;
   const { route } = setup;
   const middle = setup.side === "middle";
-  const kind = flexed ? "tight" : scene.kind;
+  const kind = flexed ? "slot" : scene.kind;
   const back = kind === "back";
   const under = formation === "UNDER CENTER";
   /** The back stands behind the passer, not beside him. */
@@ -671,41 +738,41 @@ function planThrow(scene: Scene, { fakes, flexed, width }: Way): Plan {
   // Among the linemen is no place to catch a ball.
   const usual = middle ? (x < 1.5 ? 7 : LANDING[route].middle) : Math.max(10, LANDING[route][kind] + (luck(play, 6) - 0.5) * 2);
   const wide = middle && (inward || back) ? mix(6.8, usual, width) : !middle && back ? mix(10, usual, width) : usual;
-  // Linebackers and safeties don't get to the sideline, and linemen not that far.
-  const spot: Spot = { x, y: side * Math.min(wide, middle || thief < 0 ? Infinity : RANGE[rankOf(play.defenders[thief]!.pos)]) };
+  const y = lineUpFor(route, { x, y: side * wide }, back ? "slot" : kind, release + 1, width);
+  const offense = lineUpOffense(play, back ? null : { x: -1.9, y }, starting);
+  const mate = fakes ? target : offense.backfield.filter((man) => man !== target).at(-1);
+  const mateSide = mate === undefined ? 0 : Math.sign(offense.starts[mate]!.y) || 1;
+  const fake: Plan["fake"] = situation.playAction && release >= 1.7 && mate !== undefined ? { man: mate, time: behind ? 1 : 0.75, pass: [-4, mateSide * (behind ? 0.85 : 0.1), 0.8] } : null;
 
-  const run = (to: Spot) => {
-    const y = lineUpFor(route, to, kind === "tight", release + 1, width);
-    const offense = lineUpOffense(play, back ? null : { x: -1.9, y }, starting);
-    const mate = fakes ? target : offense.backfield.filter((man) => man !== target).at(-1);
-    const mateSide = mate === undefined ? 0 : Math.sign(offense.starts[mate]!.y) || 1;
-    const fake: Plan["fake"] = situation.playAction && release >= 1.7 && mate !== undefined ? { man: mate, time: behind ? 1 : 0.75, pass: [-4, mateSide * (behind ? 0.85 : 0.1), 0.8] } : null;
-    const corners = shape(route, offense.starts[target]!, to, far, width, back ? leaves : undefined);
+  // Linebackers and safeties don't get to the sideline, and linemen not that far.
+  const spot: Spot = { x, y: side * Math.min(wide, middle || thief < 0 ? Infinity : RANGE[unitOf(play.defenders[thief]!.role)]) };
+  const run = (to: Spot): Corner[] => {
+    const start = offense.starts[target]!;
+    const corners = back && !BACKFIELD[route] ? [[start.x, start.y], [-3.7, side * 7.2, 2.2], ...shape(route, { x: 0, y }, to, far, width).slice(1)] as Corner[] : shape(route, start, to, far, width, back ? leaves : undefined);
     if (fakes && fake) {
       // From there through the line, or around it.
       if (corners[1]![0] > -3 && Math.abs(corners[1]![1]) < 3) corners.splice(1, 0, fake.pass); else corners.splice(1, route === "SCREEN" ? corners.length - 2 : 1, fake.pass, [-3.4, leaves * 5.6, 2]);
     }
-    return { offense, corners, fake, mateSide };
+    return corners;
   };
   let place = spot;
-  let way = run(spot);
+  let corners = run(spot);
   if (stolen) {
-    const [turnX, turnY] = way.corners.at(-2)!;
+    const [turnX, turnY] = corners.at(-2)!;
     const turned = { x: turnX, y: turnY };
-    const first = thief < 0 ? x >= 15 : rankOf(play.defenders[thief]!.pos) < 2;
+    const first = thief < 0 ? x >= 15 : ["corner", "nickel", "safety"].includes(unitOf(play.defenders[thief]!.role));
     if (first && route !== "HITCH/CURL" && gap(turned, spot) >= separation + 0.5) {
       // A corner or safety is there first, and the target still on his way.
       place = towards(spot, turned, separation);
-      way.corners[way.corners.length - 1] = [place.x, place.y];
+      corners[corners.length - 1] = [place.x, place.y];
     } else {
       // Anyone else steps in front of him, as the passer sees it.
       const angle = Math.atan2(spot.y - (situation.outOfPocket ? side * 7 : 0), x + 7);
       const places = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.7, -1.7, 2.3, -2.3].map((by) => ({ x: x + Math.cos(angle + by) * separation, y: spot.y + Math.sin(angle + by) * separation }));
       place = places.find((at) => gap(at, inside(at)) < 1e-9 && (at.x > 1.5 || Math.abs(at.y) > 6.5)) ?? places[0]!;
-      way = run(place);
+      corners = run(place);
     }
   }
-  const { offense, corners, fake, mateSide } = way;
 
   const from = offense.starts[passer]!;
   const drop = (under ? clamp(release * 2.9, 0.8, 6.6) : clamp((release - 0.7) * 1.5, 0.3, 2.6)) + (route === "SCREEN" && release > 1.4 ? 1.2 : 0);
@@ -745,7 +812,7 @@ function planThrow(scene: Scene, { fakes, flexed, width }: Way): Plan {
   const path = trace(corners);
   const reach = gap(passerTrack(release / 40, 40).at(-1)!, spot);
   return {
-    spot, place, kind, offense, corners, path, heading, endSpeed, fake,
+    way, spot, place, kind, offense, corners, path, heading, endSpeed, fake,
     ball: release + Math.max(0.35, reach / (16.5 + Math.min(3, reach / 14))),
     soonest: timing(path, { cruise: TOP, to: endSpeed }).at(-1)! + 0.02,
     passer: passerTrack,
@@ -782,7 +849,7 @@ function pickPace(scene: Scene, plan: Plan, arrival: number): { path: Path; time
   if (early < 0) return { path, times: timing(path, { ...pace, cruise: slower(pace, TOP, pace.cruise) }) };
 
   // Too early, so he leaves later.
-  const patience = kind === "tight" ? 0.9 : kind === "wide" ? 0.5 : route === "HITCH/CURL" || route === "SHALLOW CROSS/DRAG" ? 1.2 : 0.3;
+  const patience = kind === "tight" ? 0.9 : kind === "slot" ? 0.7 : kind === "wide" ? 0.5 : route === "HITCH/CURL" || route === "SHALLOW CROSS/DRAG" ? 1.2 : 0.3;
   pace.creep = Math.min(early, patience) * 1.2;
   if (needed(pace) > arrival) return { path, times: timing(path, { ...pace, creep: solve((creep) => needed({ ...pace, creep }), arrival, 0, pace.creep) }) };
   // Then he runs slower.
@@ -827,6 +894,25 @@ function carryOn(scene: Scene, spot: Spot, leaving: Spot, step: number): { track
   return { track: walk(way, times, step, Math.ceil(seconds / step)).slice(1), finish, seconds };
 }
 
+/** How a man who went all the way runs home with the ball he intercepted: around the crowd in the middle, and up the field on that side. */
+function runBack({ scene: { play: { defenders, situation: { yardsToEndZone } }, inside }, plan: { spot, place }, frames, step }: Stage, thief: number, path: Spot[]): { track: Spot[]; seconds: number } {
+  const before = path[frames - 1]!;
+  const leaving = { x: (spot.x - before.x) / step, y: (spot.y - before.y) / step };
+  const fast = Math.hypot(leaving.x, leaving.y);
+  // First he has to stop.
+  const turning = inside(towards(spot, { x: spot.x + leaving.x, y: spot.y + leaving.y }, fast < 0.5 ? 0 : fast ** 2 / (2 * HARD_BRAKE) + 0.3));
+  const goal = yardsToEndZone - 103;
+  const run = turning.x - goal;
+  const out = Math.abs(spot.y) > 8 ? Math.sign(spot.y) : Math.sign(spot.y - place.y) || 1;
+  const wide = turning.y + out * clamp(17 - out * turning.y, 0, run * 0.6);
+  const way = trace([
+    [spot.x, spot.y], [turning.x, turning.y, 1.5], [turning.x - Math.min(run * 0.3, 7), mix(turning.y, wide, 0.55), 4], [turning.x - Math.min(run * 0.7, 18), wide, 8], [goal, wide],
+  ]);
+  const times = timing(way, { cruise: Math.min(8.6, quickness(defenders[thief]!.pos)), from: fast, to: 0.4 });
+  const seconds = times.at(-1)! + 0.35;
+  return { track: walk(way, times, step, Math.ceil(seconds / step)).slice(1), seconds };
+}
+
 type Tracks = (Spot[] | undefined)[];
 
 /** Everything that is settled before the others are steered through the play. */
@@ -849,41 +935,59 @@ interface Stage {
   finish: Spot;
 }
 
-/** Gives everyone who runs a route besides the target one that keeps away from the others, into `scripts` and `cuts`. */
-function runRoutes({ scene, plan, frames, step, scripts, cuts, staying }: Omit<Stage, "defense" | "finish" | "total" | "arrival">) {
-  const { play: { attackers, passer, target }, far } = scene;
+/** The target's way until the ball arrives, in even steps. */
+interface Run { arrival: number; frames: number; step: number; track: Spot[]; /** When he breaks. */ cut: number }
+
+function runTarget(scene: Scene, plan: Plan): Run {
+  // If the target is still late, the ball stays up longer.
+  const arrival = Math.max(plan.ball, plan.soonest);
+  const frames = Math.max(8, Math.round(arrival / STEP));
+  const step = arrival / frames;
+  const { path, times } = pickPace(scene, plan, arrival);
+  // Exactly on time, whatever the search left over. If he is far too early, he waits.
+  const late = arrival / times.at(-1)!;
+  const track = walk(path, times.map((time) => (late < 1.04 ? time * late : time)), step, frames);
+  track[frames] = { ...plan.place };
+  return { arrival, frames, step, track, cut: cutTime(path, times) };
+}
+
+/** Gives everyone who runs a route besides the target one that keeps away from the others, into `scripts` and `cuts`. `usual` is what the target would run. */
+function runRoutes({ scene, plan, frames, step, scripts, cuts, staying }: Omit<Stage, "defense" | "finish" | "total" | "arrival">, usual: Run) {
+  const { play: { attackers, target }, far } = scene;
   const { offense: { starts, eligible, backfield }, fake } = plan;
   const deep = (yards: number) => Math.min(yards, far - 1.5);
   const used: Route[] = [scene.setup.route];
+  const taken = [usual.track];
   const men = eligible.filter((i) => i !== target && !staying.includes(i)).sort((a, b) => Math.abs(starts[b]!.y) - Math.abs(starts[a]!.y));
   for (const man of men) {
     const { x, y } = starts[man]!;
     const out = Math.sign(y) || 1;
     const home = backfield.includes(man);
     const options: [Route, number, number][] = home ? [["QUICK OUT", 1.5, out * 14], ["HITCH/CURL", deep(4), out * 4.5], ["SWING", -3, out * 15], ["TEXAS/ANGLE", deep(5), out * 3]]
-      : Math.abs(y) > 14 ? [["GO", deep(45), out * Math.min(23.5, Math.abs(y) + 1)], ["HITCH/CURL", deep(10), y - out], ["IN/DIG", deep(14), out * 3], ["POST", deep(36), out * 7], ["HITCH/CURL", deep(15), y - out], ["SLANT", deep(7), y - out * 8]]
+      : Math.abs(y) > 12.5 ? [["GO", deep(45), out * Math.min(23.5, Math.abs(y) + 3)], ["HITCH/CURL", deep(10), y - out], ["IN/DIG", deep(14), out * 3], ["POST", deep(36), out * 7], ["HITCH/CURL", deep(15), y - out], ["SLANT", deep(7), y - out * 8]]
       : [["HITCH/CURL", deep(6), y - out], ["SHALLOW CROSS/DRAG", deep(5), -out * 13], ["GO", deep(38), y + out * 0.5], ["DEEP OUT", deep(12), out * 21], ["CORNER", deep(24), out * 22], ["QUICK OUT", deep(4), y + out * 7], ["IN/DIG", deep(10), -out * 4]];
     const first = Math.floor(luck(scene.play, 40 + man) * options.length);
-    let best: { cost: number; track: Spot[]; cut: number; route: Route } | undefined;
+    let best: { cost: number; track: Spot[]; path: Path; times: number[]; route: Route } | undefined;
     options.forEach(([route, toX, toY], i) => {
       const corners = shape(route, { x, y }, { x: toX, y: toY }, far);
       if (fake?.man === man) corners.splice(1, 0, fake.pass);
       const path = trace(corners);
-      const times = timing(path, { cruise: build(attackers[man]!.pos) === "wide" ? 8.3 : 7.4, to: 1, creep: home && fake?.man !== man && route === "HITCH/CURL" ? 0.8 : 0 });
-      const track = walk(path, times, step, frames);
+      const times = timing(path, { cruise: attackers[man]!.pos === "WR" ? 8.3 : 7.4, to: 1, creep: home && fake?.man !== man && route === "HITCH/CURL" ? 0.8 : 0 });
+      const track = walk(path, times, usual.step, usual.frames);
       let cost = ((i + first) % options.length) * 4 + (used.includes(route) ? 8 : 0);
-      scripts.forEach((other, j) => {
-        if (!other || j === passer) return;
+      for (const other of taken) {
         // Spread out, so that one defender can't cover two.
         let closest = Infinity;
-        for (let k = 6; k <= frames; k += 2) closest = Math.min(closest, gap(track[k]!, other[k]!));
-        cost += 3 * Math.max(0, 4 - closest) ** 2 + (closest < 1.3 ? 200 : 0) + Math.max(0, 8 - gap(track[frames]!, other[frames]!)) ** 2;
-      });
-      if (!best || cost < best.cost) best = { cost, track, cut: cutTime(path, times), route };
+        for (let k = 6; k <= usual.frames; k += 2) closest = Math.min(closest, gap(track[k]!, other[k]!));
+        cost += 3 * Math.max(0, 4 - closest) ** 2 + (closest < 1.3 ? 200 : 0) + Math.max(0, 8 - gap(track.at(-1)!, other[usual.frames]!)) ** 2;
+      }
+      if (!best || cost < best.cost) best = { cost, track, path, times, route };
     });
-    scripts[man] = best!.track;
-    cuts[man] = best!.cut;
-    used.push(best!.route);
+    const { track, path, times, route } = best!;
+    taken.push(track);
+    used.push(route);
+    scripts[man] = walk(path, times, step, frames);
+    cuts[man] = cutTime(path, times);
   }
 }
 /** When a route breaks: the first sharp turn past the line. */
@@ -913,7 +1017,8 @@ function planRush({ scene, plan, defense, scripts, staying }: Stage): Rush {
   const isFree = (man: number) => matched[rushers.indexOf(man)]! < 0;
   const effort = (man: number) => gap(from[man]!, passer) - luck(play, 50 + man) * 3 - (isFree(man) ? 3 : 0);
   const winner = setup.pressure ? rushers.filter((man) => man !== scene.thief).sort((a, b) => effort(a) - effort(b))[0] ?? -1 : -1;
-  const close = winner < 0 ? 0 : Math.max(1.05, gap(from[winner]!, passer) - 7 * release + 0.8);
+  // From a standing start he gets this far if he is still running at the end.
+  const close = winner < 0 ? 0 : Math.max(1.05, gap(from[winner]!, passer) - (1.8 * release + 1.3) * release);
 
   // They come from around the passer, from where the line was if he has left the pocket.
   const middle = Math.atan2(-passer.y * 0.75, 7);
@@ -983,7 +1088,7 @@ function keepApart(bodies: Body[], set: boolean[], engaged: (a: number, b: numbe
   }
 }
 
-const quickness = (pos: string) => (pos === "CB" || isSafety(pos) || pos === "WR" ? 9.2 : isLineman(pos) ? 6.6 : LINE.has(pos) ? 5 : 8.4);
+const quickness = (pos: string) => (["CB", "FS", "SS", "S", "DB", "WR"].includes(pos) ? 9.2 : ["DE", "DT", "NT", "DL"].includes(pos) ? 6.6 : BLOCKERS.has(pos) ? 5 : 8.4);
 const stand = (start: Spot): Body => ({ x: start.x, y: start.y, vx: 0, vy: 0, track: [{ x: start.x, y: start.y }] });
 const coast = (body: Body, top: number): Aim => ({ x: body.x + body.vx * 0.1, y: body.y + body.vy * 0.1, top });
 
@@ -1087,7 +1192,7 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
   const chasers = new Map<number, Spot>();
   const gather = () => {
     if (!caught && !stolen) return;
-    const [team, first, run, last] = caught ? [theirs, ours.length, carrier.slice(frames), finish] : [ours, 0, [spot], spot];
+    const [team, first, run, last] = caught ? [theirs, ours.length, carrier.slice(frames), finish] : [ours, 0, result.returned ? paths[closest]!.slice(frames) : [spot], spot];
     /** How close he gets to the run if he goes for it now. */
     const off = (man: number) => Math.min(...run.map((at, k) => gap(at, team[man]!) - 6 * k * step));
     const others = team.map((_, i) => i).filter((i) => i !== (caught ? closest : passer)).sort((a, b) => off(a) - off(b)).slice(0, caught && !result.touchdown ? 4 : 3);
@@ -1114,11 +1219,11 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
     // The picture stops before anyone could react.
     if (!scene.real) return { x: body.x + body.vx * 0.22, y: body.y + body.vy * 0.22, top };
     if (stolen && man === closest) {
-      // In the end zone he stays, unless he went all the way. Elsewhere he starts back around the target, or away from the crowd in the middle.
-      if (spot.x >= yardsToEndZone && !result.returned) return coast(body, 3);
+      // In the end zone he stays. Elsewhere he starts back around the target, or away from the crowd in the middle.
+      if (spot.x >= yardsToEndZone) return coast(body, 3);
       const [dx, dy] = [spot.x - catcher.x, spot.y - catcher.y];
       const aside = dx > 1 && Math.abs(dy) > 0.8 ? Math.sign(dy) : Math.abs(spot.y) < 18 ? Math.sign(spot.y) : 0;
-      return { x: Math.max(yardsToEndZone - (result.returned ? 105 : 98), body.x - 3), y: body.y + aside * 2, top: result.returned ? 7.5 : 5 };
+      return { x: Math.max(yardsToEndZone - 98, body.x - 3), y: body.y + aside * 2, top: 5 };
     }
     const beside = chasers.get(ours.length + man);
     if (!beside) return coast(body, 3);
@@ -1133,6 +1238,8 @@ function runPlay(stage: Stage, rush: Rush, paths: Tracks, closest: number, steps
     if (man === passer) return coast(body, 2);
     if (k <= frames && blockers.includes(man)) return block(man, body, time);
     const beside = chasers.get(man);
+    // Nobody catches the one who goes all the way, and those he comes towards are too late.
+    if (beside && result.returned) return { x: theirs[closest]!.x + 1.5 + Math.abs(beside.x), y: theirs[closest]!.y + beside.y, top: 7.5 };
     if (beside) return { x: theirs[closest]!.x + beside.x, y: theirs[closest]!.y + beside.y, top: 6 };
     return caught && leads.includes(man) && body.x < finish.x - 5 ? { x: body.x + 3, y: body.y, top: 5.5 } : coast(body, 3);
   };
@@ -1202,7 +1309,11 @@ function setPaths(stage: Stage, rush: Rush, alone: Spot[][], nearest: number, le
     const wins = man === rush.winner;
     const here = track(man)[last]!;
     if (man === nearest || (!wins && gap(here, passer) >= (setup.pressure ? 1.6 : 3.2))) continue;
-    paths[man] = meet(track(man), { places: around(passer, here, wins ? rush.close : setup.pressure ? 2 : 3.6, [0, 0.3, -0.3, 0.7, -0.7]), speeds: [{ x: 0, y: 0 }], last, top: 8.2, others }, step);
+    // Before a quick throw he is still running when he gets there.
+    const start = track(man)[0]!;
+    const [there, near] = [towards(start, passer, 4), { x: 0, y: 0 }];
+    const speeds = release < 2.2 ? [near, { x: there.x - start.x, y: there.y - start.y }] : [near];
+    paths[man] = meet(track(man), { places: around(passer, here, wins ? rush.close : setup.pressure ? 2 : 3.6, [0, 0.3, -0.3, 0.7, -0.7]), speeds, last, top: 8.2, others }, step);
   }
   return paths.map((path) => path?.map(inside));
 }
@@ -1306,34 +1417,29 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   const scene = readScene(play, setup, separation);
   const { release, real } = scene;
 
-  const plan = planInTime(scene);
+  // First as if nobody knew how it ends. That decides how the offense lines up and what the others run.
+  const unknown: Scene = { ...scene, caught: false, stolen: false, thief: -1 };
+  const drawn = planInTime(unknown);
+  const plan = scene.caught || scene.stolen ? planThrow(scene, drawn.way) : drawn;
+  const usualRun = runTarget(unknown, drawn);
+  const { arrival, frames, step, track: route, cut } = plan === drawn ? usualRun : runTarget(scene, plan);
   const { spot, place, offense } = plan;
-  // If the target is still late, the ball stays up longer.
-  const arrival = Math.max(plan.ball, plan.soonest);
-  const frames = Math.max(8, Math.round(arrival / STEP));
-  const step = arrival / frames;
-
-  const { path, times } = pickPace(scene, plan, arrival);
-  // Exactly on time, whatever the search left over. If he is far too early, he waits.
-  const late = arrival / times.at(-1)!;
-  const route = walk(path, times.map((time) => (late < 1.04 ? time * late : time)), step, frames);
-  route[frames] = { ...place };
   const leaving = { x: (place.x - route[frames - 1]!.x) / step, y: (place.y - route[frames - 1]!.y) / step };
-  const { track, finish, seconds } = carryOn(scene, place, leaving, step);
+  const { track, finish, seconds: usual } = carryOn(scene, place, leaving, step);
 
   // More rushers keep more men in to block: backs first, then tight ends.
   const { rushers } = setup;
   const others = offense.eligible.filter((i) => i !== target);
-  const staying = [...others.filter((i) => offense.backfield.includes(i)), ...others.filter((i) => rushers >= 6 && !offense.backfield.includes(i) && build(attackers[i]!.pos) === "tight")].slice(0, clamp(rushers - 4, 0, 2));
+  const staying = [...others.filter((i) => offense.backfield.includes(i)), ...others.filter((i) => rushers >= 6 && attackers[i]!.role === "TE")].slice(0, clamp(rushers - 4, 0, 2));
   const scripts: Tracks = attackers.map(() => undefined);
   scripts[target] = [...route, ...track];
   scripts[passer] = plan.passer(step, frames).slice(0, Math.ceil(release / step) + 1);
   const cuts = attackers.map(() => Infinity);
-  cuts[target] = cutTime(path, times);
-  runRoutes({ scene, plan, frames, step, scripts, cuts, staying });
+  cuts[target] = cut;
+  runRoutes({ scene, plan, frames, step, scripts, cuts, staying }, usualRun);
 
   const defense = lineUpDefense(scene, plan, staying, scripts);
-  const total = frames + Math.max(SPARE, Math.ceil(seconds / step));
+  const total = frames + Math.max(SPARE, Math.ceil(usual / step));
   const stage: Stage = { scene, plan, defense, arrival, step, frames, total, scripts, cuts, staying, finish };
   const rush = planRush(stage);
 
@@ -1344,7 +1450,12 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   const nearest = scene.thief >= 0 ? scene.thief : (covering.length ? covering : defense.rushing).reduce((best, i) => (missing(i) < missing(best) ? i : best));
   const paths = setPaths(stage, rush, alone, nearest, leaving);
   paths.forEach((way, i) => { if (way) defense.starts[i] = way[0]!; });
-  const tracks = runPlay(stage, rush, paths, nearest, total);
+  const back = scene.stolen && play.result.returned ? runBack(stage, nearest, paths[nearest]!) : null;
+  if (back) {
+    paths[nearest]!.splice(frames + 1, Infinity, ...back.track);
+    stage.total = frames + back.track.length;
+  }
+  const tracks = runPlay(stage, rush, paths, nearest, stage.total);
 
   // Whoever is still too close is moved a little, spread over the time before and after: unblocked rushers at the release, and everyone
   // but the closest at the arrival.
@@ -1372,7 +1483,7 @@ export function simulate(play: Play, setup: ThrowSetup, separation: number): Sim
   const ball = followBall(stage, nearest, pose);
   // The last moments of a real play slow down to a still picture. Of any other nobody knows how it goes on, so it stops when the ball is there.
   const slow = real ? 0.8 : 0;
-  const end = arrival + seconds + slow / 2;
+  const end = arrival + (back?.seconds ?? usual) + slow / 2;
   return {
     release, arrival, end, spot, real, nearest, rushing: defense.rushing,
     at(time: number): Frame {

@@ -71,7 +71,7 @@ export const PARTS = {
 export type Part = keyof typeof PARTS;
 
 /** What a man is doing, which decides how he stands when he isn't running. */
-export type Role = "line" | "skill" | "passer" | "back";
+export type Stance = "line" | "skill" | "passer" | "back";
 
 export interface Posture {
   /** Height of the hips. */
@@ -89,7 +89,7 @@ export const newPosture = (): Posture => ({ hip: 0, lean: 0, feet: [new Vector3(
 export const cycle = (speed: number) => 1.05 + 0.27 * speed;
 
 export interface Moving {
-  role: Role;
+  stance: Stance;
   defense: boolean;
   /** Yards per second, seen at his own size. */
   speed: number;
@@ -102,18 +102,18 @@ export interface Moving {
 }
 
 /** The stance before the snap, the way he runs, and everything in between. */
-export function pose({ role, defense, speed, phase, aside, time }: Moving, into: Posture): Posture {
+export function pose({ stance, defense, speed, phase, aside, time }: Moving, into: Posture): Posture {
   const running = smooth(0.4, 2.6, speed);
   const fast = clamp(speed / 7.5, 0, 1);
   // Linemen come out of a crouch and then push with their hands before them.
   const set = 1 - smooth(0, 0.45, time);
-  const pushing = role === "line" ? smooth(0.05, 0.4, time) * (1 - smooth(3.6, 5.5, speed)) : 0;
+  const pushing = stance === "line" ? smooth(0.05, 0.4, time) * (1 - smooth(3.6, 5.5, speed)) : 0;
 
-  const still = role === "line" ? mix(0.8, 0.56, set) : role === "passer" ? 0.9 : role === "back" ? mix(0.86, 0.74, set) : defense ? mix(0.86, 0.78, set) : mix(0.88, 0.82, set);
-  const stoop = role === "line" ? mix(0.34, 1.12, set) : role === "passer" ? 0.06 : role === "back" ? mix(0.25, 0.62, set) : defense ? mix(0.25, 0.48, set) : mix(0.2, 0.5, set);
+  const still = stance === "line" ? mix(0.8, 0.56, set) : stance === "passer" ? 0.9 : stance === "back" ? mix(0.86, 0.74, set) : defense ? mix(0.86, 0.78, set) : mix(0.88, 0.82, set);
+  const stoop = stance === "line" ? mix(0.34, 1.12, set) : stance === "passer" ? 0.06 : stance === "back" ? mix(0.25, 0.62, set) : defense ? mix(0.25, 0.48, set) : mix(0.2, 0.5, set);
   // Up and down twice in each pair of steps.
-  into.hip = mix(still, mix(0.88, 0.85, fast) + 0.035 * fast * Math.cos(4 * Math.PI * phase), running * (role === "line" ? 0.7 : 1));
-  into.lean = mix(stoop, (role === "passer" ? 0.1 : 0.16) + 0.26 * fast, running) * mix(1, Math.cos(aside), running * 0.8) + 0.12 * pushing;
+  into.hip = mix(still, mix(0.88, 0.85, fast) + 0.035 * fast * Math.cos(4 * Math.PI * phase), running * (stance === "line" ? 0.7 : 1));
+  into.lean = mix(stoop, (stance === "passer" ? 0.1 : 0.16) + 0.26 * fast, running) * mix(1, Math.cos(aside), running * 0.8) + 0.12 * pushing;
 
   const onGround = mix(0.6, 0.24, fast);
   const step = (cycle(speed) * onGround) / 2;
@@ -125,8 +125,8 @@ export function pose({ role, defense, speed, phase, aside, time }: Moving, into:
     const swing = down ? 0 : (u - onGround) / (1 - onGround);
     const along = down ? mix(step, -step, u / onGround) : mix(-step, step, swing * swing * (3 - 2 * swing));
     const lift = down ? 0 : Math.sin(Math.PI * swing ** 0.75) * mix(0.09, 0.42, fast);
-    const wide = role === "line" ? 0.27 : defense ? 0.22 : 0.15;
-    const stagger = (role === "line" || !defense) && role !== "passer" ? 0.17 * out : 0.03 * out;
+    const wide = stance === "line" ? 0.27 : defense ? 0.22 : 0.15;
+    const stagger = (stance === "line" || !defense) && stance !== "passer" ? 0.17 * out : 0.03 * out;
     foot.set(
       mix(wide * out, 0.1 * out + Math.sin(aside) * along, running),
       ANKLE + lift * running,
@@ -137,11 +137,11 @@ export function pose({ role, defense, speed, phase, aside, time }: Moving, into:
     const forward = Math.sin(2 * Math.PI * (phase + side / 2) + 0.4) * fast;
     const hand = into.hands[side];
     hand.set(out * mix(0.4, 0.3, running), mix(0.1, 0.2 + 0.16 * Math.abs(forward), running), mix(-0.26, -0.2 + 0.34 * forward, running));
-    if (role === "line") {
+    if (stance === "line") {
       hand.lerp(REST.set(out * 0.2, 0.5, -0.5), pushing);
       // One hand on the ground.
       if (set > 0) hand.lerp(side === 1 ? REST.set(0.12, -0.02, -0.4) : REST.set(-0.34, 0.12, -0.24), set);
-    } else if (role === "back" && set > 0) hand.lerp(REST.set(out * 0.24, 0.02, -0.2), set);
+    } else if (stance === "back" && set > 0) hand.lerp(REST.set(out * 0.24, 0.02, -0.2), set);
   }
   return into;
 }

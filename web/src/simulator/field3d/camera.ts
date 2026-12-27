@@ -92,18 +92,22 @@ const MARGINS: Record<View, Margins> = {
   sideline: { top: 0.14, bottom: 0.1, side: 0.07 },
   above: { top: 0.1, bottom: 0.06, side: 0.06 },
 };
+/** At least this share of the picture stays free at the bottom. */
+export const above = (floor: number, margins: Margins): Margins => ({ ...margins, bottom: Math.max(margins.bottom, floor) });
+
 /** The picture of a view that has all of the play in it, whatever the shape of the frame. `orbit` is how far the visitor turned it. */
-export function frameView(view: View, points: Point[], aspect: number, orbit = 0): Pose {
+export function frameView(view: View, points: Point[], aspect: number, orbit = 0, floor = 0): Pose {
   const [low, high] = PITCH[view];
+  const margins = above(floor, MARGINS[view]);
   let azimuth = view === "sideline" ? Math.PI / 2 : 0;
   // From above a long throw goes along the longer side of a wide frame, where it is much larger.
   if (view === "above") {
-    const [upright, across] = [0, Math.PI / 2].map((way) => fit(points, way, low * DEGREE, aspect, MARGINS.above).distance);
+    const [upright, across] = [0, Math.PI / 2].map((way) => fit(points, way, low * DEGREE, aspect, margins).distance);
     if (across! * 1.25 < upright!) azimuth = Math.PI / 2;
   }
   azimuth += orbit;
-  let best = fit(points, azimuth, low * DEGREE, aspect, MARGINS[view]);
-  for (let pitch = low + 1; pitch <= high && best.slack > 0; pitch++) best = fit(points, azimuth, pitch * DEGREE, aspect, MARGINS[view]);
+  let best = fit(points, azimuth, low * DEGREE, aspect, margins);
+  for (let pitch = low + 1; pitch <= high && best.slack > 0; pitch++) best = fit(points, azimuth, pitch * DEGREE, aspect, margins);
   return best;
 }
 
@@ -128,7 +132,7 @@ export class Glide {
   private away = nowhere();
   private speed = nowhere();
 
-  /** The camera is at `from`, and belongs at `to` from now on. If that is half a field away it is there at once, because the play is another one. */
+  /** The camera is at `from`, and belongs at `to` from now on. If that is half a field away, as after a long run, it is there at once. */
   start(from: Pose, to: Pose) {
     if (Math.hypot(from.x - to.x, from.z - to.z) > 45) return this.stop();
     for (const key of KEYS) this.away[key] = from[key] - to[key];

@@ -2,8 +2,8 @@ import {
   BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, Euler, Float32BufferAttribute, Group, InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry,
   Quaternion, SRGBColorSpace, Vector2, Vector3,
 } from "three";
-import type { Man, Play, Simulation, Spot } from "../types";
-import { bend, cycle, FOREARM, newPosture, type Part, PARTS, pose, type Role, SHIN, THIGH, UPPER_ARM } from "./footballer";
+import type { Man, Play, Role, Simulation, Spot } from "../types";
+import { bend, cycle, FOREARM, newPosture, type Part, PARTS, pose, SHIN, type Stance, THIGH, UPPER_ARM } from "./footballer";
 import { CHALK, DEFENSE_BRIGHT, FONT, NIGHT, OFFENSE_BRIGHT } from "./palette";
 import { clamp, mix, smooth, toScene } from "./place";
 import { ORDER } from "./turf";
@@ -35,8 +35,9 @@ const moment = (track: Track, time: number): [number, number] => {
   return [Math.max(0, Math.floor(at)), at - Math.floor(at)];
 };
 
-const roleOf = ({ pos }: Man, passer: boolean): Role =>
-  passer ? "passer" : ["T", "G", "C", "OL", "LS", "DE", "DT", "NT", "DL"].includes(pos) ? "line" : ["RB", "FB", "HB"].includes(pos) ? "back" : "skill";
+const LINE = new Set<Role>(["LT", "LG", "C", "RG", "RT", "LDE", "LDT", "NT", "RDT", "RDE"]);
+/** A sixth lineman stands like the other five, wherever he is. */
+const stanceOf = ({ pos, role }: Man): Stance => (role === "QB" ? "passer" : LINE.has(role) || ["T", "G", "C", "OL", "LS"].includes(pos) ? "line" : role === "RB" ? "back" : "skill");
 
 /** How many of each part a player has. */
 const COPIES: Record<Part, number> = { torso: 1, hips: 1, helmet: 1, face: 1, upperArm: 2, forearm: 2, thigh: 2, shin: 2, shoe: 2 };
@@ -107,8 +108,8 @@ function ballGeometry() {
   return geometry;
 }
 
-/** The men who matter for the throw. */
-export interface Stars { passer: number; target: number; nearest: number }
+/** The men who matter for the throw. Null is one who may not stand out, or doesn't matter. */
+export interface Stars { passer: number; target: number | null; nearest: number | null }
 
 /** Both teams, the ball, and what is on the ground beneath them. */
 export class Squad {
@@ -125,7 +126,7 @@ export class Squad {
   private readonly shirtTexture = new CanvasTexture(this.shirts);
   private readonly numbers = new Mesh(numberGeometry(), new MeshStandardMaterial({ map: this.shirtTexture, transparent: true, roughness: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
   private readonly leather = new Mesh(ballGeometry(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.55, emissive: "#3a1c0a" }));
-  private men: { man: Man; role: Role }[] = [];
+  private men: { man: Man; stance: Stance }[] = [];
   private tracks: Track[] = [];
   private stars: Stars = { passer: 0, target: 0, nearest: MEN - 1 };
 
@@ -153,7 +154,7 @@ export class Squad {
   set(play: Play, stars: Stars, tracks: Track[]) {
     this.tracks = tracks;
     this.stars = stars;
-    this.men = [...play.attackers, ...play.defenders].map((man, i) => ({ man, role: roleOf(man, i === play.passer) }));
+    this.men = [...play.attackers, ...play.defenders].map((man) => ({ man, stance: stanceOf(man) }));
     const shades = {
       offense: { shirt: new Color("#e2ac2b"), quiet: new Color("#ad8216"), trousers: new Color("#c6d0c9") },
       defense: { shirt: new Color("#6a9fee"), quiet: new Color("#3f6db5"), trousers: new Color("#1b3157") },
@@ -214,12 +215,12 @@ export class Squad {
 
     const corners = this.numbers.geometry.getAttribute("position");
     everyone.forEach(({ x, y, heading, speed }, i) => {
-      const { role } = this.men[i]!;
+      const { stance } = this.men[i]!;
       const track = this.tracks[i]!;
       const [k, u] = moment(track, time);
       const [from, to] = [track.spots[k]!, track.spots[k + 1]!];
       const aside = speed > 0.3 ? Math.atan2(to.y - from.y, to.x - from.x) - heading : 0;
-      pose({ role, defense: i >= MEN / 2, speed: speed / scale, phase: mix(track.phase[k]!, track.phase[k + 1]!, u), aside, time }, POSTURE);
+      pose({ stance, defense: i >= MEN / 2, speed: speed / scale, phase: mix(track.phase[k]!, track.phase[k + 1]!, u), aside, time }, POSTURE);
 
       BODY.compose(toScene({ x, y }, 0, V), Q.setFromAxisAngle(UP, -heading), SIZE.setScalar(scale));
       HIPS.copy(BODY).multiply(M.makeTranslation(0, POSTURE.hip, 0));
@@ -245,7 +246,7 @@ export class Squad {
         if (mine > 0) hand.lerp(V.set(BALL.x + out * 0.1 * (1 - throwing), BALL.y - 0.03, BALL.z + 0.04), mine);
         this.limb("upperArm", "forearm", i * 2 + side, CHEST, V.set(out * 0.41, 0.54, 0), hand, POLE.set(out * 0.75, -0.6, 0.55), UPPER_ARM, FOREARM + 0.04);
         const foot = POSTURE.feet[side];
-        this.limb("thigh", "shin", i * 2 + side, BODY, V.set(out * 0.12, POSTURE.hip - 0.08, 0), foot, POLE.set(out * (role === "line" ? 0.25 : 0.08), 0.1, -1), THIGH, SHIN);
+        this.limb("thigh", "shin", i * 2 + side, BODY, V.set(out * 0.12, POSTURE.hip - 0.08, 0), foot, POLE.set(out * (stance === "line" ? 0.25 : 0.08), 0.1, -1), THIGH, SHIN);
         // Toes hang while the foot is in the air.
         this.put("shoe", i * 2 + side, M.copy(BODY).multiply(N.makeRotationX(-clamp((foot.y - 0.1) * 2.6, 0, 1.1)).setPosition(foot)));
       }
@@ -266,6 +267,7 @@ export class Squad {
 
     const { passer, target, nearest } = this.stars;
     [passer, target, nearest].forEach((man, i) => {
+      if (man === null) return this.rings.setMatrixAt(i, M.makeScale(0, 0, 0));
       const { x, y } = everyone[man]!;
       this.rings.setMatrixAt(i, M.compose(toScene({ x, y }, 0, V), Q.identity(), SIZE.setScalar(1.75 * scale)));
     });

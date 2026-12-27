@@ -44,7 +44,7 @@ PAGES = {
     "/punters": ("Punters", "How far NFL punters kick, and how much of it counts."),
     "/compare": ("Compare", "Two NFL players side by side, ranked against everyone at the position."),
     "/coverage": ("Coverage", "Which coverages suit an NFL receiver, and which slow him down."),
-    "/simulator": ("Simulator", "Real NFL passes on a simulated 3D field. Change the throw or the defense and see the chance of a catch move."),
+    "/simulator": ("Simulator", "Change a real NFL pass on a simulated 3D field and see the chance of a catch move. Or watch a pass stop at the throw and guess: caught or picked?"),
     "/search": ("Search", "Find NFL players by describing how they play."),
     "/go-long": ("Go Long", "Name NFL players. The less obvious your answer, the farther you throw."),
     "/status": ("Data status", "When the numbers on this site were last updated."),
@@ -106,7 +106,7 @@ def player_names(ids: List[str]) -> List[str]:
 
 
 def _title(path: str, query: Mapping[str, str]) -> Optional[str]:
-    """Names the players a link is about, as web/src/PageTitle.tsx does in the browser."""
+    """Names the players a link is about, or the round of the guessing game, as web/src/PageTitle.tsx does in the browser."""
     if path == "/start-sit":
         ids = list(dict.fromkeys(part.strip() for part in query.get("p", "").split(",", 4)[:4] if part.strip()))
         names = player_names(ids) if len(ids) > 1 else []
@@ -117,6 +117,8 @@ def _title(path: str, query: Mapping[str, str]) -> Optional[str]:
         names = player_names([a, b]) if a and b and a != b else []
         if names:
             return f"{names[0]} and {names[1]} compared"
+    elif path == "/simulator" and "round" in query:
+        return f"Caught or picked? Round {query['round']}" if re.fullmatch(r"[0-9]{1,2}", query["round"]) else "Caught or picked?"
     elif path in PLAYER_KEYS:
         names = player_names([query.get(PLAYER_KEYS[path], "")])
         if names:

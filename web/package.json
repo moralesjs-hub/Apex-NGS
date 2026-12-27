@@ -9,7 +9,8 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "deal": "node scripts/deal-rounds.mjs"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.0",
