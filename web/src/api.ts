@@ -88,7 +88,7 @@ export class ApiError extends Error {
 
 function unreachable(err: unknown) {
   const timedOut = err instanceof DOMException && err.name === "TimeoutError";
-  return new ApiError(timedOut ? "The API took too long to answer." : "Can't reach the API.", 0);
+  return new ApiError(timedOut ? "The answer took too long. Try again in a moment." : "This site can't be reached. Check your connection.", 0);
 }
 
 /** Throws ApiError on every failure; status 0 means the API could not be reached or timed out. */

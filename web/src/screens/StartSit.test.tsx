@@ -120,7 +120,7 @@ it("works without Next Gen Stats data and hides the season switch", async () => 
   seasons = () => json({ seasons: [2025, 2026], default: 2026 });
   open("?p=c,j");
   await headline();
-  expect(screen.queryByRole("group", { name: "Season" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Season" })).toBeNull();
 });
 
 it("names an excluded player and the reason, and doesn't claim odds without a comparison", async () => {
@@ -372,11 +372,11 @@ it("says next to the question box where questions go and what is kept", async ()
 it("brings back the players, week and scoring after a visit to another screen, without giving them to it", async () => {
   const user = open("?p=c,j&week=5&scoring=half&season=2025");
   await headline();
-  expect(screen.getByRole("link", { name: "Status" }).getAttribute("href")).toBe("/status?season=2025");
-  await user.click(screen.getByRole("link", { name: "Status" }));
-  await screen.findByRole("group", { name: "Season" });
+  expect(screen.getByRole("link", { name: "Data status" }).getAttribute("href")).toBe("/status?season=2025");
+  await user.click(screen.getByRole("link", { name: "Data status" }));
+  await screen.findByRole("combobox", { name: "Season" });
   expect([...url.keys()]).toEqual(["season"]);
-  await user.click(screen.getByRole("link", { name: "Start/Sit" }));
+  await user.click(screen.getByRole("link", { name: "Fantasy" }));
   await headline();
   expect(Object.fromEntries(url)).toEqual({ season: "2025", p: "c,j", week: "5", scoring: "half" });
 });

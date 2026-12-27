@@ -111,7 +111,7 @@ it("says that finished players are kept when indexing times out", async () => {
   open();
   await screen.findByText("No reports to search yet");
   await userEvent.click(screen.getByRole("button", { name: "Index top players" }));
-  expect(await screen.findByText(/too long to answer\. Players finished before then are kept\./)).toBeTruthy();
+  expect(await screen.findByText(/took too long\. Try again in a moment\. Players finished before then are kept\./)).toBeTruthy();
   expect(await screen.findByText("4 reports from 2026 ready to search.")).toBeTruthy();
 });
 

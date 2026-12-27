@@ -168,5 +168,5 @@ test("keeps what is loaded when loading it again in the background fails", async
   expect(screen.getByRole("table")).toBeTruthy();
   expect(panel().getByText(/No single week/)).toBeTruthy();
   expect(panel().getByText(/No report has been written/)).toBeTruthy();
-  expect(screen.queryByText("Can't reach the API.")).toBeNull();
+  expect(screen.queryByText("This site can't be reached. Check your connection.")).toBeNull();
 });

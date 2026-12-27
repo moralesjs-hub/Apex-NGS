@@ -247,11 +247,12 @@ def _with_injury(text: str, report: FantasyInjury) -> str:
     return f"{text} ({injury})" if injury else text
 
 
-def _set_status(entry: Candidate, now: datetime, calendar: Calendar, replay: bool) -> None:
+def _set_status(entry: Candidate, now: datetime, calendar: Calendar, replay: bool, blind: bool = False) -> None:
+    """`blind` leaves out that a player sat out a past week, which nobody knew before it."""
     game_status = entry.injury.game_status if entry.injury else None
     if entry.game is None:
         entry.status, entry.note = "bye", "On a bye"
-    elif replay and entry.played is None:
+    elif replay and not blind and entry.played is None:
         entry.status, entry.note = "no_data", "Did not play"
     elif game_status in ("Out", "Doubtful"):
         entry.status = "out"
@@ -348,47 +349,76 @@ def _is_back(entry: Candidate, last: Optional[FantasyWeek], missed: int, passers
     return usual and (report.practice or "").startswith("Full")
 
 
-def _load(db: Session, player_ids: Sequence[str], calendar: Calendar, week: int, scoring: str,
-          replay: bool) -> List[Candidate]:
-    season = calendar.season
+@dataclass
+class Stored:
+    """Everything read about some players, up to and including one week."""
+
+    players: Dict[str, FantasyPlayer]  # in the order asked for
+    projections: Dict[Tuple[str, int], FantasyProjection]  # by player and week
+    rows: Dict[str, List[FantasyWeek]]
+    reports: Dict[str, List[FantasyInjury]]
+    older: Dict[str, List[FantasyWeek]] = field(default_factory=dict)  # from before last season
+
+
+def _fetch(db: Session, player_ids: Sequence[str], season: int, week: int, scoring: str,
+           every_week: bool = False, skip_unknown: bool = False) -> Stored:
+    """`every_week` adds the projections of the weeks before, and all older games. `skip_unknown` only fails when nobody is known."""
     players = {p.player_id: p for p in db.query(FantasyPlayer).filter(FantasyPlayer.player_id.in_(player_ids))}
     unknown = [player_id for player_id in player_ids if player_id not in players]
-    if unknown:
+    if skip_unknown and players:
+        player_ids = [player_id for player_id in player_ids if player_id in players]
+    elif unknown:
         raise UnknownPlayer(f"There is no player with the id {unknown[0]}.")
-    projections = {
-        p.player_id: p for p in db.query(FantasyProjection)
-        .filter_by(season=season, week=week, scoring=scoring).filter(FantasyProjection.player_id.in_(player_ids))
-    }
+    projected = db.query(FantasyProjection).filter_by(season=season, scoring=scoring).filter(
+        FantasyProjection.player_id.in_(player_ids),
+        FantasyProjection.week <= week if every_week else FantasyProjection.week == week,
+    )
+    projections = {(p.player_id, p.week): p for p in projected}
     rows: Dict[str, List[FantasyWeek]] = {player_id: [] for player_id in player_ids}
     reports: Dict[str, List[FantasyInjury]] = {player_id: [] for player_id in player_ids}
-    until_now = or_(FantasyWeek.season == season - 1, and_(FantasyWeek.season == season, FantasyWeek.week <= week))
-    for row in db.query(FantasyWeek).filter(FantasyWeek.player_id.in_(player_ids), until_now):
-        rows[row.player_id].append(row)
+    older: Dict[str, List[FantasyWeek]] = {player_id: [] for player_id in player_ids}
+    before = FantasyWeek.season < season if every_week else FantasyWeek.season == season - 1
+    until_now = or_(before, and_(FantasyWeek.season == season, FantasyWeek.week <= week))
+    games = db.query(FantasyWeek).filter(FantasyWeek.player_id.in_(player_ids), until_now)
+    for row in games.order_by(FantasyWeek.season, FantasyWeek.week):
+        (older if row.season < season - 1 else rows)[row.player_id].append(row)
     injuries = db.query(FantasyInjury).filter_by(season=season).filter(FantasyInjury.week <= week)
     for report in injuries.filter(FantasyInjury.player_id.in_(player_ids)):
         reports[report.player_id].append(report)
+    return Stored({player_id: players[player_id] for player_id in player_ids}, projections, rows, reports, older)
 
+
+def _candidates(stored: Stored, calendar: Calendar, week: int, replay: bool) -> List[Candidate]:
+    """The players as they stood in `week`. Anything stored about later weeks is left out."""
+    season = calendar.season
     by_team = {team: game for game in calendar.games.get(week, []) for team in (game.home_team, game.away_team)}
     out = []
-    for player_id in player_ids:
-        past = sorted(rows[player_id], key=lambda row: (row.season, row.week))
+    for player_id, player in stored.players.items():
+        rows = [row for row in stored.rows[player_id] if (row.season, row.week) <= (season, week)]
+        reports = [report for report in stored.reports[player_id] if report.week <= week]
+        past = sorted(rows, key=lambda row: (row.season, row.week))
         played = past.pop() if past and (past[-1].season, past[-1].week) == (season, week) else None
         last_played = past[-1].week if past and past[-1].season == season else 0
-        since = [r for r in reports[player_id] if r.week > last_played and r.week >= week - RECENT]
+        since = [r for r in reports if r.week > last_played and r.week >= week - RECENT]
         since.sort(key=lambda report: report.week)
         ruled_out = [r for r in since if r.week < week and r.game_status in ("Out", "Doubtful")]
-        team = players[player_id].team
+        team = player.team
         if played:
             team = played.team
         elif replay and last_played:  # he may have changed teams since
             team = past[-1].team
         out.append(Candidate(
-            player=players[player_id], team=team, game=by_team.get(team), projection=projections.get(player_id),
-            injury=next((r for r in reports[player_id] if r.week == week), None),
+            player=player, team=team, game=by_team.get(team), projection=stored.projections.get((player_id, week)),
+            injury=next((r for r in reports if r.week == week), None),
             latest_report=since[-1] if since else None, missed=ruled_out[-1] if ruled_out else None,
             played=played, past=past,
         ))
     return out
+
+
+def _load(db: Session, player_ids: Sequence[str], calendar: Calendar, week: int, scoring: str,
+          replay: bool) -> List[Candidate]:
+    return _candidates(_fetch(db, player_ids, calendar.season, week, scoring), calendar, week, replay)
 
 
 # Sentences
@@ -426,7 +456,7 @@ class Writer:
     """Builds the sentences for one pick. Uses a player's full name once, then the last name."""
 
     def __init__(self, db: Session, season: int, week: int, scoring: str, replay: bool, with_lines: bool,
-                 entries: Sequence[Candidate]):
+                 entries: Sequence[Candidate], ranks: Optional[Dict[str, Dict[str, DefenseRank]]] = None):
         self.db, self.season, self.week, self.scoring = db, season, week, scoring
         self.with_lines = with_lines
         self.format = NAMES[scoring]
@@ -435,7 +465,7 @@ class Writer:
         self.this_season = f"before week {week}" if replay else "this season"
         self._named: Set[str] = set()
         self._last_names = [self._last_name(entry) for entry in entries]
-        self._ranks: Dict[str, Dict[str, DefenseRank]] = {}
+        self._ranks = {} if ranks is None else ranks  # by position, filled when needed; several writers can share it
 
     @staticmethod
     def _last_name(entry: Candidate) -> str:
@@ -779,16 +809,26 @@ def _notice(warning: Optional[str], able: Sequence[Candidate], untested: Optiona
     return " ".join(_tidy(sentence for sentence in sentences if sentence)) or None
 
 
-def _strength(db: Session, able: Sequence[Candidate], scoring: str,
-              tested: bool) -> Tuple[Optional[str], Optional[int]]:
+def _label(able: Sequence[Candidate]) -> Optional[str]:
     top, runner_up = able[:2]
     if top.idle or runner_up.idle or any(entry.points > top.points for entry in able if entry.idle):
-        return None, None  # who has been playing decided this, not the gap between the projections
+        return None  # who has been playing decided this, not the gap between the projections
     label = label_for(top.points - runner_up.points)
     if min(top.projection.games, runner_up.projection.games) < ENOUGH_GAMES:
         label = "Toss-up" if label == "Toss-up" else "Lean"
-    accuracy = db.query(FantasyFormula.accuracy).filter_by(scoring=scoring).scalar() if tested else None
-    chance = accuracy["labels"].get(label) if accuracy else None
+    return label
+
+
+def _label_rates(db: Session, scoring: str) -> Dict[str, Optional[float]]:
+    """How often picks with each label were right in our tests."""
+    accuracy = db.query(FantasyFormula.accuracy).filter_by(scoring=scoring).scalar()
+    return accuracy["labels"] if accuracy else {}
+
+
+def _strength(db: Session, able: Sequence[Candidate], scoring: str,
+              tested: bool) -> Tuple[Optional[str], Optional[int]]:
+    label = _label(able)
+    chance = _label_rates(db, scoring).get(label) if label and tested else None
     return label, None if chance is None else round(chance)
 
 

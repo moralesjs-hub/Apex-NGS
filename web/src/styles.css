@@ -25,6 +25,8 @@
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+/* Keeps what is scrolled or tabbed to clear of the header. */
+html { scroll-padding-top: 76px; }
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 
 body {
@@ -54,8 +56,8 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
   padding: 0 28px; height: 60px;
   background: var(--turf); border-bottom: 1px solid var(--line);
 }
-.brand { font-weight: 700; font-stretch: 122%; font-size: 17px; text-decoration: none; }
-.topbar nav { display: flex; gap: 4px; align-self: stretch; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.brand { flex: none; white-space: nowrap; font-weight: 700; font-stretch: 122%; font-size: 17px; text-decoration: none; }
+.topbar nav { display: flex; gap: 4px; align-self: stretch; }
 .topbar nav a {
   display: flex; align-items: center; padding: 0 12px; flex: none;
   color: var(--muted); text-decoration: none; font-weight: 520;
@@ -63,9 +65,24 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
 }
 .topbar nav a:hover { color: var(--chalk); }
 .topbar nav a.active { color: var(--chalk); box-shadow: inset 0 -3px 0 var(--offense-bright); }
-.topbar nav a:focus-visible { outline-offset: -3px; }
+.topbar nav a:focus-visible, .subnav a:focus-visible { outline-offset: -3px; }
+.topbar .season { width: auto; margin-left: auto; font-weight: 560; }
+.subnav {
+  display: flex; gap: 4px; max-width: 1480px; width: 100%; margin: 0 auto; padding: 12px 16px 0;
+  overflow-x: auto; scrollbar-width: none;
+}
+.subnav a {
+  display: flex; align-items: center; flex: none; min-height: 36px; padding: 0 12px; border-radius: var(--radius-small);
+  color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 520; transition: color 0.15s, background 0.15s;
+}
+.subnav a:hover { color: var(--chalk); }
+.subnav a.active { color: var(--chalk); background: var(--raised); }
 
-main { max-width: 1480px; margin: 0 auto; padding: 28px 28px 64px; display: grid; gap: var(--gap); }
+#root { display: flex; flex-direction: column; min-height: 100dvh; }
+main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 20px 28px 48px; display: grid; gap: var(--gap); }
+.foot { width: 100%; max-width: 1480px; margin: auto auto 0; padding: 0 28px 24px; font-size: 13px; }
+.foot a { display: inline-block; padding: 8px 0; color: var(--muted); text-underline-offset: 3px; }
+.foot a:hover { color: var(--chalk); }
 
 .panel { background: var(--panel); border-radius: var(--radius); padding: 20px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -113,13 +130,34 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 }
 
 @media (max-width: 760px) {
-  .topbar { flex-wrap: wrap; height: auto; padding: 10px 16px 0; gap: 0 16px; }
-  .topbar .segmented { margin-left: auto; }
-  .topbar nav { order: 3; flex: 1 0 100%; height: 46px; margin: 0 -16px; padding: 0 4px; }
-  main { padding: 20px 16px 48px; }
+  .topbar { padding: 0 16px; gap: 10px; }
+  .topbar nav { gap: 0; }
+  .topbar .season { padding: 0 8px; }
+  .subnav { gap: 0; padding: 8px 8px 0; }
+  .subnav a { min-height: 44px; padding: 0 6px; font-size: 13.5px; }
+  main { padding: 16px 16px 40px; }
+  .foot { padding: 0 16px 16px; }
+  .foot a { padding: 12px 0; }
   .panel { padding: 16px; }
   .button, .input, .segmented button { min-height: 44px; }
   .input { font-size: 16px; }
+}
+
+@media (max-width: 374px) {
+  .topbar { padding: 0 10px; gap: 6px; }
+  .topbar nav a { padding: 0 7px; }
+  .topbar .season { padding: 0 2px; }
+  .brand { font-size: 15px; }
+}
+@media (max-width: 300px) {
+  .topbar { flex-wrap: wrap; height: auto; padding-top: 8px; }
+  .topbar nav a { min-height: 44px; }
+}
+
+/* This mode takes away backgrounds and shadows, which show what is selected. */
+@media (forced-colors: active) {
+  .topbar nav a.active, .subnav a.active { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; }
+  [aria-pressed="true"], [role="option"][data-active] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
