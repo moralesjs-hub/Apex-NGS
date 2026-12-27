@@ -3,7 +3,7 @@ import { formatPoints, formatResults, gameTime, useWeather, zone, type GameWeath
 import { slotInfo, type Call, type Lineup, type Slot } from "../lineup";
 import { ScreenLink } from "../ui/ScreenLink";
 import { statusNote } from "./StartSitPick";
-import { WeatherButton } from "./Weather";
+import { Kickoff } from "./Weather";
 import css from "./Lineup.module.css";
 
 const POSITIONS: Record<string, string> = { QB: "a quarterback", RB: "a running back", WR: "a wide receiver", TE: "a tight end" };
@@ -122,8 +122,7 @@ function PlayerRow({ player: p, slot, locked, absent, weather }: RowProps) {
         <b>{p.player_name}</b>
         <span className={css.game}>
           <span>{[p.position, p.team].filter(Boolean).join(", ")}{p.opponent && ` ${p.home === false ? "at" : "vs"} ${p.opponent}`}</span>
-          {p.kickoff && <span>{gameTime(p.kickoff)}</span>}
-          {weather && <WeatherButton player={p} weather={weather} />}
+          {p.kickoff && <Kickoff player={p} time={gameTime(p.kickoff)} weather={weather} />}
         </span>
         {note && <span className={css.note}>{note}</span>}
       </span>

@@ -1,5 +1,6 @@
-/* Close to the kickoff, so it stays on that line on a phone. The area around it can be tapped too. */
-.symbol { position: relative; display: inline-grid; place-items: center; width: 18px; height: 20px; margin-left: -10px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+/* The symbol never leaves the kickoff's line. The area around it can be tapped too. */
+.kickoff { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.symbol { position: relative; display: inline-grid; place-items: center; width: 18px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .symbol::after { content: ""; position: absolute; inset: -6px; }
 .symbol:hover, .symbol[aria-expanded="true"], .symbol[data-matters] { color: var(--chalk); }
 .symbol svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }

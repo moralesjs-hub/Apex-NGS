@@ -1,7 +1,7 @@
 import type { Ref } from "react";
 import { formatPoints, formatResults, localTime, useWeather, zone, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
-import { WeatherButton } from "./Weather";
+import { Kickoff } from "./Weather";
 import css from "./StartSit.module.css";
 
 /** Yellow is player one and blue is player two, as chosen. Players three and four share a neutral mark. */
@@ -144,8 +144,7 @@ function PlayerTable({ pick, slots, weather }: { pick: Pick; slots: string[]; we
               </span>
               {p.kickoff && (
                 <span className={`${css.game} ${css.time}`}>
-                  {localTime(p.kickoff)}
-                  {weather(p) && <WeatherButton player={p} weather={weather(p)!} />}
+                  <Kickoff player={p} time={localTime(p.kickoff)} weather={weather(p)} />
                 </span>
               )}
               {statusNote(p) && <span className={css.note}>{statusNote(p)}</span>}
