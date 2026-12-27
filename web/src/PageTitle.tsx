@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { useQuarterbacks, useReceivers, type Player } from "./api";
+import { usePosition, useQuarterbacks, useReceivers, type Player, type StatPosition } from "./api";
 import { useFantasyPlayers } from "./fantasy";
+import { POSITIONS } from "./positions";
 import { useUrlState } from "./state";
 
 interface Props { path: string; label: string; season: number | null }
@@ -17,9 +18,11 @@ export function PageTitle({ path, label, season }: Props) {
   if (season !== null) {
     const quarterbacks = path === "/quarterbacks" || get("pos") === "qb";
     const Stats = quarterbacks ? Quarterbacks : Receivers;
-    if (path === "/receivers" || path === "/quarterbacks") {
-      const [id] = ids(quarterbacks ? "qb" : "wr");
-      if (id) return <Stats ids={[id]} season={season} label={label} say={([name]) => name!} />;
+    const position = POSITIONS.find((p) => p.path === path);
+    const [id] = position ? ids(position.urlKey) : [];
+    if (position && id) {
+      if (position.api) return <Specialists position={position.api} ids={[id]} season={season} label={label} say={([name]) => name!} />;
+      return <Stats ids={[id]} season={season} label={label} say={([name]) => name!} />;
     }
     if (path === "/compare") {
       const pair = [...new Set(ids("a", "b"))];
@@ -35,6 +38,8 @@ interface NamedProps { ids: string[]; label: string; say: (names: string[]) => s
 const Fantasy = (props: NamedProps) => <Named {...props} players={useFantasyPlayers().data} />;
 const Receivers = ({ season, ...props }: NamedProps & { season: number }) => <Named {...props} players={useReceivers(season).data} />;
 const Quarterbacks = ({ season, ...props }: NamedProps & { season: number }) => <Named {...props} players={useQuarterbacks(season).data} />;
+const Specialists = ({ season, position, ...props }: NamedProps & { season: number; position: StatPosition }) =>
+  <Named {...props} players={usePosition(position, season).data} />;
 
 function Named({ ids, label, say, players }: NamedProps & { players: Player[] | undefined }) {
   const names = ids.flatMap((id) => players?.find((p) => p.player_id === id)?.player_name ?? []);

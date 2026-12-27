@@ -46,6 +46,24 @@ class NGSPassingMetric(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class PlayerStat(Base):
+    """The figures of the positions without a table of their own, for one game or, as week 0, a regular season.
+
+    Only players with enough plays in a season are kept. `stats` has what src/ingestion/player_stats.py makes for the position.
+    """
+
+    __tablename__ = "player_stats"
+
+    position = Column(String(5), primary_key=True)
+    player_id = Column(String(20), primary_key=True)
+    season = Column(Integer, primary_key=True)
+    week = Column(Integer, primary_key=True)
+    player_name = Column(String(100), nullable=False)
+    team = Column(String(5), nullable=False)
+    latest_team = Column(String(5), nullable=True)  # when the season was loaded; empty for a player without a team
+    stats = Column(JSON, nullable=False)
+
+
 class ScoutingDossier(Base):
     __tablename__ = "scouting_dossiers"
 

@@ -56,11 +56,11 @@ it("keeps a menu click while the next screen downloads, whatever the old screen 
   await userEvent.type(await screen.findByRole("searchbox"), "ch");
   await userEvent.click(menu("Compare"));
   await pause(400);
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Receivers");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Wide receivers");
   expect(address()).toBe("/compare");
 
   // Turning back saves the filter that was dropped on the way out.
-  await userEvent.click(menu("Receivers"));
+  await userEvent.click(menu("Players"));
   await waitFor(() => expect(address()).toBe("/receivers?q=ch"));
   await userEvent.click(menu("Compare"));
 
@@ -85,7 +85,7 @@ it("groups the screens under two sections and reopens each where it was left", a
 
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/receivers");
-  expect(tabs()).toEqual(["Receivers", "Quarterbacks", "Compare", "Coverage", "Search", "Go Long"]);
+  expect(tabs()).toEqual(["Players", "Compare", "Coverage", "Search", "Go Long"]);
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Fantasy helper"));
@@ -138,7 +138,7 @@ it("tells visitors that the stats didn't load, and only a developer how to start
 it("opens on Receivers, and keeps what older links to it ask for, without another step in the history", async () => {
   const steps = window.history.length;
   open("/");
-  expect(await screen.findByRole("heading", { name: "Receivers" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Wide receivers" })).toBeTruthy();
   expect(address()).toBe("/receivers");
   expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/receivers");
   cleanup();
@@ -149,7 +149,7 @@ it("opens on Receivers, and keeps what older links to it ask for, without anothe
   cleanup();
 
   open("/?season=2025&wr=2&q=jeff");
-  expect(await screen.findByRole("heading", { name: "Receivers" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Wide receivers" })).toBeTruthy();
   expect(address()).toBe("/receivers?season=2025&wr=2&q=jeff");
   expect(window.history.length).toBe(steps);
 });

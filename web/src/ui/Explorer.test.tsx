@@ -99,7 +99,7 @@ test("search filters chart and table at once, shows its best player, and keeps a
   await userEvent.type(screen.getByRole("searchbox"), "cin");
   expect(dots()).toHaveLength(2);
   expect(names()).toEqual(["Tee Higgins", "Ja'Marr Chase"]);
-  expect(screen.getByText("Showing 2 of 4 receivers")).toBeTruthy();
+  expect(screen.getByText("Showing 2 of 4 wide receivers")).toBeTruthy();
   expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Tee Higgins");
   // The average is of the two players left: (5.25 + 5.23) / 2.
   expect(screen.getByText("Average 5.24")).toBeTruthy();
@@ -120,7 +120,7 @@ test("the slider spans the loaded volumes and writes `min`", async () => {
 
 test("filters that match nobody say so and can be cleared", async () => {
   await open("/?q=zzz&team=CIN&min=60", false);
-  expect(await screen.findByText("No receivers match these filters")).toBeTruthy();
+  expect(await screen.findByText("No wide receivers match these filters")).toBeTruthy();
   expect(screen.queryByRole("table")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(dots()).toHaveLength(4);
@@ -141,7 +141,7 @@ test("clicking a dot, a row or a leader selects that player", async () => {
 test("shows the only match, and the visitor's own player again when the search goes", async () => {
   await open("/?wr=2&q=nacua");
   expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Puka Nacua");
-  expect(panel().getByText("The only one of 4 receivers that matches the filters.")).toBeTruthy();
+  expect(panel().getByText("The only one of 4 wide receivers that matches the filters.")).toBeTruthy();
   await userEvent.clear(screen.getByRole("searchbox"));
   expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Tee Higgins");
   await waitFor(() => expect(search).toBe("?wr=2"));
@@ -221,12 +221,12 @@ test("a traded player shows both teams, and search and the team filter find him 
 test("the count says through which week, except once the season is over", async () => {
   lastWeek = { 2025: 16 };
   await open();
-  expect(await screen.findByText("4 receivers through week 16")).toBeTruthy();
+  expect(await screen.findByText("4 wide receivers through week 16")).toBeTruthy();
   cleanup();
   lastWeek = { 2025: 18 };
   await open();
   await waitFor(() => expect(client.getQueryState(["seasons"])?.status).toBe("success"));
-  expect(screen.getByText("4 receivers")).toBeTruthy();
+  expect(screen.getByText("4 wide receivers")).toBeTruthy();
 });
 
 test("a link by the count leads to the table, and only Back puts the focus on the link again", async () => {
@@ -295,7 +295,7 @@ test("a failed load can be retried", async () => {
 test("a season without players says so", async () => {
   data = [];
   await open("/", false);
-  expect(await screen.findByText("No receivers for 2025")).toBeTruthy();
+  expect(await screen.findByText("No wide receivers for 2025")).toBeTruthy();
 });
 
 test("keeps what is loaded when loading it again in the background fails", async () => {

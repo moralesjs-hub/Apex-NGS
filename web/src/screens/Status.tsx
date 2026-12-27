@@ -36,7 +36,7 @@ export function Status() {
         <Row label="Fantasy projections">
           {fantasy.isPending ? "Loading" : fantasy.isError && !fantasy.data ? "Couldn't be loaded" : <Updated at={fantasy.data?.updated_at} />}
         </Row>
-        <Row label={`Receivers in ${season}`}>{count(receivers)}</Row>
+        <Row label={`Receivers and tight ends in ${season}`}>{count(receivers)}</Row>
         <Row label={`Quarterbacks in ${season}`}>{count(quarterbacks)}</Row>
         <Row label="Seasons">{seasons.data?.seasons.join(", ")}</Row>
       </dl>

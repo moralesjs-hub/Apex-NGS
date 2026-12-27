@@ -43,13 +43,18 @@ Then, if you set `GEMINI_API_KEY`, build the semantic search index for the lates
 docker compose exec apex-ngs python seed_index.py
 ```
 
-Load the data for fantasy start/sit (about 10 seconds):
+Load the figures of running backs, defenders, kickers and punters (about 15 seconds):
+```bash
+docker compose exec apex-ngs python -m src.ingestion.player_stats
+```
+
+Load the data for fantasy start/sit, which also tells tight ends from wide receivers (about 10 seconds):
 ```bash
 docker compose exec apex-ngs python -m src.fantasy.ingest
 ```
 
 ### 4. Open the App
-- Web app: http://localhost:8000 (it opens on fantasy start/sit; the player stats start at http://localhost:8000/receivers)
+- Web app: http://localhost:8000 (it opens on the player stats)
 - API docs: http://localhost:8000/docs
 
 Stop everything with `docker compose down`. Add `-v` to also delete the loaded data.
@@ -66,6 +71,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 python -m src.ingestion.ngs_loader
+python -m src.ingestion.player_stats
 python -m src.fantasy.ingest
 python seed_index.py             # needs GEMINI_API_KEY
 ```
@@ -171,6 +177,6 @@ Vercel builds the web app, runs the API as one function (`index.py`) and refresh
 | `CRON_SECRET` | Long random text. The data refresh refuses to run without it. |
 | `VISITOR_SALT`, `ADMIN_TOKEN` | See [Before Going Public](#before-going-public). |
 
-**Data refresh.** Vercel calls `/api/cron/refresh` at about 6 AM, noon and 6 PM New York time. Each run replaces the fantasy data and the current Next Gen Stats season. It also creates missing tables and loads missing seasons, so an empty database fills itself. To fill it right after the first deployment, open the project's Observability tab, then Schedules, and run `refresh-data`. Failed runs show there and leave the old data in place; the next run tries again.
+**Data refresh.** Vercel calls `/api/cron/refresh` at about 6 AM, noon and 6 PM New York time. Each run replaces the fantasy data and the current season of the player stats. It also creates missing tables and loads missing seasons, so an empty database fills itself. To fill it right after the first deployment, open the project's Observability tab, then Schedules, and run `refresh-data`. Failed runs show there and leave the old data in place; the next run tries again.
 
 The refresh doesn't build the search index. Run `python seed_index.py` with the same `DATABASE_URL` and a Gemini key.

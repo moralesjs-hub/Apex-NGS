@@ -127,7 +127,7 @@ export function Search() {
         <Message title="Search didn't load" onRetry={() => void status.refetch()}>{status.error?.message}</Message>
       ) : !hasKey ? (
         <Message title="Search is off right now.">
-          You can still look players up by name in <ScreenLink path="/receivers">Receivers</ScreenLink> and <ScreenLink path="/quarterbacks">Quarterbacks</ScreenLink>.
+          You can still look players up by name under <ScreenLink path="/receivers">Players</ScreenLink>.
           <DevHint>To turn it on, add <code>GEMINI_API_KEY</code> to <code>.env</code> and restart the API.</DevHint>
         </Message>
       ) : indexed === 0 ? (

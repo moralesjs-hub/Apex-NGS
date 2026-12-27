@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from src.db.models import FantasyPlayer
+from src.db.models import FantasyPlayer, PlayerStat
 from src.db.session import SessionLocal
 
 logger = logging.getLogger(__name__)
@@ -31,8 +31,17 @@ PAGES = {
     "/": (None, ABOUT),
     "/start-sit": ("Start/Sit", ABOUT),
     "/lineup": ("Lineup", "Enter your fantasy roster once and get your best lineup every week."),
-    "/receivers": ("Receivers", "How open every NFL receiver gets, and how deep his targets are."),
     "/quarterbacks": ("Quarterbacks", "How fast every NFL quarterback throws, how risky his throws are, and how well they turn out."),
+    "/running-backs": ("Running backs", "The yards NFL running backs gain, and how many more than expected."),
+    "/receivers": ("Wide receivers", "How open every NFL wide receiver gets, and how deep his targets are."),
+    "/tight-ends": ("Tight ends", "How open every NFL tight end gets, and how deep his targets are."),
+    "/edge-rushers": ("Edge rushers", "Sacks, pressures and tackles of every NFL edge rusher."),
+    "/defensive-tackles": ("Defensive tackles", "Sacks, pressures and tackles of every NFL defensive tackle."),
+    "/linebackers": ("Linebackers", "Tackles, pressures and missed tackles of every NFL linebacker."),
+    "/cornerbacks": ("Cornerbacks", "What NFL cornerbacks allow when quarterbacks throw at them."),
+    "/safeties": ("Safeties", "Tackles of every NFL safety, and what he allows in coverage."),
+    "/kickers": ("Kickers", "How far NFL kickers try from, and how often they make it."),
+    "/punters": ("Punters", "How far NFL punters kick, and how much of it counts."),
     "/compare": ("Compare", "Two NFL players side by side, ranked against everyone at the position."),
     "/coverage": ("Coverage", "Which coverages suit an NFL receiver, and which slow him down."),
     "/search": ("Search", "Find NFL players by describing how they play."),
@@ -42,6 +51,15 @@ PAGES = {
 
 # An address "/" with any of these is an older link to Receivers, as web/src/App.tsx has it too.
 OLD_KEYS = ("season", "wr", "qb", "q", "team", "min", "sort", "dir")
+
+# Pages about one position, and the key in their address that holds the player.
+PLAYER_KEYS = {
+    "/receivers": "wr", "/quarterbacks": "qb",
+    **{path: "player" for path in (
+        "/running-backs", "/tight-ends", "/edge-rushers", "/defensive-tackles", "/linebackers", "/cornerbacks", "/safeties",
+        "/kickers", "/punters",
+    )},
+}
 
 PLAYER_ID = re.compile(r"[0-9A-Za-z-]{1,20}")
 HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{1,5})?")
@@ -64,7 +82,12 @@ class Assets(StaticFiles):
 def _read_names(ids: List[str]) -> Dict[str, str]:
     with SessionLocal() as db:
         rows = db.execute(select(FantasyPlayer.player_id, FantasyPlayer.player_name).where(FantasyPlayer.player_id.in_(ids)))
-        return {player_id: name for player_id, name in rows}
+        names = {player_id: name for player_id, name in rows}
+        others = [player_id for player_id in ids if player_id not in names]
+        if others:  # defenders and kickers
+            found = select(PlayerStat.player_id, PlayerStat.player_name).where(PlayerStat.player_id.in_(others), PlayerStat.week == 0)
+            names.update({player_id: name for player_id, name in db.execute(found)})
+        return names
 
 
 def player_names(ids: List[str]) -> List[str]:
@@ -93,8 +116,8 @@ def _title(path: str, query: Mapping[str, str]) -> Optional[str]:
         names = player_names([a, b]) if a and b and a != b else []
         if names:
             return f"{names[0]} and {names[1]} compared"
-    elif path in ("/receivers", "/quarterbacks"):
-        names = player_names([query.get("wr" if path == "/receivers" else "qb", "")])
+    elif path in PLAYER_KEYS:
+        names = player_names([query.get(PLAYER_KEYS[path], "")])
         if names:
             return names[0]
     return PAGES[path][0] if path in PAGES else "Not found"

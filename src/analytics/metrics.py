@@ -4,7 +4,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple, Type, Union
 from sqlalchemy import Float
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
-from src.db.models import FantasyPlayer, NGSPassingMetric, NGSRecipientMetric
+from src.db.models import FantasyPlayer, NGSPassingMetric, NGSRecipientMetric, PlayerStat
 
 LAST_REGULAR_WEEK = 18  # later weeks are the playoffs, which season totals leave out
 SAME_TEAM = {"LAR": "LA", "WSH": "WAS", "JAC": "JAX"}  # codes that some sources use for the same team
@@ -42,6 +42,54 @@ def teams_now(db: Session, rows: List[Dict[str, Any]], season: Optional[int]) ->
     for row in rows:
         now, then = teams.get(row["player_id"]), row["team"]
         row["now_team"] = now if now and then and SAME_TEAM.get(now, now) != SAME_TEAM.get(then, then) else None
+
+
+def add_positions(db: Session, rows: List[Dict[str, Any]]) -> None:
+    """Adds `position` to each row: WR, TE and so on, or None if it isn't known."""
+    positions = {}
+    if rows:
+        try:
+            positions = dict(
+                db.query(FantasyPlayer.player_id, FantasyPlayer.position)
+                .filter(FantasyPlayer.player_id.in_([row["player_id"] for row in rows]))
+                .tuples()
+            )
+        except (OperationalError, ProgrammingError):  # the table doesn't exist
+            db.rollback()
+    for row in rows:
+        row["position"] = positions.get(row["player_id"])
+
+
+def find_position_stats(db: Session, position: str, season: Optional[int]) -> List[Dict[str, Any]]:
+    """Season totals of everyone at a position that is kept in PlayerStat. Empty until the first load."""
+    try:
+        records = db.query(PlayerStat).filter_by(position=position, season=season, week=0).order_by(PlayerStat.player_id).all()
+    except (OperationalError, ProgrammingError):
+        db.rollback()
+        return []
+    current = season == latest_season(db)
+    rows = []
+    for m in records:
+        now = m.latest_team if current else None
+        moved = now and SAME_TEAM.get(now, now) != SAME_TEAM.get(m.team, m.team)
+        rows.append({**_stat_row(m), "now_team": now if moved else None})
+    return rows
+
+
+def find_position_trend(db: Session, position: str, player_id: str, season: Optional[int]) -> Dict[str, List[Dict[str, Any]]]:
+    """One player's games in a season, and his totals of every season, newest first."""
+    try:
+        records = db.query(PlayerStat).filter_by(position=position, player_id=player_id)
+        weeks = records.filter(PlayerStat.season == season, PlayerStat.week > 0).order_by(PlayerStat.week).all()
+        seasons = records.filter(PlayerStat.week == 0).order_by(PlayerStat.season.desc()).all()
+    except (OperationalError, ProgrammingError):
+        db.rollback()
+        return {"weeks": [], "seasons": []}
+    return {"weeks": [{"week": m.week, **m.stats} for m in weeks], "seasons": [_stat_row(m) for m in seasons]}
+
+
+def _stat_row(m: PlayerStat) -> Dict[str, Any]:
+    return {"player_id": m.player_id, "player_name": m.player_name, "team": m.team, "season": m.season, **m.stats}
 
 
 def main_team(weeks: Iterable[Tuple[int, str, int]]) -> Optional[str]:

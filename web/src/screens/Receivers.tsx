@@ -1,6 +1,9 @@
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
+import { Navigate, useLocation } from "react-router";
 import { useReceivers, useTrend, type Receiver, type ReceiverWeek } from "../api";
 import { wordsFor } from "../measures";
-import { useSeason } from "../state";
+import { useSeason, useUrlState } from "../state";
 import { Dossier } from "../ui/Dossier";
 import { Explorer, type ExplorerConfig } from "../ui/Explorer";
 import { Field } from "../ui/Field";
@@ -21,10 +24,10 @@ const airYards: Measure<Receiver> = { ...wordsFor("air_yards"), value: (r) => r.
 const main = [separation, cushion, rsi, catchRate, targets, airYards];
 
 const config: ExplorerConfig<Receiver> = {
-  title: "Receivers",
+  title: "Wide receivers",
   lede: "The room defenders give at the snap, and the room left when the ball arrives.",
   urlKey: "wr",
-  noun: "receivers",
+  noun: "wide receivers",
   x: cushion,
   y: separation,
   size: targets,
@@ -36,9 +39,44 @@ const config: ExplorerConfig<Receiver> = {
   notes: ["RSI, the route separation index, is separation divided by cushion, weighted up for deeper targets. Higher means more open from less room."],
 };
 
+const tightEnds: ExplorerConfig<Receiver> = { ...config, title: "Tight ends", urlKey: "player", noun: "tight ends" };
+
+/** Next Gen Stats lists both together. Someone whose position isn't known counts as a wide receiver. */
+const isTightEnd = (player: Receiver) => player.position === "TE";
+const isOther = (player: Receiver) => !isTightEnd(player);
+function useOnly(query: UseQueryResult<Receiver[]>, keep: (player: Receiver) => boolean) {
+  const { data } = query;
+  // The same list for as long as the data is the same, so the chart isn't laid out again on every move of the pointer.
+  const kept = useMemo(() => data?.filter(keep), [data, keep]);
+  return { ...query, data: kept } as UseQueryResult<Receiver[]>;
+}
+
 export function Receivers() {
   const query = useReceivers(useSeason());
-  return <Explorer config={config} query={query}>{(player) => <Detail player={player} />}</Explorer>;
+  const shown = useOnly(query, isOther);
+  const { get, set } = useUrlState();
+  const { search, state } = useLocation();
+  const id = get("wr");
+  const tightEnd = query.data?.some((p) => p.player_id === id && isTightEnd(p)) ?? false;
+  // Coverage leaves its tight end in the address too. Whoever then picks this position wants to see it, without him.
+  const chosen = (state as { chosen?: boolean } | null)?.chosen ?? false;
+  useEffect(() => {
+    if (tightEnd && chosen) set({ wr: null });
+  }, [tightEnd, chosen, set]);
+  // Both used to be on this page, so older links to a tight end come here.
+  if (tightEnd && !chosen) {
+    const rest = new URLSearchParams(search);
+    rest.delete("wr");
+    rest.set("player", id!);
+    return <Navigate replace to={`/tight-ends?${rest}`} />;
+  }
+  return <Explorer config={config} query={shown}>{(player) => <Detail player={player} />}</Explorer>;
+}
+
+export function TightEnds() {
+  const query = useReceivers(useSeason());
+  const shown = useOnly(query, isTightEnd);
+  return <Explorer config={tightEnds} query={shown}>{(player) => <Detail player={player} />}</Explorer>;
 }
 
 function Detail({ player }: { player: Receiver }) {

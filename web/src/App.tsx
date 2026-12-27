@@ -2,16 +2,18 @@ import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayou
 import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
 import { ApiError, useSeasons } from "./api";
 import { PageTitle } from "./PageTitle";
+import { POSITIONS } from "./positions";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
 import { GoLong, GoLongGate } from "./goLong/GoLong";
 import { canSave, isFinished, today } from "./goLong/goLong";
-import { Receivers } from "./screens/Receivers";
+import { Receivers, TightEnds } from "./screens/Receivers";
 import { DevHint, Message } from "./ui/Message";
+import { PositionNav } from "./ui/PositionNav";
 import { ScreenLink } from "./ui/ScreenLink";
 
 /** The site opens on Receivers, so it comes with the page. Every other screen is its own download. That can fail when the site was updated since this page loaded, and a reload fixes that. */
-const screen = (load: () => Promise<ComponentType>) =>
-  lazy(() =>
+const screen = <P extends object = object>(load: () => Promise<ComponentType<P>>) =>
+  lazy((): Promise<{ default: ComponentType<P> }> =>
     load().then(
       (Screen) => ({ default: Screen }),
       () => ({ default: () => <Message title="This screen didn't load" onRetry={() => window.location.reload()} /> }),
@@ -21,19 +23,25 @@ const Compare = screen(async () => (await import("./screens/Compare")).Compare);
 const Coverage = screen(async () => (await import("./screens/Coverage")).Coverage);
 const Lineup = screen(async () => (await import("./screens/Lineup")).Lineup);
 const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks")).Quarterbacks);
+const Specialists = screen(async () => (await import("./screens/Specialists")).Specialists);
 const Search = screen(async () => (await import("./screens/Search")).Search);
 const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
 
-/** `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
-interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean }
-/** The two entries in the top menu. Each opens on the screen last used there, or on its first one. */
+/** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
+interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean }
+/** The keys start each page afresh. Without them, one position would open with the list of the one before it. */
+const HAND_MADE: Record<string, ReactNode> = {
+  "/quarterbacks": <Quarterbacks />,
+  "/receivers": <Receivers key="wr" />,
+  "/tight-ends": <TightEnds key="te" />,
+};
+/** The two entries in the top menu. Each opens on the screen last used there, or else on FIRST or its first one. */
 const SECTIONS: { label: string; screens: Screen[] }[] = [
   {
     label: "Stats",
     screens: [
-      { path: "/receivers", label: "Receivers", element: <Receivers /> },
-      { path: "/quarterbacks", label: "Quarterbacks", element: <Quarterbacks /> },
+      ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage /> },
       { path: "/search", label: "Search", element: <Search /> },
@@ -51,6 +59,8 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
 /** Linked from the foot of every page instead of the menu. */
 const STATUS: Screen = { path: "/status", label: "Data status", element: <Status /> };
 const SCREENS = [...SECTIONS.flatMap((s) => s.screens), STATUS];
+/** The entry that stands for all positions in the second row of the menu. */
+const PLAYERS = "Players";
 /** Where the site opens. */
 const FIRST = "/receivers";
 /** Receivers used to be at "/", so an address there with any of these is an older link to it. Others, such as the ones social sites add to links, are not. */
@@ -73,7 +83,9 @@ function Site() {
   const current = SCREENS.find((s) => s.path === path);
   const section = SECTIONS.find((s) => s.screens.some((screen) => screen.path === path));
   const [last, setLast] = useState<Record<string, string>>({});
-  if (section && last[section.label] !== path) setLast({ ...last, [section.label]: path });
+  const tab = current?.position ? PLAYERS : section?.label;
+  // The section reopens on this screen, and Players on this position.
+  if (section && tab && (last[section.label] !== path || last[tab] !== path)) setLast({ ...last, [section.label]: path, [tab]: path });
 
   // On a very narrow screen the second row scrolls sideways, so bring the current screen's tab into view.
   useEffect(() => {
@@ -117,7 +129,7 @@ function Site() {
         <ScreenLink path={FIRST} className="brand" aria-label="Apex-NGS home">Apex-NGS</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
-            const to = last[s.label] ?? s.screens[0]!.path;
+            const to = last[s.label] ?? (s.screens.some((screen) => screen.path === FIRST) ? FIRST : s.screens[0]!.path);
             return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{s.label}</ScreenLink>;
           })}
         </nav>
@@ -129,12 +141,14 @@ function Site() {
       </header>
       {section && (
         <nav className="subnav" aria-label="Screens" ref={nav}>
-          {section.screens.map((s) => (
+          {section.screens.some((s) => s.position) && <ScreenLink path={last[PLAYERS] ?? FIRST} extra={own[last[PLAYERS] ?? FIRST]}>{PLAYERS}</ScreenLink>}
+          {section.screens.filter((s) => !s.position).map((s) => (
             <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
           ))}
         </nav>
       )}
       <main>
+        {current?.position && <PositionNav own={own} />}
         {replaced && (
           <p className="muted">{/^\d{4}$/.test(replaced.asked) ? `The ${replaced.asked}` : "That"} season isn't available, so this shows {season}.</p>
         )}

@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 
 from src.api import main, web
 from src.api.web import mount_web
-from src.db.models import FantasyPlayer, ScoutingDossier
+from src.db.models import FantasyPlayer, PlayerStat, ScoutingDossier
 from src.db.session import get_db
 
 
@@ -118,6 +118,7 @@ def site(tmp_path, session_factory, monkeypatch):
     with session_factory() as db:
         for player_id, name in [("00-1", "Jahmyr Gibbs"), ("00-2", 'Chuba "<b>" O\'Hubbard')]:
             db.add(FantasyPlayer(player_id=player_id, player_name=name, search_name=name, position="RB", last_season=2026))
+        db.add(PlayerStat(player_id="00-7", player_name="Roquan Smith", position="lb", team="BAL", season=2026, week=0, stats={}))
         db.commit()
     app = FastAPI()
     mount_web(app, tmp_path)
@@ -152,7 +153,9 @@ def test_each_page_says_what_it_is(site):
     ("/compare?a=00-1&b=00-1", "Compare"),
     ("/receivers?wr=00-1", "Jahmyr Gibbs"),
     ("/?wr=00-1&season=2026", "Jahmyr Gibbs"),
-    ("/?q=gibbs", "Receivers"),
+    ("/?q=gibbs", "Wide receivers"),
+    ("/linebackers?player=00-7", "Roquan Smith"),
+    ("/linebackers?player=00-9", "Linebackers"),
     ("/quarterbacks?wr=00-1", "Quarterbacks"),
 ])
 def test_links_about_players_name_them(site, address, expected):
@@ -196,14 +199,14 @@ def test_pages_load_without_names_when_the_database_is_down_or_slow(site, monkey
         raise OperationalError("select", {}, Exception("down"))
 
     monkeypatch.setattr(web, "SessionLocal", down)
-    assert title(site("/receivers?wr=00-1")) == "Receivers | Apex-NGS"
+    assert title(site("/receivers?wr=00-1")) == "Wide receivers | Apex-NGS"
 
     release = threading.Event()
     monkeypatch.setattr(web, "NAMES_TIMEOUT", 0.05)
     monkeypatch.setattr(web, "_read_names", lambda ids: release.wait(5))
     try:
         for _ in range(4):
-            assert title(site("/receivers?wr=00-1")) == "Receivers | Apex-NGS"
+            assert title(site("/receivers?wr=00-1")) == "Wide receivers | Apex-NGS"
     finally:
         release.set()
 

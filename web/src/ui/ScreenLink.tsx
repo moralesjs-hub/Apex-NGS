@@ -21,7 +21,7 @@ export function ScreenLink({ path, extra, ...rest }: Props) {
     const now = screenLink(addressNow().search, path, extra);
     if (now === to) return;
     e.preventDefault();
-    void navigate(now);
+    void navigate(now, { state: rest.state });
   };
   return <NavLink {...rest} to={to} onClick={follow} />;
 }

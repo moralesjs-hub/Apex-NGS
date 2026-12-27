@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from src.db.session import SessionLocal
 from src.fantasy import ingest
-from src.ingestion import ngs_loader
+from src.ingestion import ngs_loader, player_stats
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +44,11 @@ def _outcome(name: str, load: Callable[[], None]) -> str:
 
 @router.get("/api/cron/refresh", include_in_schema=False, dependencies=[Depends(scheduler_only)])
 def refresh_data():
-    """Loads both sets of data. If one fails, the other is still loaded, and the run counts as failed."""
+    """Loads each set of data. If one fails, the others are still loaded, and the run counts as failed."""
     # Fantasy first: it creates the tables that a new database is missing.
     outcomes: Dict[str, str] = {
         "fantasy": _outcome("fantasy", ingest.refresh),
         "next_gen_stats": _outcome("Next Gen Stats", refresh_ngs),
+        "positions": _outcome("player stats", player_stats.refresh),
     }
     return JSONResponse(outcomes, status_code=500 if "failed" in outcomes.values() else 200)
