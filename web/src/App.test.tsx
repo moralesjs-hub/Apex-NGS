@@ -75,22 +75,25 @@ it("keeps a menu click while the next screen downloads, whatever the old screen 
   expect(address()).toBe("/compare?season=2025");
 });
 
-it("groups the screens under two sections and reopens each where it was left", async () => {
+it("groups the screens under three sections and reopens each where it was left", async () => {
   open("/start-sit?week=5");
   const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
   const tabs = () => within(screen.getByRole("navigation", { name: "Screens" })).getAllByRole("link").map((a) => a.textContent);
-  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link")).toHaveLength(2);
+  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent)).toEqual(["Stats", "Play", "Fantasy helper"]);
   expect(section("Fantasy helper").getAttribute("aria-current")).toBe("true");
   expect(section("Stats").getAttribute("aria-current")).toBeNull();
   expect(tabs()).toEqual(["Start/Sit", "Lineup"]);
 
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/receivers");
-  expect(tabs()).toEqual(["Players", "Compare", "Coverage", "Simulator", "Search", "Go Long"]);
+  expect(tabs()).toEqual(["Players", "Compare", "Coverage", "Search"]);
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Fantasy helper"));
   expect(address()).toBe("/start-sit?week=5");
+  await userEvent.click(section("Play"));
+  expect(address()).toBe("/go-long");
+  expect(tabs()).toEqual(["Go Long", "Simulator"]);
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/coverage");
 
@@ -107,10 +110,11 @@ it("opens the simulator without the stats, and brings its play back from another
   expect(await screen.findByRole("heading", { name: "Play simulator: Change a play" })).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Reset" })).toBeTruthy();
   await waitFor(() => expect(document.title).toBe("Simulator | Apex-NGS"));
-  await userEvent.click(menu("Coverage"));
-  expect(address()).toBe("/coverage?season=2025");
-  await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
-  await userEvent.click(menu("Simulator"));
+  const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
+  await userEvent.click(section("Stats"));
+  expect(address()).toBe("/receivers?season=2025");
+  await waitFor(() => expect(menu("Players").getAttribute("aria-current")).toBe("page"));
+  await userEvent.click(section("Play"));
   expect(address()).toBe(`/simulator?season=2025&${play}`);
 });
 

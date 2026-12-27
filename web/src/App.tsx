@@ -37,7 +37,7 @@ const HAND_MADE: Record<string, ReactNode> = {
   "/receivers": <Receivers key="wr" />,
   "/tight-ends": <TightEnds key="te" />,
 };
-/** The two entries in the top menu. Each opens on the screen last used there, or else on FIRST or its first one. */
+/** The entries in the top menu. Each opens on the screen last used there, or else on FIRST or its first one. */
 const SECTIONS: { label: string; screens: Screen[] }[] = [
   {
     label: "Stats",
@@ -45,9 +45,14 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
       ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage /> },
-      { path: "/simulator", label: "Simulator", element: <Simulator />, ownData: true },
       { path: "/search", label: "Search", element: <Search /> },
+    ],
+  },
+  {
+    label: "Play",
+    screens: [
       { path: "/go-long", label: "Go Long", element: <GoLong />, ownData: true },
+      { path: "/simulator", label: "Simulator", element: <Simulator />, ownData: true },
     ],
   },
   {
@@ -119,6 +124,8 @@ function Site() {
     if (missing) set({ season });
   }, [missing, season, set]);
 
+  const picksSeason = season !== null && !current?.ownData;
+
   if (path === "/") {
     const query = new URLSearchParams(search);
     return <Navigate replace to={OLD_KEYS.some((key) => query.has(key)) ? `/receivers${search}` : FIRST} />;
@@ -135,19 +142,24 @@ function Site() {
             return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{s.label}</ScreenLink>;
           })}
         </nav>
-        {season !== null && !current?.ownData && (
-          <select className="input season" aria-label="Season" value={season} onChange={(e) => set({ season: e.target.value })}>
-            {loaded.map((year) => <option key={year}>{year}</option>)}
-          </select>
-        )}
       </header>
-      {section && (
-        <nav className="subnav" aria-label="Screens" ref={nav}>
-          {section.screens.some((s) => s.position) && <ScreenLink path={last[PLAYERS] ?? FIRST} extra={own[last[PLAYERS] ?? FIRST]}>{PLAYERS}</ScreenLink>}
-          {section.screens.filter((s) => !s.position).map((s) => (
-            <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
-          ))}
-        </nav>
+      {/* The season sits with the screens it changes. A phone has no room for it beside the three sections. */}
+      {(section || picksSeason) && (
+        <div className="subbar">
+          {section && (
+            <nav className="subnav" aria-label="Screens" ref={nav}>
+              {section.screens.some((s) => s.position) && <ScreenLink path={last[PLAYERS] ?? FIRST} extra={own[last[PLAYERS] ?? FIRST]}>{PLAYERS}</ScreenLink>}
+              {section.screens.filter((s) => !s.position).map((s) => (
+                <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
+              ))}
+            </nav>
+          )}
+          {picksSeason && (
+            <select className="input season" aria-label="Season" value={season} onChange={(e) => set({ season: e.target.value })}>
+              {loaded.map((year) => <option key={year}>{year}</option>)}
+            </select>
+          )}
+        </div>
       )}
       <main>
         {current?.position && <PositionNav own={own} />}

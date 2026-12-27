@@ -63,7 +63,7 @@ it("groups every position, and reopens Players on the last one", async () => {
   expect(address()).toBe("/cornerbacks?player=2");
 
   const menu = screen.getByRole("navigation", { name: "Screens" });
-  await userEvent.click(within(menu).getByRole("link", { name: "Go Long" }));
+  await userEvent.click(within(menu).getByRole("link", { name: "Coverage" }));
   await waitFor(() => expect(screen.queryByRole("navigation", { name: "Positions" })).toBeNull());
   await userEvent.click(within(menu).getByRole("link", { name: "Players" }));
   expect(address()).toBe("/cornerbacks?player=2");
