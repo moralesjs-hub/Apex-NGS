@@ -70,14 +70,14 @@ def test_matchup_projection_for_each_coverage(db, add_receiver):
     result = simulate_coverage_matchups("a", db)
 
     assert [
-        (s["scheme"][:7], s["projected_separation"], s["win_rate"], s["leverage_rating"])
+        (s["scheme"][:7], s["projected_separation"], s["win_rate"], s["leverage_rating"], s["chances"])
         for s in result["schemes"]
     ] == [
-        ("Cover 1", 3.6, 85.9, "OFFENSIVE ADVANTAGE"),
-        ("Cover 2", 3.48, 74.6, "OFFENSIVE ADVANTAGE"),
-        ("Cover 3", 2.94, 67.6, "OFFENSIVE ADVANTAGE"),
-        ("Cover 4", 2.64, 61.8, "NEUTRAL"),
-        ("Cover 6", 2.58, 52.5, "NEUTRAL"),
+        ("Cover 1", 3.6, 85.9, "OFFENSIVE ADVANTAGE", "High"),
+        ("Cover 2", 3.48, 74.6, "OFFENSIVE ADVANTAGE", "High"),
+        ("Cover 3", 2.94, 67.6, "OFFENSIVE ADVANTAGE", "High"),
+        ("Cover 4", 2.64, 61.8, "NEUTRAL", "Medium"),
+        ("Cover 6", 2.58, 52.5, "NEUTRAL", "Medium"),
     ]
 
 
@@ -111,7 +111,7 @@ def test_matchups_say_that_they_are_estimates(db, add_receiver):
     assert simulate_coverage_matchups("a", db)["note"] == ESTIMATE_NOTE
 
 
-def test_the_pdf_says_that_win_rates_are_estimates(db, add_receiver, monkeypatch):
+def test_the_pdf_shows_chances_as_estimates_and_never_as_a_percentage(db, add_receiver, monkeypatch):
     add_receiver("a")
     texts = []
     real = pdf_report.Paragraph
@@ -119,8 +119,15 @@ def test_the_pdf_says_that_win_rates_are_estimates(db, add_receiver, monkeypatch
 
     pdf_report.generate_scouting_pdf({}, simulate_coverage_matchups("a", db)["schemes"], "")
 
-    assert ESTIMATE_NOTE in texts
-    assert "Est. Win Rate" in texts and "Win Rate" not in texts
+    assert any(text.startswith(ESTIMATE_NOTE) for text in texts)
+    table = texts[texts.index("His Chances"):]
+    assert {"High", "Medium", "Low"} & set(table) and not any("%" in text or "ADVANTAGE" in text for text in table)
+
+
+def test_the_pdf_names_both_teams_of_a_traded_player(monkeypatch):
+    player = {"player_name": "A", "team": "IND"}
+    assert "A, IND, now KC" in pdf_lines(monkeypatch, {**player, "now_team": "KC"}, [], "")
+    assert "A, IND" in pdf_lines(monkeypatch, {**player, "now_team": None}, [], "")
 
 
 @pytest.mark.parametrize("air_yards, word", [(5.7, "short"), (9.0, "gap"), (13.0, "deep")])
