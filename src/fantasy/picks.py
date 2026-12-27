@@ -685,12 +685,12 @@ class Writer:
                            f"so check again if he is cleared to play.")
         if runner_up is None:
             return _tidy(out)
-        without = sorted({NICKNAMES.get(e.team, e.team) for e in entries if e.status == "ok" and not _has_line(e)})
-        if without:
+        unlined = [entry for entry in entries if entry.status == "ok" and not _has_line(entry)]
+        if unlined:
+            without = sorted({NICKNAMES.get(entry.team, entry.team) for entry in unlined})
             teams = " and ".join([", ".join(without[:-1]), without[-1]] if len(without) > 1 else without)
-            out.append(f"There is no betting line yet for the {teams}, so {'that projection' if sum(
-                e.status == 'ok' and not _has_line(e) for e in entries) == 1 else 'those projections'} "
-                       f"can still move.")
+            those = "that projection" if len(unlined) == 1 else "those projections"
+            out.append(f"There is no betting line yet for the {teams}, so {those} can still move.")
         if not runner_up.idle and label_for(top.points - runner_up.points) == "Toss-up":
             shown = round(top.points, 1) - round(runner_up.points, 1)  # what a reader gets from the two projections
             size = f"Only {shown:.1f} points separate" if shown >= 0.05 else "Less than 0.1 points separate"

@@ -323,7 +323,8 @@ def _lines_note(ranked: Sequence[Candidate], replay: bool) -> Optional[str]:
     who = "all of these players" if without == len(ranked) else (
         "one of these players" if without == 1 else f"{without} of these players")
     text = f"There is no betting line {'' if replay else 'yet '}for {who}"
-    return f"{text}." if replay else f"{text}, so {'that projection' if without == 1 else 'those projections'} can still move."
+    those = "that projection" if without == 1 else "those projections"
+    return f"{text}." if replay else f"{text}, so {those} can still move."
 
 
 def _joined(notes: Iterable[Optional[str]]) -> Optional[str]:
