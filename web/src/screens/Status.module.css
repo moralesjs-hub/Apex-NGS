@@ -1,5 +1,9 @@
-.head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; max-width: 860px; }
 .list { max-width: 860px; padding-block: 4px; }
+.technical { max-width: 860px; }
+.technical summary { width: fit-content; padding: 6px 0; color: var(--muted); font-size: 14px; cursor: pointer; }
+.technical summary:hover { color: var(--chalk); }
+.technical > div { margin-top: 6px; padding-top: 4px; }
+.again { padding-top: 12px; border-top: 1px solid var(--line); }
 .row { display: grid; grid-template-columns: 220px 1fr; gap: 2px 24px; padding: 12px 0; }
 .row + .row { border-top: 1px solid var(--line); }
 .row dt { color: var(--muted); }
@@ -9,6 +13,7 @@
 .link:hover { text-decoration-color: currentColor; }
 
 @media (max-width: 760px) {
+  .technical summary { padding-block: 11px; }
   .row { grid-template-columns: 1fr; }
   .link { min-height: 44px; margin-block: -6px; }
 }
