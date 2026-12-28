@@ -73,8 +73,9 @@ export function useOwnParams(path: string): Record<string, Record<string, string
   return own;
 }
 
-/** A link to another screen that keeps the season and selected players of `search`, the query of an address. */
+/** A link to another screen that keeps the season and selected players of `search`, the query of an address. Home takes neither: an address there with a season is an old link to Receivers. */
 export function screenLink(search: string, path: string, extra: Record<string, string> = {}): string {
+  if (path === "/") return path;
   const now = new URLSearchParams(search);
   const next = new URLSearchParams();
   for (const key of CARRIED) {

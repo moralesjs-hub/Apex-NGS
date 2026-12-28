@@ -104,7 +104,7 @@ it("ignores saved answers it can't read", () => {
 it("keeps every page shut until the day's ten are played, then opens the one that was asked for", async () => {
   const user = userEvent.setup();
   open("/start-sit?week=5");
-  expect(screen.getByRole("heading", { name: "Go Long" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Play today's Go Long to enter Apex" })).toBeTruthy();
   expect(screen.queryByRole("navigation")).toBeNull();
   await begin();
 
@@ -127,7 +127,7 @@ it("keeps every page shut until the day's ten are played, then opens the one tha
     await user.click(button(i < QUESTIONS ? "Next question" : "See your score"));
   }
   expect(screen.getByRole("heading", { name: "100 yards" })).toBeTruthy();
-  await user.click(button("Open Apex-NGS"));
+  await user.click(button("Enter Apex"));
   expect(await screen.findByRole("heading", { name: "Who should I start?" })).toBeTruthy();
   expect(window.location.search).toBe("?week=5");
   cleanup();
