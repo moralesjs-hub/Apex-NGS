@@ -32,7 +32,7 @@ beforeEach(() => {
     if (path.includes("/receivers")) return Response.json(status === 200 ? { data } : { detail: "Database is down" }, { status });
     if (path.includes("/player-trend/")) return Response.json({ weeks: [], seasons });
     if (path.endsWith("/seasons")) return Response.json({ seasons: [2025], default: 2025, last_week: lastWeek });
-    return Response.json({ dossier: null, indexed: false });
+    return Response.json({ dossier: null });
   });
 });
 afterEach(() => {

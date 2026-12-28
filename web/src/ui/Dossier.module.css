@@ -1,5 +1,4 @@
 .dossier { display: grid; gap: 12px; }
 /* It already sits in a panel, so messages need no box of their own. */
 .dossier :global(.message) { padding: 0; border: 0; background: none; }
-.note { color: var(--muted); font-size: 13px; }
 .dossier [role="status"]:empty { display: none; }

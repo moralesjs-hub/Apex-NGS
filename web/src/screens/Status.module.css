@@ -6,7 +6,6 @@
 .row + .row { border-top: 1px solid var(--line); }
 .row dt { color: var(--muted); }
 .row dd { overflow-wrap: anywhere; }
-.seasons { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0 24px; }
 .link { display: inline-flex; align-items: center; min-height: 40px; margin-block: -9px; text-decoration-color: var(--muted); text-underline-offset: 4px; }
 .link:hover { text-decoration-color: currentColor; }
 

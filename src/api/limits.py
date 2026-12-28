@@ -27,16 +27,13 @@ from src.db.session import DATABASE_URL
 
 logger = logging.getLogger(__name__)
 
-Kind = Literal["question", "report", "lookup"]
-# A lookup comes from the Blitz site, whose server is the visitor here and asks for everyone there.
-PER_VISITOR = {
-    "question": ("AI_QUESTIONS_PER_VISITOR", 15), "report": ("AI_REPORTS_PER_VISITOR", 20), "lookup": ("AI_LOOKUPS_PER_VISITOR", 100),
-}
+Kind = Literal["question", "report"]
+PER_VISITOR = {"question": ("AI_QUESTIONS_PER_VISITOR", 15), "report": ("AI_REPORTS_PER_VISITOR", 20)}
 SITE_LIMIT = ("AI_REQUESTS_PER_DAY", 300)
 SAVED_PICKS_PER_VISITOR = 200
 
-# How many requests may wait for the AI at the same time in one process. A question or a report holds a worker thread, and
-# the site has 40 for everything.
+# How many requests of each kind may run at the same time in one process. Questions and reports wait for the AI, and lookups
+# come from Blitz. Each holds a worker thread, and the site has 40 for everything.
 AT_ONCE = {
     "question": threading.BoundedSemaphore(8), "report": threading.BoundedSemaphore(4), "lookup": threading.BoundedSemaphore(8),
 }
@@ -49,7 +46,7 @@ LOCAL_NETWORKS = [ipaddress.ip_network(network) for network in (
 # The row that counts the whole site. Real visitors are 64 hex characters, so they can't collide with it. The site's
 # count of one kind sits beside it, under that kind.
 SITE = {"kind": "all", "visitor": "site"}
-WHAT = {"question": "AI questions", "report": "AI reports and searches", "lookup": "searches by Blitz"}
+WHAT = {"question": "AI questions", "report": "AI reports"}
 
 USAGE = AiUsage.__table__
 INSERTS = {"postgresql": postgresql.insert, "sqlite": sqlite.insert}
@@ -194,22 +191,9 @@ def is_owner(request: Request) -> bool:
     return from_this_network(request)
 
 
-def owner_only(request: Request) -> None:
-    if is_owner(request):
-        return
-    if os.getenv("ADMIN_TOKEN", "").strip():
-        detail = "Only the site's owner can do this. Send the ADMIN_TOKEN setting in an X-Admin-Token header."
-    else:
-        detail = (
-            "This only works from the computer or private network the site runs on. To allow it from elsewhere, set "
-            "ADMIN_TOKEN in .env, restart the API and send it in an X-Admin-Token header."
-        )
-    raise HTTPException(status_code=403, detail=detail)
-
-
 @contextmanager
-def slot(kind: Kind):
-    """Holds one of the places for requests waiting on the AI. Raises 503 at once when all are taken."""
+def slot(kind: Literal["question", "report", "lookup"]):
+    """Holds one of the places in AT_ONCE. Raises 503 at once when all are taken."""
     if not AT_ONCE[kind].acquire(blocking=False):
         raise HTTPException(status_code=503, detail=BUSY)
     try:
@@ -229,18 +213,18 @@ def _visitor(request: Request, day: date) -> str:
     return hashlib.sha256(f"{_salt()}|{day.isoformat()}|{client_address(request)}".encode()).hexdigest()
 
 
-def _take(db: Session, day: date, kind: str, visitor: str, most: int, amount: int = 1) -> Optional[int]:
-    """Adds `amount` unless that would pass `most`. One statement, so requests at the same moment can't both slip in."""
-    if most < amount:
+def _take(db: Session, day: date, kind: str, visitor: str, most: int) -> Optional[int]:
+    """Adds one unless that would pass `most`. One statement, so requests at the same moment can't both slip in."""
+    if most < 1:
         return None
     insert = INSERTS[db.get_bind().dialect.name]
     statement = (
         insert(USAGE)
-        .values(day=day, kind=kind, visitor=visitor, count=amount)
+        .values(day=day, kind=kind, visitor=visitor, count=1)
         .on_conflict_do_update(
             index_elements=[USAGE.c.day, USAGE.c.kind, USAGE.c.visitor],
-            set_={"count": USAGE.c.count + amount},
-            where=USAGE.c.count <= most - amount,
+            set_={"count": USAGE.c.count + 1},
+            where=USAGE.c.count < most,
         )
         .returning(USAGE.c.count)
     )
@@ -270,40 +254,27 @@ def _forget_old_visitors(db: Session, day: date) -> None:
     db.execute(delete(USAGE).where(USAGE.c.day < day - timedelta(days=2), USAGE.c.visitor != SITE["visitor"]))
 
 
-def spend(db: Session, request: Request, kind: Kind, amount: int = 1) -> int:
-    """Counts `amount` AI requests and returns how many are left. Raises 429 without counting when too few are."""
+def spend(db: Session, request: Request, kind: Kind) -> int:
+    """Counts an AI request and returns how many are left. Raises 429 without counting when none is."""
     day = _today()
     visitor = _visitor(request, day)
     most, site_most = limit(kind), _setting(*SITE_LIMIT)
-    # With a small limit, one index build can be more than the share. It may still be the first of the day.
-    share = max(_share(site_most), amount)
+    share = _share(site_most)
 
     def take():
         # Always in this order, so two requests can't wait on each other's rows.
-        mine = _take(db, day, kind, visitor, most, amount)
-        same_kind = None if mine is None else _take(db, day, kind, SITE["visitor"], share, amount)
-        everyone = None if same_kind is None else _take(db, day, **SITE, most=site_most, amount=amount)
+        mine = _take(db, day, kind, visitor, most)
+        same_kind = None if mine is None else _take(db, day, kind, SITE["visitor"], share)
+        everyone = None if same_kind is None else _take(db, day, **SITE, most=site_most)
         if everyone is None:
             db.rollback()  # gives back what was counted before the row that is full
             return mine, same_kind, None
-        if everyone == amount:  # the first of the day
+        if everyone == 1:  # the first of the day
             _forget_old_visitors(db, day)
         db.commit()
         return mine, same_kind, everyone
 
     mine, same_kind, everyone = _with_table(db, take)
-    if amount > min(most, site_most):
-        raise HTTPException(
-            status_code=429,
-            detail=f"This counts as {amount} AI requests, more than this site allows in a day. "
-                   "The site's owner can raise the limits.",
-        )
-    if amount > 1 and everyone is None:
-        raise HTTPException(
-            status_code=429,
-            detail=f"This counts as {amount} AI requests, and fewer than that are left for today. "
-                   "The count starts again at midnight UTC.",
-        )
     if mine is None:
         raise HTTPException(
             status_code=429,
@@ -319,7 +290,7 @@ def spend(db: Session, request: Request, kind: Kind, amount: int = 1) -> int:
             status_code=429,
             detail="This site has reached its AI limit for today. It resets at midnight UTC.",
         )
-    request.state.ai_spent = (day, kind, visitor, amount)
+    request.state.ai_spent = (day, kind, visitor)
     return min(most - mine, max(0, share - same_kind), site_most - everyone)
 
 
@@ -332,7 +303,7 @@ def refund(db: Session, request: Request, site: bool = True) -> None:
     if spent is None:
         return
     request.state.ai_spent = None
-    day, kind, visitor, amount = spent
+    day, kind, visitor = spent
     try:
         rows = [(kind, visitor)] + ([(kind, SITE["visitor"]), (SITE["kind"], SITE["visitor"])] if site else [])
         for row_kind, row_visitor in rows:
@@ -342,9 +313,9 @@ def refund(db: Session, request: Request, site: bool = True) -> None:
                     USAGE.c.day == day,
                     USAGE.c.kind == row_kind,
                     USAGE.c.visitor == row_visitor,
-                    USAGE.c.count >= amount,
+                    USAGE.c.count > 0,
                 )
-                .values(count=USAGE.c.count - amount)
+                .values(count=USAGE.c.count - 1)
             )
         db.commit()
     except SQLAlchemyError as error:

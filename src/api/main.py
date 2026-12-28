@@ -2,7 +2,7 @@ import logging
 import os
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
@@ -12,7 +12,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from src.agents import gateway
 from src.agents.scouting_writer import ScoutingAgent, is_built_in
-from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
     LAST_REGULAR_WEEK,
@@ -27,7 +26,7 @@ from src.analytics.metrics import (
     latest_season,
     teams_now,
 )
-from src.analytics.reports import find_reports, is_searchable, qb_numbers, receiver_numbers, report_to_show
+from src.analytics.reports import qb_numbers, receiver_numbers, report_to_show
 from src.analytics.teams import find_team_stats
 from src.api import blitz, fantasy, limits, refresh
 from src.api.headers import SecurityHeaders, headers_for
@@ -71,9 +70,6 @@ class SmallBodies(APIRoute):
 app.router.route_class = SmallBodies
 
 OWN_PAGES_ONLY = [Depends(limits.own_pages_only)]
-MAX_QUERY = 300
-MAX_RESULTS = 20
-INDEX_COST = 10  # one embedding for each player
 
 
 def get_agent() -> ScoutingAgent:
@@ -85,7 +81,7 @@ def has_key(agent: ScoutingAgent) -> bool:
 
 
 @contextmanager
-def paid(agent: ScoutingAgent, db: Session, request: Request, amount: int = 1):
+def paid(agent: ScoutingAgent, db: Session, request: Request):
     """Put anything the AI charges for inside. Raises 503 when too many are running and 429 at the daily limit.
 
     The visitor and the site both get it back if the AI can't have charged for anything. A failure it may have charged
@@ -95,7 +91,7 @@ def paid(agent: ScoutingAgent, db: Session, request: Request, amount: int = 1):
         yield
         return
     with limits.slot("report"):
-        limits.spend(db, request, "report", amount)
+        limits.spend(db, request, "report")
         agent.sent = False
         try:
             yield
@@ -109,14 +105,7 @@ class DossierResponse(BaseModel):
     player_name: str
     position_type: str
     dossier: str
-    indexed: bool
     can_rewrite: bool
-
-
-class SearchQuery(BaseModel):
-    query: str
-    limit: int = 5
-    season: Optional[int] = None
 
 
 def saved_report(db: Session, player_id: str, season: Optional[int]) -> Optional[ScoutingDossier]:
@@ -144,8 +133,6 @@ def write_report(
         replacing = saved is not None
         with paid(agent, db, request):
             text = generate(agent)
-            # A failed report shouldn't cost anything, so nothing is paid to make its template searchable.
-            vector = [] if has_key(agent) and is_built_in(text) else agent.embed_text(text)
 
         # Writing can take a minute, so someone else may have saved a report since.
         saved = saved_report(db, player_id, season)
@@ -156,8 +143,6 @@ def write_report(
                 raise HTTPException(
                     status_code=503, detail="The AI couldn't write a new report right now, so the saved report was kept."
                 )
-            if not vector and saved:
-                vector = saved.embedding  # made from an older text on the same player, which beats not being found
             db.query(ScoutingDossier).filter(
                 ScoutingDossier.player_id == player_id, ScoutingDossier.season == season
             ).delete()
@@ -166,7 +151,6 @@ def write_report(
                 player_name=matched["player_name"],
                 season=season,
                 dossier_text=text,
-                embedding=vector if vector is not None and len(vector) else None,
             )
             db.add(saved)
             db.commit()
@@ -176,7 +160,6 @@ def write_report(
         player_name=matched["player_name"],
         position_type=position_type,
         dossier=report_to_show(db, saved),
-        indexed=saved.embedding is not None,
         can_rewrite=can_rewrite(saved, agent, request),
     )
 
@@ -191,21 +174,12 @@ def health_check():
 
 
 @app.get("/api/system/status")
-def system_status(request: Request, db: Session = Depends(get_db)):
+def system_status(db: Session = Depends(get_db)):
     """What is loaded and configured, so the web app can explain a missing feature."""
-    indexed = (
-        db.query(ScoutingDossier.season, func.count(ScoutingDossier.id))
-        .filter(is_searchable())
-        .group_by(ScoutingDossier.season)
-        .all()
-    )
-    configured = has_key(get_agent())
     return {
         "seasons": available_seasons(db),
-        "indexed_dossiers": {str(season): count for season, count in indexed},
-        "ai_configured": configured,
+        "ai_configured": has_key(get_agent()),
         "ai_model": gateway.model(),
-        "can_index": configured and limits.is_owner(request),  # the web app hides the index button from others
     }
 
 
@@ -419,7 +393,6 @@ def get_saved_dossier(player_id: str, request: Request, season: Optional[int] = 
         "player_id": player_id,
         "season": season,
         "dossier": report_to_show(db, saved) if saved else None,
-        "indexed": saved is not None and saved.embedding is not None,
         "can_rewrite": can_rewrite(saved, get_agent(), request),
     }
 
@@ -443,107 +416,6 @@ def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db:
         db, request, matched, "QB",
         lambda agent: agent.generate_qb_pressure_dossier(player_name=matched["player_name"], metrics=matched),
     )
-
-
-@app.post("/api/scout/batch-index", dependencies=OWN_PAGES_ONLY)
-def batch_index_leaders(request: Request, season: Optional[int] = None, db: Session = Depends(get_db)):
-    """Indexes one season's 6 most-targeted receivers and 4 highest-rated QBs with immediate commit per player."""
-    agent = get_agent()
-    if has_key(agent):  # without a key nothing is written
-        limits.owner_only(request)
-    receivers, qbs = select_index_leaders(db, season=season)
-    if not receivers and not qbs:
-        return {"status": "complete", "indexed_count": 0}
-    with paid(agent, db, request, INDEX_COST):
-        indexed_count = index_players(agent, db, receivers, qbs)
-    return {"status": "complete", "indexed_count": indexed_count}
-
-
-def index_players(agent: ScoutingAgent, db: Session, receivers: List[Dict[str, Any]], qbs: List[Dict[str, Any]]) -> int:
-    indexed_count = 0
-
-    for r in receivers:
-        profile_text = (
-            f"Tactical Scouting Profile: {r['player_name']} ({r['team']}). Position: Wide Receiver. "
-            f"Tracking Metrics: Separation {r['separation']:.2f} yds, Cushion {r['cushion']:.2f} yds, "
-            f"Route Separation Index {r['route_separation_index']:.2f}, Intended Air Yards {r['air_yards']:.1f} yds, "
-            f"Catch Rate {r['catch_pct']:.1f}%, Targets {r['targets']}. "
-            f"Archetype: {'Speedy downfield vertical burner with elite acceleration and deep burst' if r['air_yards'] > 11.0 else 'High-volume separation technician winning with sharp route cuts against press coverage'}."
-        )
-        vec = agent.embed_text(profile_text)
-        if vec:
-            db.query(ScoutingDossier).filter(
-                ScoutingDossier.player_id == r["player_id"], ScoutingDossier.season == r["season"]
-            ).delete()
-            db.add(
-                ScoutingDossier(
-                    player_id=r["player_id"],
-                    player_name=r["player_name"],
-                    season=r["season"],
-                    dossier_text=profile_text,
-                    embedding=vec,
-                )
-            )
-            db.commit()
-            indexed_count += 1
-
-    for q in qbs:
-        profile_text = (
-            f"Tactical Scouting Profile: {q['player_name']} ({q['team']}). Position: Quarterback. "
-            f"Tracking Metrics: Time to Throw {q['time_to_throw']:.2f}s, Tight Window Aggressiveness {q['aggressiveness']:.1f}%, "
-            f"Passer Rating {q['passer_rating']:.1f}, CPOE {q['cpoe']:.1f}%, Pressure Risk Index {q['pressure_risk_index']:.2f}. "
-            f"Archetype: {'Deliberate pocket passer who holds football and attacks intermediate windows' if q['time_to_throw'] > 2.7 else 'Rapid rhythm distributor getting ball out under 2.5 seconds'}."
-        )
-        vec = agent.embed_text(profile_text)
-        if vec:
-            db.query(ScoutingDossier).filter(
-                ScoutingDossier.player_id == q["player_id"], ScoutingDossier.season == q["season"]
-            ).delete()
-            db.add(
-                ScoutingDossier(
-                    player_id=q["player_id"],
-                    player_name=q["player_name"],
-                    season=q["season"],
-                    dossier_text=profile_text,
-                    embedding=vec,
-                )
-            )
-            db.commit()
-            indexed_count += 1
-
-    return indexed_count
-
-
-@app.post("/api/analytics/semantic-search", dependencies=OWN_PAGES_ONLY)
-def semantic_search(payload: SearchQuery, request: Request, db: Session = Depends(get_db)):
-    """Executes pgvector cosine distance search natively using SQLAlchemy pgvector operator."""
-    if len(payload.query) > MAX_QUERY:
-        raise HTTPException(status_code=422, detail=f"Keep the search to {MAX_QUERY} characters or fewer.")
-    if not 1 <= payload.limit <= MAX_RESULTS:
-        raise HTTPException(status_code=422, detail=f"Ask for 1 to {MAX_RESULTS} results.")
-    agent = get_agent()
-    query_vector = []
-    if payload.query.strip():  # a blank query never reaches the AI
-        with paid(agent, db, request):
-            query_vector = agent.embed_text(payload.query)
-
-    if not query_vector:
-        raise HTTPException(status_code=400, detail="Failed to compute embedding for query.")
-
-    matches, total_indexed = find_reports(db, query_vector, payload.limit, payload.season)
-    results = []
-    for dossier, distance in matches:
-        dist_val = float(distance) if distance is not None else 1.0
-        similarity = max(0.0, 1.0 - dist_val)
-        results.append({
-            "player_id": dossier.player_id,
-            "player_name": dossier.player_name,
-            "season": dossier.season,
-            "dossier": report_to_show(db, dossier),
-            "similarity_score": round(similarity, 3),
-        })
-
-    return {"results": results, "total_indexed": total_indexed}
 
 
 app.include_router(fantasy.router)

@@ -1,6 +1,6 @@
 import os
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 load_dotenv()
@@ -22,12 +22,6 @@ Base = declarative_base()
 def init_db():
     import src.db.models  # noqa: F401
 
-    with engine.connect() as conn:
-        try:
-            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-            conn.commit()
-        except Exception:
-            pass
     Base.metadata.create_all(bind=engine)
 
 

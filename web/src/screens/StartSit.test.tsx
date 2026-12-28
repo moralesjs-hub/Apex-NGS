@@ -44,7 +44,7 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/players") return json({ players: roster, examples: [["j", "k"], ["c", "gone"]] });
   if (url.startsWith("/api/fantasy/track-record")) return json(record);
   if (url === "/api/fantasy/pick") return pick(body);
-  if (url === "/api/system/status") return json({ seasons: [2025], indexed_dossiers: {}, ai_configured: false, ai_model: "a" });
+  if (url === "/api/system/status") return json({ seasons: [2025], ai_configured: false, ai_model: "a" });
   return seasons();
 });
 const sent = (path: string) =>

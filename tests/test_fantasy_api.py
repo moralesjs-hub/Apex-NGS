@@ -136,7 +136,7 @@ def test_bad_input_gets_a_sentence(client, db, path, body, says):
 
 
 def test_other_routes_keep_their_own_validation_errors(client):
-    assert isinstance(client.post("/api/analytics/semantic-search", json={}).json()["detail"], list)
+    assert isinstance(client.get("/api/analytics/receivers?season=x").json()["detail"], list)
 
 
 def test_unknown_player_and_week_are_404(client, monkeypatch):

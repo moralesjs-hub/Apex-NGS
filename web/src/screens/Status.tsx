@@ -79,16 +79,11 @@ function Technical() {
                 <>
                   Not set
                   <p className="muted">
-                    Reports are written by built-in rules, and search is off.
+                    Reports are written by built-in rules.
                     <DevHint>Add <code>AI_GATEWAY_API_KEY</code> to <code>.env</code> and restart the API.</DevHint>
                   </p>
                 </>
               )}
-            </Row>
-            <Row label="Searchable reports">
-              <ul className={css.seasons}>
-                {s.seasons.map((year) => <li key={year}>{s.indexed_dossiers[String(year)] ?? 0} from {year}</li>)}
-              </ul>
             </Row>
             <Row label="AI model">{s.ai_model}</Row>
           </>

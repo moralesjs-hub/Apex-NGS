@@ -1,6 +1,5 @@
 """Scouting reports against a scripted model."""
 import json
-import math
 import re
 
 import httpx
@@ -51,29 +50,16 @@ def test_a_report_has_no_emoji(write):
     assert text == "A report" and "Never use emoji" in json.loads(requests[0].content)["messages"][0]["content"]
 
 
-def test_a_hanging_model_leaves_time_for_the_template_and_the_search_vector(write):
+def test_a_hanging_model_leaves_time_for_the_template(write):
     slow = httpx.ReadTimeout("slow")
     text, _, waited = write(slow)
     assert "Tactical Scouting Dossier: Puka Nacua" in text
-    # Two tries at the vector still fit in the 90 seconds that the web app waits.
-    assert waited == scouting_writer.REPORT_TIME
-    assert waited + 2 * scouting_writer.EMBEDDING_TIME < 90
+    assert waited == scouting_writer.REPORT_TIME < 90  # the web app waits 90 seconds
 
 
 def test_the_key_never_reaches_the_log(write, caplog):
     text, requests, _ = write(httpx.Response(400, json={"error": {"message": "bad key secret-key", "type": "invalid_request"}}))
     assert len(requests) == 1 and "HTTP 400, invalid_request" in caplog.text and "secret-key" not in caplog.text
-
-
-def test_embedding_asks_for_the_size_the_database_stores():
-    def server(request):
-        assert str(request.url) == "https://ai-gateway.vercel.sh/v1/embeddings"
-        body = json.loads(request.content)
-        assert (body["model"], body["dimensions"], body["input"]) == ("openai/text-embedding-3-small", 768, ["a"])
-        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1] * 768}]})
-
-    vector = ScoutingAgent(api_key="k", transport=httpx.MockTransport(server)).embed_text("a")
-    assert len(vector) == 768 and math.hypot(*vector) == pytest.approx(1)
 
 
 def test_the_sites_own_numbers_are_explained(write):
@@ -100,9 +86,8 @@ def test_the_writer_says_whether_the_ai_may_have_charged(reply_with, sent):
             raise reply_with
         return reply_with
 
-    for use in (lambda agent: agent.embed_text("a"), lambda agent: agent._call_resilient_llm("a")):
-        agent = ScoutingAgent(api_key="k", transport=httpx.MockTransport(server))
-        assert not use(agent) and agent.sent is sent
+    agent = ScoutingAgent(api_key="k", transport=httpx.MockTransport(server))
+    assert not agent._call_resilient_llm("a") and agent.sent is sent
 
 
 def numbers(cushion, separation, air_yards):

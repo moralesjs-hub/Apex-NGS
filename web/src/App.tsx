@@ -29,7 +29,6 @@ const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks"))
 const Specialists = screen(async () => (await import("./screens/Specialists")).Specialists);
 const Simulator = screen(async () => (await import("./screens/Simulator")).Simulator);
 const Receivers = screen(async () => (await import("./screens/Receivers")).Receivers);
-const Search = screen(async () => (await import("./screens/Search")).Search);
 const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
 const Terms = screen(async () => (await import("./blitz/Legal")).Terms);
@@ -58,7 +57,6 @@ const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
       { path: "/teams", label: "Teams", element: <Teams /> },
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage />, aside: true },
-      { path: "/search", label: "Search", element: <Search />, aside: true },
     ],
   },
   {

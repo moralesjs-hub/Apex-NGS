@@ -4,18 +4,16 @@ The gateway goes to another provider by itself when one is down, so there is one
 """
 import json
 import logging
-import math
 import os
 import re
 import time
-from typing import List, Optional
+from typing import Optional
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
 URL = "https://ai-gateway.vercel.sh/v1"
-VECTOR_SIZE = 768  # what the database stores
 PLACEHOLDER = "your_ai_gateway_api_key_here"  # .env.example ships it, and it is not a key
 OPTIONS = {"gateway": {"disallowPromptTraining": True}}
 
@@ -46,10 +44,6 @@ def api_key() -> str:
 
 def model() -> str:
     return os.getenv("AI_MODEL", "").strip() or "openai/gpt-4o-mini"
-
-
-def embedding_model() -> str:
-    return os.getenv("AI_EMBEDDING_MODEL", "").strip() or "openai/text-embedding-3-small"
 
 
 def _address(path: str) -> str:
@@ -114,22 +108,6 @@ def _post(client: httpx.Client, key: str, path: str, body: dict, seconds: float)
 def complete(client: httpx.Client, key: str, body: dict, seconds: float) -> dict:
     """The JSON reply to one chat request, or Failed after at most about `seconds`."""
     return _post(client, key, "chat/completions", {"model": model(), **body}, seconds)
-
-
-def embed(client: httpx.Client, key: str, texts: List[str], seconds: float) -> List[List[float]]:
-    """One vector of length 1 for each text, in the same order."""
-    body = {"model": embedding_model(), "input": texts, "dimensions": VECTOR_SIZE}
-    reply = _post(client, key, "embeddings", body, seconds)
-    try:
-        found = {item["index"]: [float(value) for value in item["embedding"]] for item in reply["data"]}
-        vectors = [found[number] for number in range(len(texts))]
-        lengths = [math.hypot(*vector) for vector in vectors]
-    except (KeyError, TypeError, ValueError):
-        raise Failed("unreadable vectors") from None
-    if any(len(vector) != VECTOR_SIZE or not 0 < length < math.inf for vector, length in zip(vectors, lengths)):
-        raise Failed("unusable vectors")
-    # Search tells these from the vectors of an earlier model by their length.
-    return [[value / length for value in vector] for vector, length in zip(vectors, lengths)]
 
 
 def text_of(reply: dict) -> Optional[str]:

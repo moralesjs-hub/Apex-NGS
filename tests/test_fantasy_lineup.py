@@ -479,7 +479,7 @@ def test_only_for_our_own_pages_and_once_data_is_loaded(client, past, path):
     assert (post().status_code, post().json()["detail"]) == (503, fantasy.NOT_LOADED)
 
 
-@pytest.mark.parametrize("path, field", [("/api/fantasy/ask", "history"), ("/api/analytics/semantic-search", "query")])
+@pytest.mark.parametrize("path, field", [("/api/fantasy/ask", "history"), ("/api/scout/receiver/wr1", "query")])
 def test_other_huge_bodies_are_refused_without_repeating_them(client, path, field):
     response = client.post(path, content=b'{"%s": [' % field.encode() + b",".join([b"{}"] * 300_000) + b"]}")
     assert response.status_code == 413 and len(response.content) < 100

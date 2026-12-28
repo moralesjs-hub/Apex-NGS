@@ -196,11 +196,11 @@ SAME_AS = {
 }
 
 
-def _text(value: Any, name: str, most: int = 60) -> str:
+def _text(value: Any, name: str) -> str:
     if not isinstance(value, str):
         raise LookupFailed(f"{name} must be text.")
-    if len(value) > most:
-        raise LookupFailed(f"{name} is too long. Use up to {most} characters.")
+    if len(value) > 60:
+        raise LookupFailed(f"{name} is too long. Use up to 60 characters.")
     return value.strip()
 
 
@@ -253,7 +253,7 @@ def _check(declaration: dict, args: Any) -> dict:
         elif "enum" in known[name]:
             clean[name] = _choice(value, name, known[name]["enum"])
         else:
-            clean[name] = _text(value, name, known[name].get("maxLength", 60))
+            clean[name] = _text(value, name)
     missing = [name for name in parameters["required"] if not clean.get(name)]
     if missing:
         raise LookupFailed(f"{lookup} needs {' and '.join(missing)}.")

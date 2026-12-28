@@ -1,5 +1,4 @@
 from datetime import datetime
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, Column, Date, DateTime, Float, Integer, String, Text
 from src.db.session import Base
 
@@ -95,7 +94,6 @@ class ScoutingDossier(Base):
     player_name = Column(String(100))
     season = Column(Integer)
     dossier_text = Column(Text, nullable=False)
-    embedding = Column(Vector(768), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

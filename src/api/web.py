@@ -47,7 +47,6 @@ PAGES = {
     "/compare": ("Compare", "Two NFL players side by side: what the box score says, and what it misses."),
     "/coverage": ("Coverage", "Which coverages suit an NFL receiver, and which slow him down."),
     "/simulator": ("Simulator", "Change a real NFL pass on a simulated 3D field and see the chance of a catch move. Or watch a pass stop at the throw and guess: caught or picked?"),
-    "/search": ("Search", "Find NFL players by describing how they play."),
     "/go-long": ("Go Long", "Name NFL players. The less obvious your answer, the farther you throw."),
     "/blitz": ("Blitz", "Ask Blitz about scores, players, injuries, standings and fantasy football, and get an answer in plain words."),
     "/privacy": ("Privacy", "What this site keeps, what stays in your browser, and what happens to the messages you send to Blitz."),

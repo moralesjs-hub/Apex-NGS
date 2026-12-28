@@ -4,7 +4,7 @@ NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tra
 
 ## Tech Stack
 - **Language:** Python 3.11
-- **Database:** PostgreSQL 16 with `pgvector`
+- **Database:** PostgreSQL 16
 - **Containerization:** Docker & Docker Compose
 - **Core Libraries:** SQLAlchemy, Pandas
 - **Web app:** React, TypeScript, Vite (in `web/`)
@@ -14,7 +14,7 @@ NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tra
 ### Prerequisites
 - Docker & Docker Compose
 - Python 3.11 (only for [running without the app container](#local-development))
-- A [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) key (optional: needed for AI-written dossiers, fantasy questions and semantic search)
+- A [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) key (optional: needed for AI-written dossiers and fantasy questions)
 
 ### 1. Environment Setup
 Copy the example environment file and fill in your keys:
@@ -22,13 +22,13 @@ Copy the example environment file and fill in your keys:
 cp .env.example .env
 ```
 
-`DATABASE_URL` is required: the API, ingestion, and seeding scripts stop with an error if it is not set. Never commit real credentials; `.env` is git-ignored.
+`DATABASE_URL` is required: the API and ingestion scripts stop with an error if it is not set. Never commit real credentials; `.env` is git-ignored.
 
 ### 2. Run Database & Services
 ```bash
 docker compose up -d --build --wait
 ```
-This starts PostgreSQL with `pgvector` on `localhost:5433`, and the web app and API on port 8000. The app container always uses this bundled database, whatever `DATABASE_URL` is set to in `.env`.
+This starts PostgreSQL on `localhost:5433`, and the web app and API on port 8000. The app container always uses this bundled database, whatever `DATABASE_URL` is set to in `.env`.
 
 ### 3. Load Data
 Create the tables and download the Next Gen Stats (needs internet access):
@@ -37,11 +37,6 @@ docker compose exec apex-ngs python -m src.ingestion.ngs_loader
 ```
 
 Pass specific seasons to refresh only those, for example `python -m src.ingestion.ngs_loader 2026`. The default is 2024, 2025 and 2026.
-
-Then, if you set `AI_GATEWAY_API_KEY`, build the semantic search index for the latest loaded season:
-```bash
-docker compose exec apex-ngs python seed_index.py
-```
 
 Load the figures of running backs, defenders, kickers and punters (about 15 seconds):
 ```bash
@@ -79,7 +74,6 @@ python -m src.ingestion.ngs_loader
 python -m src.ingestion.player_stats
 python -m src.ingestion.team_stats
 python -m src.fantasy.ingest
-python seed_index.py             # needs AI_GATEWAY_API_KEY
 ```
 
 Run the API with the virtual environment active:
@@ -204,34 +198,32 @@ Enter a roster of up to 25 players and the slots of your league, and the page fi
 
 Blitz is a site of its own, [sports-llm-web](https://github.com/moralesjs-hub/sports-llm-web), shown here in a frame. A change there is live here as soon as it is deployed. It opens from the button in the corner or at `/blitz`, and is off during Go Long and the simulator so that it can't give answers away.
 
-Blitz asks this site for Next Gen Stats, scouting reports and fantasy projections at `POST /api/blitz/lookup` (`src/blitz/tools.py`). It has its own AI Gateway key and limits. When the Blitz site is down, Blitz is missing here and everything else works. The [spec](docs/specs/blitz-integration.md) describes how the two talk and how to run both on one computer.
+Blitz asks this site for Next Gen Stats, team figures and fantasy projections at `POST /api/blitz/lookup` (`src/blitz/tools.py`). It has its own AI Gateway key and limits. When the Blitz site is down, Blitz is missing here and everything else works. The [spec](docs/specs/blitz-integration.md) describes how the two talk and how to run both on one computer.
 
 ## Before Going Public
 
 Set these in `.env` or your host's settings. `.env.example` explains each one.
 
 - `VISITOR_SALT`: long random text, used to scramble visitor addresses before they are counted.
-- `ADMIN_TOKEN`: stops visitors from rebuilding the search index and replacing saved scouting reports. In the web app the index buttons and "Write again" are then hidden; [use the token instead](#replacing-a-saved-report).
+- `ADMIN_TOKEN`: stops visitors from replacing saved scouting reports. In the web app "Write again" is then hidden; [use the token instead](#replacing-a-saved-report).
 - `TRUSTED_PROXIES`: not needed on Vercel. Elsewhere, 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, so that shared links show a preview picture. On Vercel that works without it. Also needed if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
-- `AI_LOOKUPS_PER_VISITOR`, `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One fantasy question can take several calls to the model, so also set a [budget](https://vercel.com/docs/ai-gateway) for the key in Vercel's AI Gateway settings. Only the budget limits what you pay.
-  - Fantasy questions, reports with searches, and searches by Blitz can each use at most two thirds of `AI_REQUESTS_PER_DAY`: 200 of the default 300. So no single one can use up everything. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use it all up.
-  - `AI_LOOKUPS_PER_VISITOR` counts only searches of the scouting reports by Blitz. They all come from the Blitz site's servers, so the limit is for everyone together, or nearly.
-  - A request that the AI service refused or never got isn't counted. Failed reports and searches that may have been charged for count in full. A question that got no answer in time counts for the site, but not for the visitor.
+- `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One fantasy question can take several calls to the model, so also set a [budget](https://vercel.com/docs/ai-gateway) for the key in Vercel's AI Gateway settings. Only the budget limits what you pay.
+  - Fantasy questions and reports can each use at most two thirds of `AI_REQUESTS_PER_DAY`: 200 of the default 300. So neither can use up everything. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use it all up.
+  - A request that the AI service refused or never got isn't counted. Failed reports that may have been charged for count in full. A question that got no answer in time counts for the site, but not for the visitor.
 - `AI_MODEL`: the model for fantasy answers and reports, `openai/gpt-4o-mini` unless you set another from the gateway's list. It has to support tools. The log names the tokens each reply used.
-- `AI_EMBEDDING_MODEL`: leave it alone once reports are saved. Search compares vectors, and those of two models can't be compared. After a change, run `python seed_index.py` and write the other reports again.
 
 Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs.
 
 ### Replacing a saved report
 
-The first report written for a player and season is kept, also when it was written for a PDF. Later visitors get that one, and it doesn't count toward their limit. Two texts that no AI wrote are the exception: the short profile made for the search index, and the template used when the AI fails. Any visitor can have those replaced by an AI report, with the button or by downloading the PDF. So the first PDF of a player who only has such a text costs one AI report, and later ones are free. If the AI fails or a limit is reached, the PDF uses the saved text.
+The first report written for a player and season is kept, also when it was written for a PDF. Later visitors get that one, and it doesn't count toward their limit. Two texts that no AI wrote are the exception: the short profile made for a search that the site once had, and the template used when the AI fails. Any visitor can have those replaced by an AI report, with the button or by downloading the PDF. So the first PDF of a player who only has such a text costs one AI report, and later ones are free. If the AI fails or a limit is reached, the PDF uses the saved text.
 
 You can replace any report, for example when new games have made its numbers old:
 ```bash
 curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" "https://stats.example.com/api/scout/receiver/PLAYER_ID?season=2026"
 ```
-Use `/api/scout/qb/` for quarterbacks. The id is in the address of the Receivers or Quarterbacks page once you pick a player, after `wr=` or `qb=`. Without an `ADMIN_TOKEN`, the "Write again" button does this on the computer the app runs on. `python seed_index.py` replaces the reports of the players it indexes with short profiles.
+Use `/api/scout/qb/` for quarterbacks. The id is in the address of the Receivers or Quarterbacks page once you pick a player, after `wr=` or `qb=`. Without an `ADMIN_TOKEN`, the "Write again" button does this on the computer the app runs on.
 
 ## Hosting on Vercel
 
@@ -241,11 +233,9 @@ Vercel builds the web app, runs the API as one function (`index.py`) and refresh
 
 | Name | Value |
 | --- | --- |
-| `DATABASE_URL` | A PostgreSQL database with `pgvector`. On Neon, use the *pooled* connection string. |
+| `DATABASE_URL` | A PostgreSQL database. On Neon, use the *pooled* connection string. |
 | `AI_GATEWAY_API_KEY` | Optional, for the AI features. Set a budget for it in the AI Gateway settings. |
 | `CRON_SECRET` | Long random text. The data refresh refuses to run without it. |
 | `VISITOR_SALT`, `ADMIN_TOKEN` | See [Before Going Public](#before-going-public). |
 
 **Data refresh.** Vercel calls `/api/cron/refresh` at about 6 AM, noon and 6 PM New York time. Each run replaces the fantasy data and the current season of the player and team stats. It also creates missing tables and loads missing seasons, so an empty database fills itself. To fill it right after the first deployment, open the project's Observability tab, then Schedules, and run `refresh-data`. Failed runs show there and leave the old data in place; the next run tries again.
-
-The refresh doesn't build the search index. Run `python seed_index.py` with the same `DATABASE_URL` and an AI Gateway key. It does replace search vectors saved before the move to AI Gateway, up to 200 in a run, and leaves the reports' text alone. Until then search leaves those reports out.
