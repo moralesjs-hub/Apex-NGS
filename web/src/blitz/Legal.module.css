@@ -1,0 +1,5 @@
+.legal { display: grid; gap: 28px; max-width: 68ch; }
+.legal section { display: grid; gap: 8px; }
+.legal ul { display: grid; gap: 8px; padding-left: 20px; }
+.legal li::marker { color: var(--muted); }
+.legal a { text-underline-offset: 3px; }
