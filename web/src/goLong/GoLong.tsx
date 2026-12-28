@@ -272,7 +272,7 @@ function Result({ answers, questions, day, children }: { answers: Answer[]; ques
       {/* The list below says the same in words. */}
       <p className={css.throws} aria-hidden="true">{answers.map((a, i) => <i key={i} style={{ height: `${yards(a)}%` }} />)}</p>
       {children}
-      {day !== undefined && <button type="button" className={`button ${css.quiet}`} onClick={copy}><span role="status">{copied || "Copy score to share"}</span></button>}
+      {day !== undefined && <button type="button" className={`button ${css.quiet}`} onClick={copy}><span aria-live="polite">{copied || "Copy score to share"}</span></button>}
       <ul className={css.list}>
         {answers.map((a, i) => (
           <li key={i}><span>{a.name ? <strong>{a.name}</strong> : <span className="muted">No answer</span>}<br /><span className="muted">{questions?.[i]?.text}</span></span><b>{yards(a)}</b></li>

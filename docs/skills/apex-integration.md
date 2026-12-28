@@ -11,5 +11,5 @@
    - `query_ngs_metrics` — Player efficiency & Next Gen Stats from `src/analytics`
    - `search_scouting_reports` — Semantic search over `pgvector` embeddings in `src/db`
    - `get_fantasy_outlook` — Fantasy projections/rankings from `src/fantasy`
-3. **Frontend Component:** Port the streaming chat UI from `src/app/page.tsx` into `web/src/` as either a dedicated `/blitz` route or a floating drawer styled with Apex's theme.
+3. **Frontend Component:** Port the streaming chat UI into `web/src/blitz/` as either a dedicated `/blitz` route or a floating drawer styled with Apex's theme.
 4. **Deployment:** Keep `AI_GATEWAY_API_KEY` (and `AI_MODEL`) in Vercel Environment Variables so Blitz stays decoupled from any single model provider.
