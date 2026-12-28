@@ -10,6 +10,8 @@ TOOLBAR = {
     "img-src": "https://vercel.live https://vercel.com", "style-src": "https://vercel.live",
     "font-src": "https://vercel.live https://assets.vercel.com", "frame-src": "https://vercel.live",
 }
+# The site that is shown as Blitz, also in web/src/blitz/Blitz.tsx. It has to allow this one in its own frame-ancestors.
+BLITZ_URL = os.getenv("BLITZ_URL", "").strip().rstrip("/") or "https://sports-llm-web.vercel.app"
 CSP = {
     "default-src": "'self'",
     "script-src": "'self' 'wasm-unsafe-eval'",  # the reader of screenshots is WebAssembly
@@ -18,6 +20,7 @@ CSP = {
     "img-src": "'self' data: blob:",
     "font-src": "'self' data:",
     "connect-src": "'self' data: blob: https://api.sleeper.app",
+    "frame-src": BLITZ_URL,
     "object-src": "'none'",
     "base-uri": "'self'",
     "form-action": "'self'",

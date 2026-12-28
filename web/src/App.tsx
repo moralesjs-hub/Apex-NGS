@@ -21,7 +21,6 @@ const screen = <P extends object = object>(load: () => Promise<ComponentType<P>>
       () => ({ default: () => <Message title="This screen didn't load" onRetry={() => window.location.reload()} /> }),
     ),
   );
-const BlitzPage = screen(async () => (await import("./blitz/BlitzPage")).BlitzPage);
 const Compare = screen(async () => (await import("./screens/Compare")).Compare);
 const Coverage = screen(async () => (await import("./screens/Coverage")).Coverage);
 const Lineup = screen(async () => (await import("./screens/Lineup")).Lineup);
@@ -78,7 +77,7 @@ const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
       { path: "/lineup", label: "Lineup", element: <Lineup />, ownData: true },
     ],
   },
-  { label: "Blitz", icon: Zap, screens: [{ path: BLITZ, label: "Blitz", element: <BlitzPage />, ownData: true }] },
+  { label: "Blitz", icon: Zap, screens: [{ path: BLITZ, label: "Blitz", element: <h1 className="sr-only">Blitz</h1>, ownData: true }] },
 ];
 /** Linked from the foot of every page instead of the menu. */
 const FOOT: Screen[] = [

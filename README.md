@@ -14,7 +14,7 @@ NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tra
 ### Prerequisites
 - Docker & Docker Compose
 - Python 3.11 (only for [running without the app container](#local-development))
-- A [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) key (optional: needed for Blitz, AI-written dossiers, fantasy questions and semantic search)
+- A [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) key (optional: needed for AI-written dossiers, fantasy questions and semantic search)
 
 ### 1. Environment Setup
 Copy the example environment file and fill in your keys:
@@ -202,11 +202,9 @@ Enter a roster of up to 25 players and the slots of your league, and the page fi
 
 ## Blitz, the Chat Assistant
 
-Blitz answers questions about scores, schedules, standings, injuries, rosters and news, and about this site's own figures, reports and projections. It opens from the button in the corner or at `/blitz`, and is off during Go Long and the simulator so that it can't give answers away. Visitors can add up to two pictures to a message.
+Blitz is a site of its own, [sports-llm-web](https://github.com/moralesjs-hub/sports-llm-web), shown here in a frame. A change there is live here as soon as it is deployed. It opens from the button in the corner or at `/blitz`, and is off during Go Long and the simulator so that it can't give answers away.
 
-The model chooses from fourteen fixed lookups (`src/blitz/tools.py`). Eleven ask ESPN's public endpoints, which are not documented and can change without notice. Three read this site's database. When a lookup fails, Blitz says so. Chats are kept in the visitor's browser only, and the server stores none of their text.
-
-To try it without a key or cost, `tests/fake_gateway.py` plays the model. The [spec](docs/specs/blitz-integration.md) shows how to run it and describes the API.
+Blitz asks this site for Next Gen Stats, scouting reports and fantasy projections at `POST /api/blitz/lookup` (`src/blitz/tools.py`). It has its own AI Gateway key and limits. When the Blitz site is down, Blitz is missing here and everything else works. The [spec](docs/specs/blitz-integration.md) describes how the two talk and how to run both on one computer.
 
 ## Before Going Public
 
@@ -216,11 +214,11 @@ Set these in `.env` or your host's settings. `.env.example` explains each one.
 - `ADMIN_TOKEN`: stops visitors from rebuilding the search index and replacing saved scouting reports. In the web app the index buttons and "Write again" are then hidden; [use the token instead](#replacing-a-saved-report).
 - `TRUSTED_PROXIES`: not needed on Vercel. Elsewhere, 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, so that shared links show a preview picture. On Vercel that works without it. Also needed if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
-- `AI_CHATS_PER_VISITOR`, `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One message to Blitz can take up to six calls to the model, and one fantasy question several, so also set a [budget](https://vercel.com/docs/ai-gateway) for the key in Vercel's AI Gateway settings. Only the budget limits what you pay.
-  - Blitz, fantasy questions, and reports with searches can each use at most two thirds of `AI_REQUESTS_PER_DAY`: 200 of the default 300. So no single one can use up everything. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use it all up.
-  - Blitz also takes at most 15 messages a minute from one visitor, and at most 3 of them at the same time in each server process. The database counts them, or Upstash Redis if `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set.
-  - A request that the AI service refused or never got isn't counted. Failed reports and searches that may have been charged for count in full. A question or message that got no answer in time counts for the site, but not for the visitor.
-- `AI_MODEL`: the model for Blitz, fantasy answers and reports, `openai/gpt-4o-mini` unless you set another from the gateway's list. It has to support tools, and pictures for Blitz. The log names the tokens each reply used.
+- `AI_LOOKUPS_PER_VISITOR`, `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One fantasy question can take several calls to the model, so also set a [budget](https://vercel.com/docs/ai-gateway) for the key in Vercel's AI Gateway settings. Only the budget limits what you pay.
+  - Fantasy questions, reports with searches, and searches by Blitz can each use at most two thirds of `AI_REQUESTS_PER_DAY`: 200 of the default 300. So no single one can use up everything. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use it all up.
+  - `AI_LOOKUPS_PER_VISITOR` counts only searches of the scouting reports by Blitz. They all come from the Blitz site's servers, so the limit is for everyone together, or nearly.
+  - A request that the AI service refused or never got isn't counted. Failed reports and searches that may have been charged for count in full. A question that got no answer in time counts for the site, but not for the visitor.
+- `AI_MODEL`: the model for fantasy answers and reports, `openai/gpt-4o-mini` unless you set another from the gateway's list. It has to support tools. The log names the tokens each reply used.
 - `AI_EMBEDDING_MODEL`: leave it alone once reports are saved. Search compares vectors, and those of two models can't be compared. After a change, run `python seed_index.py` and write the other reports again.
 
 Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs.

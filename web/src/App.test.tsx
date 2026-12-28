@@ -211,10 +211,12 @@ it("opens on Home, and sends older links to Receivers there, without another ste
 });
 
 it("takes a question from Home to Blitz", async () => {
+  // jsdom has no way to open a dialog.
+  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.close = () => {};
   open("/");
   await userEvent.type(screen.getByRole("textbox", { name: "Ask Blitz a question" }), "Who won?{Enter}");
   expect(address()).toBe("/blitz");
-  expect(await screen.findByText("Who won?", { selector: "section *" })).toBeTruthy();
+  expect(screen.getByTitle("Chat with Blitz")).toBeTruthy();
 });
 
 it("names the players of the page in the browser's title", async () => {

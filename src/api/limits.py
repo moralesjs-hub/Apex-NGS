@@ -10,14 +10,11 @@ import ipaddress
 import logging
 import os
 import threading
-import time
-from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 from urllib.parse import urlsplit
 
-import httpx
 from fastapi import HTTPException, Request
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects import postgresql, sqlite
@@ -30,24 +27,19 @@ from src.db.session import DATABASE_URL
 
 logger = logging.getLogger(__name__)
 
-Kind = Literal["question", "report", "chat"]
+Kind = Literal["question", "report", "lookup"]
+# A lookup comes from the Blitz site, whose server is the visitor here and asks for everyone there.
 PER_VISITOR = {
-    "question": ("AI_QUESTIONS_PER_VISITOR", 15), "report": ("AI_REPORTS_PER_VISITOR", 20), "chat": ("AI_CHATS_PER_VISITOR", 40),
+    "question": ("AI_QUESTIONS_PER_VISITOR", 15), "report": ("AI_REPORTS_PER_VISITOR", 20), "lookup": ("AI_LOOKUPS_PER_VISITOR", 100),
 }
 SITE_LIMIT = ("AI_REQUESTS_PER_DAY", 300)
 SAVED_PICKS_PER_VISITOR = 200
 
 # How many requests may wait for the AI at the same time in one process. A question or a report holds a worker thread, and
-# the site has 40 for everything. A chat with Blitz holds none.
+# the site has 40 for everything.
 AT_ONCE = {
-    "question": threading.BoundedSemaphore(8), "report": threading.BoundedSemaphore(4), "chat": threading.BoundedSemaphore(20),
+    "question": threading.BoundedSemaphore(8), "report": threading.BoundedSemaphore(4), "lookup": threading.BoundedSemaphore(8),
 }
-# How many of those chats one visitor may have at the same time, and who has them now.
-CHATS_AT_ONCE = 3
-_chatting: Counter = Counter()
-_chatting_lock = threading.Lock()
-# How many messages to Blitz one visitor may send in a minute.
-BURST, WINDOW = 15, 60
 BUSY = "The AI is busy with other visitors right now. This wasn't counted, so try again in a minute."
 
 LOCAL_NETWORKS = [ipaddress.ip_network(network) for network in (
@@ -57,7 +49,7 @@ LOCAL_NETWORKS = [ipaddress.ip_network(network) for network in (
 # The row that counts the whole site. Real visitors are 64 hex characters, so they can't collide with it. The site's
 # count of one kind sits beside it, under that kind.
 SITE = {"kind": "all", "visitor": "site"}
-WHAT = {"question": "AI questions", "report": "AI reports and searches", "chat": "messages to Blitz"}
+WHAT = {"question": "AI questions", "report": "AI reports and searches", "lookup": "searches by Blitz"}
 
 USAGE = AiUsage.__table__
 INSERTS = {"postgresql": postgresql.insert, "sqlite": sqlite.insert}
@@ -226,27 +218,6 @@ def slot(kind: Kind):
         AT_ONCE[kind].release()
 
 
-@contextmanager
-def chat_slot(request: Request):
-    """A place for a chat with Blitz. Raises 429 when this visitor already has CHATS_AT_ONCE of them."""
-    visitor = client_address(request)
-    with _chatting_lock:
-        if _chatting[visitor] >= CHATS_AT_ONCE:
-            raise HTTPException(
-                status_code=429, detail="Blitz is still answering your other messages. Wait until one is finished.",
-                headers={"Retry-After": "10"},
-            )
-        _chatting[visitor] += 1
-    try:
-        with slot("chat"):
-            yield
-    finally:
-        with _chatting_lock:
-            _chatting[visitor] -= 1
-            if not _chatting[visitor]:
-                del _chatting[visitor]  # nobody's address stays
-
-
 def _salt() -> str:
     # Every worker must use the same salt, and this repository is public, so there is no built-in value.
     return os.getenv("VISITOR_SALT", "").strip() or hmac.new(
@@ -350,49 +321,6 @@ def spend(db: Session, request: Request, kind: Kind, amount: int = 1) -> int:
         )
     request.state.ai_spent = (day, kind, visitor, amount)
     return min(most - mine, max(0, share - same_kind), site_most - everyone)
-
-
-def _count_at_upstash(visitor: str, window: int) -> Optional[int]:
-    """How many this makes in the window, or None if Upstash isn't set up or doesn't answer."""
-    url, token = (os.getenv(f"UPSTASH_REDIS_REST_{name}", "").strip() for name in ("URL", "TOKEN"))
-    if not url or not token:
-        return None
-    key = f"blitz:burst:{visitor}:{window}"
-    try:
-        response = httpx.post(
-            f"{url.rstrip('/')}/pipeline", headers={"Authorization": f"Bearer {token}"}, timeout=1.5,
-            json=[["INCR", key], ["EXPIRE", key, WINDOW]],
-        )
-        response.raise_for_status()
-        return int(response.json()[0]["result"])
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, IndexError, TypeError) as error:
-        logger.warning("Upstash failed (%s), so the database counts", type(error).__name__)
-        return None
-
-
-def not_too_fast(db: Session, request: Request) -> None:
-    """Counts one message to Blitz. Raises 429 when this visitor sent too many within the minute."""
-    now, day = int(time.time()), _today()
-    window, visitor = now // WINDOW, _visitor(request, day)
-    count = _count_at_upstash(visitor, window)
-
-    def take():
-        # The minute is part of the kind, so each one starts from zero. Old ones go with the day's other rows.
-        taken = _take(db, day, f"burst{window % 1440}", visitor, BURST)
-        db.commit()
-        return taken
-
-    if (_with_table(db, take) is None) if count is None else (count > BURST):
-        raise HTTPException(
-            status_code=429, detail="That's a lot of messages at once. Wait a moment and try again.",
-            headers={"Retry-After": str(WINDOW - now % WINDOW)},
-        )
-
-
-def until_midnight() -> int:
-    """Seconds until the daily limits start again."""
-    now = datetime.now(timezone.utc)
-    return 86_400 - (now.hour * 3600 + now.minute * 60 + now.second)
 
 
 def refund(db: Session, request: Request, site: bool = True) -> None:

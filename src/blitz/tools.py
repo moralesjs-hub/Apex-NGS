@@ -1,8 +1,8 @@
-"""What Blitz can look up: live sports at ESPN, and this site's own figures, scouting reports and fantasy projections.
+"""What Blitz can look up here: this site's own figures, scouting reports and fantasy projections.
 
-The model chooses the tools and their arguments, which are checked against the declarations before they are used.
+Blitz is a site of its own, where a model chooses the lookups and their arguments. They are checked against the declarations
+before they are used. src/lib/apex.ts in the Blitz repository describes them to the model, so a change here may need one there.
 """
-import json
 import logging
 import statistics
 from datetime import datetime, timezone
@@ -21,7 +21,6 @@ from src.analytics.metrics import (
     find_position_stats,
 )
 from src.analytics.reports import find_reports, report_to_show
-from src.blitz import espn
 from src.db.models import NGSRecipientMetric
 from src.db.session import SessionLocal
 from src.fantasy import lookups, picks
@@ -36,41 +35,7 @@ MOST_LISTED = 10
 REPORTS_SHOWN = 3
 REPORT_LENGTH = 1500  # characters of each
 
-_LEAGUE = {"type": "string", "enum": list(espn.LEAGUES), "description": "The league. soccer is the English Premier League."}
-_TEAM = {"type": "string", "description": "Team name, nickname or abbreviation, such as Chiefs, Lakers or KC."}
 _SEASON = {"type": "integer", "description": "Season, such as 2025. Leave out for the latest one."}
-
-ESPN = {
-    "get_live_scores": "Live scores, today's games, or the games of a date, with status, TV and gameId.",
-    "get_game_summary": "One game in detail: score, records, venue and the leading players. Needs a gameId from "
-                        "get_live_scores or get_team_schedule.",
-    "get_sports_news": "The latest headlines, trades and breaking news of a league.",
-    "get_standings": "Current standings, records and streaks of a league. For division leaders and the playoff picture.",
-    "get_team_info": "One team's record, place in the standings, next game and news.",
-    "compare_teams": "Two teams of the same league side by side: records, standings, next games and news. Use it alone, "
-                     "without get_team_info for the same teams.",
-    "get_team_schedule": "A team's latest results and next games.",
-    "get_team_roster": "A team's players with position and jersey number.",
-    "get_injuries": "The current injury report of a league. Give a team when the question is about one.",
-    "search_players": "Find an athlete in any sport by name: his or her league and team.",
-    "get_rankings": "The current Top 25 of college football (ncaaf) or men's college basketball (ncaab).",
-}
-_ONE_TEAM = ({"league": _LEAGUE, "team": _TEAM}, ["league", "team"])
-_ONE_LEAGUE = ({"league": _LEAGUE}, ["league"])
-_ESPN_TAKES = {
-    "get_live_scores": ({"league": _LEAGUE, "date": {
-        "type": "string", "description": "YYYYMMDD, such as 20261227. Leave out for the current games."}}, ["league"]),
-    "get_game_summary": ({"league": _LEAGUE, "gameId": {"type": "string", "description": "Digits."}}, ["league", "gameId"]),
-    "get_sports_news": _ONE_LEAGUE,
-    "get_standings": _ONE_LEAGUE,
-    "get_team_info": _ONE_TEAM,
-    "compare_teams": ({"league": _LEAGUE, "teamA": _TEAM, "teamB": _TEAM}, ["league", "teamA", "teamB"]),
-    "get_team_schedule": _ONE_TEAM,
-    "get_team_roster": _ONE_TEAM,
-    "get_injuries": ({"league": _LEAGUE, "team": _TEAM}, ["league"]),
-    "search_players": ({"query": {"type": "string", "description": "The player's name."}}, ["query"]),
-    "get_rankings": ({"league": {"type": "string", "enum": ["ncaaf", "ncaab"]}}, ["league"]),
-}
 
 # What the figures are called here, for the model to explain. The first of each group is what its leaders are listed by.
 RECEIVING = {
@@ -113,7 +78,6 @@ LEFT_OUT = {"player_id", "player_name", "team", "season", "week", "position", "n
             "route_separation_index", "cushion_delta", "pressure_risk_index"}
 
 DECLARATIONS: List[dict] = [
-    *(_declare(name, text, *_ESPN_TAKES[name]) for name, text in ESPN.items()),
     _declare(
         "query_ngs_metrics",
         "This site's own NFL figures for one regular season, with Next Gen Stats tracking: separation, cushion, time to "
@@ -251,23 +215,20 @@ def get_fantasy_outlook(db, scoring: str, players: List[str], week: Optional[int
     return {"source": "This site's own projections", **_for_model(lookups.run(db, "compare_players", args, ctx))}
 
 
-def run(name: str, arguments: str, scoring: str) -> dict:
-    """One lookup. Raises LookupFailed, whose text is safe for the model and says nothing about what broke."""
+def check(name: str, arguments: dict) -> dict:
+    """The arguments as declared. Raises LookupFailed, whose text is safe for the model."""
     if name not in BY_NAME:
         raise LookupFailed("There is no such lookup.")
+    return _check(BY_NAME[name], arguments)
+
+
+def run(name: str, arguments: dict, scoring: str) -> dict:
+    """One lookup with checked arguments. Raises LookupFailed, which says nothing about what broke."""
     try:
-        given = json.loads(arguments or "{}")
-    except ValueError:
-        raise LookupFailed("The arguments must be a JSON object.") from None
-    args = _check(BY_NAME[name], given)
-    try:
-        if name in ESPN:
-            return getattr(espn, name)(espn.download, **args)
-        # A session of its own: the request's is closed before the answer is streamed.
         with SessionLocal() as db:
             if name == "get_fantasy_outlook":
-                return get_fantasy_outlook(db, scoring, **args)
-            return {"query_ngs_metrics": query_ngs_metrics, "search_scouting_reports": search_scouting_reports}[name](db, **args)
+                return get_fantasy_outlook(db, scoring, **arguments)
+            return {"query_ngs_metrics": query_ngs_metrics, "search_scouting_reports": search_scouting_reports}[name](db, **arguments)
     except LookupFailed:
         raise
     except Exception:

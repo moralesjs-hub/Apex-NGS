@@ -1,149 +1,151 @@
-import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import { Zap } from "lucide-react";
-import { Message as Notice } from "../ui/Message";
-import { ask, ChatError, type Message, type Picture, withEvent } from "./chat";
-import { type Chat, loadChats, loadPreferences, type Saved, saveChats, savePreferences, withChat } from "./history";
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Maximize2, X, Zap } from "lucide-react";
+import { Link, useNavigate } from "react-router";
+import { Message } from "../ui/Message";
 import { loadPlace, moved, type Place, placeAt, savePlace, snapped } from "./place";
-import { BlitzContext, type Failure, useBlitz, useKeyboard } from "./state";
+import { BlitzContext, useBlitz, useKeyboard } from "./state";
 import css from "./Blitz.module.css";
 
-/** The chat itself is its own download, because most visits never open it. */
-const Popup = lazy((): Promise<{ default: ComponentType }> =>
-  import("./Popup").then(
-    ({ Popup }) => ({ default: Popup }),
-    () => ({ default: () => <div className={css.waiting}><Notice title="Blitz didn't load" onRetry={() => window.location.reload()} /></div> }),
-  ),
-);
+/** Blitz is a site of its own, https://github.com/moralesjs-hub/sports-llm-web, shown here in a frame. src/api/headers.py allows it. */
+export const BLITZ_URL = ((import.meta.env.VITE_BLITZ_URL as string | undefined) || "https://sports-llm-web.vercel.app").replace(/\/+$/, "");
+const ORIGIN = new URL(BLITZ_URL).origin;
+/** How long Blitz may take to say that it is there, in ms. */
+const PATIENCE = 15_000;
+const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
 
-const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const PHONE = "(max-width: 760px)";
+const watchPhone = (changed: () => void) => {
+  const query = window.matchMedia?.(PHONE);
+  query?.addEventListener("change", changed);
+  return () => query?.removeEventListener("change", changed);
+};
 
 interface Props { off: boolean; page: string; children: ReactNode }
 
-/** Holds the one conversation, so an answer goes on while the visitor moves between pages. */
+/** Keeps the one frame, so the chat goes on while the visitor moves between pages. A game takes it away, and with it an answer that is on its way. */
 export function BlitzProvider({ off, page, children }: Props) {
-  const [chatId, setChatId] = useState(newId);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const [draft, setDraft] = useState("");
-  const [pictures, setPictures] = useState<Picture[]>([]);
-  const [chats, setChats] = useState(() => loadChats());
-  const [saved, setSaved] = useState<Saved>("all");
-  const [preferences, setPreferences] = useState(loadPreferences);
+  const full = page === "/blitz";
   const [open, setOpen] = useState(false);
-  /** The request that is running. Whatever else still arrives is ignored. */
-  const running = useRef<AbortController | null>(null);
-  /** The messages as of now, for the code that runs between two renders. */
-  const latest = useRef(messages);
-  /** The same for the chats, which an answer saves long after it was asked for. */
-  const held = useRef({ chats, saved });
-  held.current = { chats, saved };
-  const field = useRef<HTMLTextAreaElement>(null);
+  /** Whether the frame is there. It loads on first use and then stays, hidden while the popup is closed. */
+  const [wanted, setWanted] = useState(false);
+  const [place, setPlace] = useState(loadPlace);
+  const question = useRef<string | null>(null);
+  const navigate = useNavigate();
 
   // The full page is the chat, and a game has none.
-  if (open && (off || page === "/blitz")) setOpen(false);
+  if (open && (off || full)) setOpen(false);
+  if (wanted ? off : !off && (open || full)) setWanted(!wanted);
 
-  function show(next: Message[]) {
-    latest.current = next;
-    setMessages(next);
-  }
-
-  /** Another tab may have saved or deleted chats since this page loaded. What couldn't be saved is only here. */
-  const stored = () => (held.current.saved === "none" ? held.current.chats : loadChats(held.current.chats));
-
-  function store(next: Chat[]) {
-    const kept = saveChats(next);
-    const none = kept.length === 0 && next.length > 0;
-    setChats(none ? next : kept);
-    // Once old chats were dropped, that stays on screen until some are deleted.
-    setSaved((now) => (none ? "none" : kept.length < next.length || now === "newest" ? "newest" : "all"));
-  }
-
-  const save = (id: string) => store(withChat(stored(), id, latest.current));
-
-  function finish(id: string) {
-    running.current = null;
-    setBusy(false);
-    save(id);
-  }
-
-  async function answer(asked: Message[]) {
-    const control = new AbortController();
-    running.current = control;
-    setBusy(true);
-    setFailure(null);
-    let reply: Message = { role: "assistant", content: "" };
-    show([...asked, reply]);
-    save(chatId);
-    try {
-      for await (const event of ask(asked, preferences, page, control.signal)) {
-        if (running.current !== control) return;
-        if (event.type === "error") throw new ChatError(event.message);
-        reply = withEvent(reply, event);
-        show([...asked, reply]);
-      }
-      if (!reply.content.trim()) throw new ChatError("Blitz had no answer to that. Try again.");
-    } catch (error) {
-      if (running.current !== control) return;
-      const { message, waitSeconds } = error instanceof ChatError ? error : new ChatError("Blitz had a problem. Try again.");
-      setFailure({ text: message, after: waitSeconds && Date.now() + waitSeconds * 1000 });
-      show([...asked, { ...reply, unfinished: true }]);
-    }
-    if (running.current === control) finish(chatId);
-  }
-
-  function stop() {
-    if (!running.current) return;
-    running.current.abort();
-    show(latest.current.map((message, i, all) => (i === all.length - 1 ? { ...message, unfinished: true } : message)));
-    finish(chatId);
-  }
-
-  function send(text: string, images: Picture[]) {
-    if (off || running.current || (!text.trim() && images.length === 0)) return;
-    void answer([...latest.current, { role: "user", content: text.trim(), ...(images.length ? { images } : {}) }]);
-  }
-
-  function retry() {
-    if (off || running.current) return;
-    const asked = latest.current.slice(0, latest.current.findLastIndex((message) => message.role === "user") + 1);
-    if (asked.length > 0) void answer(asked);
-  }
-
-  function change(id: string, next: Message[]) {
-    stop();
-    setChatId(id);
-    show(next);
-    setFailure(null);
-    setPictures([]);
-  }
-
-  function forget(id?: string) {
-    if (!id || id === chatId) change(newId(), []);
-    setSaved("all");
-    store(id ? stored().filter((chat) => chat.id !== id) : []);
-  }
-
-  // A game stops an answer that is on its way, and so does leaving the site.
-  const halt = useRef(stop);
-  halt.current = stop;
+  // Until December 2026 Blitz was part of this site and kept its chats here. Nothing can show or delete them any more.
   useEffect(() => {
-    if (off) halt.current();
-  }, [off]);
-  useEffect(() => () => running.current?.abort(), []);
+    try {
+      for (const key of ["apex-ngs.blitz-chats", "apex-ngs.blitz-preferences"]) window.localStorage.removeItem(key);
+    } catch {
+      // This browser keeps nothing.
+    }
+  }, []);
+
+  function ask(text: string) {
+    question.current = text.trim() || null;
+    void navigate("/blitz");
+  }
 
   return (
-    <BlitzContext
-      value={{
-        off, chatId, messages, busy, failure, send, retry, stop, draft, setDraft, pictures, setPictures, field, chats, saved, forget, preferences, open, setOpen,
-        startNew: () => change(newId(), []),
-        openChat: (chat: Chat) => change(chat.id, chat.messages),
-        setPreferences: (next) => { setPreferences(next); savePreferences(next); },
-      }}
-    >
+    <BlitzContext value={{ off, open, setOpen, place, setPlace, ask }}>
       {children}
+      {wanted && <Frame full={full} question={question} />}
     </BlitzContext>
+  );
+}
+
+/** The Blitz site: beside the page on a computer, a sheet over it on a phone, or the whole page at /blitz. It is one element for all, because a frame that moves in the page starts over. */
+function Frame({ full, question }: { full: boolean; question: RefObject<string | null> }) {
+  const { open, setOpen, place } = useBlitz();
+  const phone = useSyncExternalStore(watchPhone, () => window.matchMedia?.(PHONE).matches ?? false);
+  const keyboard = useKeyboard();
+  const [state, setState] = useState<"loading" | "ready" | "late">("loading");
+  const [attempt, setAttempt] = useState(0);
+  const box = useRef<HTMLDialogElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const shown = full || open;
+
+  useLayoutEffect(() => {
+    const dialog = box.current!;
+    if (!shown) return;
+    if (phone && !full) dialog.showModal();
+    else dialog.show();
+    return () => dialog.close();
+  }, [shown, full, phone]);
+
+  // Typing and Escape then go to Blitz. On a phone, that doesn't bring up the keyboard.
+  useEffect(() => {
+    if (state === "ready" && shown) frame.current?.focus();
+  }, [state, shown, full]);
+
+  useEffect(() => {
+    if (state !== "loading") return;
+    const timer = setTimeout(() => setState("late"), PATIENCE);
+    return () => clearTimeout(timer);
+  }, [state, attempt]);
+
+  useEffect(() => {
+    const listen = (event: MessageEvent) => {
+      if (event.origin !== ORIGIN || event.source !== frame.current?.contentWindow) return;
+      const type = (event.data as { type?: unknown } | null)?.type;
+      if (type === "blitz:ready") setState("ready");
+      if (type === "blitz:close") {
+        // React gives the focus back to the frame while it hides it, and that would arrive after the button has it.
+        frame.current?.blur();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, [setOpen]);
+
+  // The question from Home, once Blitz can hear it.
+  useEffect(() => {
+    if (state !== "ready" || !full || !question.current) return;
+    frame.current?.contentWindow?.postMessage({ type: "blitz:ask", text: question.current }, ORIGIN);
+    question.current = null;
+  }, [state, full, question]);
+
+  return (
+    <dialog
+      ref={box}
+      className={css.frame}
+      data-full={full || undefined}
+      role={full ? "region" : undefined}
+      aria-label="Blitz"
+      style={{ "--x": place.x, "--y": place.y, "--top": `${keyboard.top}px`, "--keyboard": `${keyboard.height}px` } as CSSProperties}
+      onKeyDown={(event) => { if (event.key === "Escape" && !full) { event.preventDefault(); setOpen(false); } }}
+      // A phone's back gesture. Closing to open again in the other way also gets here, and then it is open.
+      onClose={() => { if (!box.current?.open) setOpen(false); }}
+    >
+      {!full && (
+        <div className={css.bar}>
+          <Link to="/blitz" className={css.icon} aria-label="Open full page" title="Open full page"><Maximize2 {...ICON} /></Link>
+          <button type="button" className={css.icon} aria-label="Close Blitz" title="Close" onClick={() => setOpen(false)}><X {...ICON} /></button>
+        </div>
+      )}
+      <div className={css.site}>
+        {state === "loading" && <Message title="Opening Blitz" busy />}
+        {state === "late" && (
+          <Message title="Blitz didn't load" onRetry={() => { setState("loading"); setAttempt(attempt + 1); }}>
+            Try again, or <a href={BLITZ_URL} target="_blank" rel="noopener noreferrer">open Blitz in a new tab</a>.
+          </Message>
+        )}
+        <iframe
+          key={attempt}
+          ref={frame}
+          src={BLITZ_URL}
+          title="Chat with Blitz"
+          data-ready={state === "ready" || undefined}
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+          allow="clipboard-write"
+        />
+      </div>
+    </dialog>
   );
 }
 
@@ -152,9 +154,8 @@ const SLIP = 6;
 
 /** The button that opens the popup. It can be dragged, or moved with the arrow keys, and stays at the side it was let go at. */
 export function BlitzLauncher() {
-  const { off, busy, open, setOpen } = useBlitz();
+  const { off, open, setOpen, place, setPlace } = useBlitz();
   const keyboard = useKeyboard();
-  const [place, setPlace] = useState(loadPlace);
   const [dragging, setDragging] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -213,35 +214,27 @@ export function BlitzLauncher() {
 
   if (off) return null;
   return (
-    <>
-      <div ref={area} className={css.area} style={{ "--x": place.x, "--y": place.y } as CSSProperties}>
-        <button
-          ref={button}
-          type="button"
-          className={css.launcher}
-          // Out of the way of the field that someone is typing in.
-          hidden={open || keyboard.height > 0}
-          data-dragging={dragging || undefined}
-          aria-haspopup="dialog"
-          aria-describedby="blitz-move"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerEnd}
-          onPointerCancel={onPointerEnd}
-          onKeyDown={onKeyDown}
-          onClick={() => { if (!press.current?.to) setOpen(true); }}
-        >
-          <Zap size={20} strokeWidth={1.75} aria-hidden="true" />
-          <span>Ask Blitz</span>
-          {busy && <span className="sr-only">, answering</span>}
-        </button>
-        <span id="blitz-move" hidden>Drag it, or use the arrow keys, to move it.</span>
-      </div>
-      {open && (
-        <div style={{ "--x": place.x, "--y": place.y, "--top": `${keyboard.top}px`, "--keyboard": `${keyboard.height}px` } as CSSProperties}>
-          <Suspense fallback={<div className={css.waiting}><Notice title="Opening Blitz" busy /></div>}><Popup /></Suspense>
-        </div>
-      )}
-    </>
+    <div ref={area} className={css.area} style={{ "--x": place.x, "--y": place.y } as CSSProperties}>
+      <button
+        ref={button}
+        type="button"
+        className={css.launcher}
+        // Out of the way of the field that someone is typing in.
+        hidden={open || keyboard.height > 0}
+        data-dragging={dragging || undefined}
+        aria-haspopup="dialog"
+        aria-describedby="blitz-move"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        onKeyDown={onKeyDown}
+        onClick={() => { if (!press.current?.to) setOpen(true); }}
+      >
+        <Zap size={20} strokeWidth={1.75} aria-hidden="true" />
+        <span>Ask Blitz</span>
+      </button>
+      <span id="blitz-move" hidden>Drag it, or use the arrow keys, to move it.</span>
+    </div>
   );
 }
