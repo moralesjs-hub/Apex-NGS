@@ -102,4 +102,4 @@ export function save({ saved, rounds }: State) {
 
 /** To send to others. It says how well it went, but not how the plays ended. */
 export const shareText = (round: number, right: boolean[], computer: number) =>
-  `Caught or picked? Round ${round}\n${right.map((is) => (is ? "🏈" : "❌")).join("")} ${right.filter(Boolean).length} of ${PLAYS}, the computer got ${computer}\n${window.location.origin}/simulator?round=${round}`;
+  `Caught or picked? Round ${round}\n${right.map((is, i) => (is ? (i ? "right" : "Right") : i ? "wrong" : "Wrong")).join(", ")}. ${right.filter(Boolean).length} of ${PLAYS}, the computer got ${computer}\n${window.location.origin}/simulator?round=${round}`;

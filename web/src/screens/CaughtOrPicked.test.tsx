@@ -145,7 +145,7 @@ describe("a round", () => {
       say(said);
       land();
       expect(told()).toContain(real === "picked" ? `Picked by ${interceptor(play)}` : `Caught by ${target(play)}, `);
-      expect(told()).toMatch(right[i] ? /\. You were right, the computer was (right|wrong)\. ✓ You/ : /\. You were wrong, the computer was (right|wrong)\. ✗ You/);
+      expect(told()).toMatch(right[i] ? /\. You were right, the computer was (right|wrong)\. You Computer/ : /\. You were wrong, the computer was (right|wrong)\. You Computer/);
       expect(told()).toContain(`${play.season}, ${gameText(play)}. ${winningText(play)}.`);
       const harder = harderThan(play.setup, play.situation);
       expect(told()!.includes(`Harder than ${harder} of 100 catches.`)).toBe(real === "caught" && harder >= 75);
@@ -169,7 +169,7 @@ describe("a round", () => {
     expect(list.map((a) => a.getAttribute("href"))).toEqual(plays.map(({ id }) => `/simulator?play=${id}`));
     for (const [i, play] of plays.entries()) {
       const ended = ending(play) === "picked" ? `Picked by ${surname(interceptor(play))}` : `Caught, ${play.result.yards} yd`;
-      expect(list[i]!.textContent).toBe(`${right[i] ? "✓Right:" : "✗Wrong:"}${surname(passer(play))} to ${surname(target(play))}${ended}`);
+      expect(list[i]!.textContent).toBe(`${right[i] ? "Right:" : "Wrong:"}${surname(passer(play))} to ${surname(target(play))}${ended}`);
     }
     expect(screen.getByText("The computer goes by the throw and doesn't know how it ended. Half of the passes here are picked, in real games about 1 in 44.")).toBeTruthy();
     // The next one has to open at once.
@@ -199,7 +199,8 @@ describe("a round", () => {
         const said = right[i] ? ending(play) : other(ending(play));
         say(said);
         land();
-        expect(told()).toContain(`You were ${right[i] ? "right" : "wrong"}, the computer was ${i < 3 ? "right" : "wrong"}. ${right[i] ? "✓" : "✗"} You ${i < 3 ? "✓" : "✗"} Computer`);
+        expect(told()).toContain(`You were ${right[i] ? "right" : "wrong"}, the computer was ${i < 3 ? "right" : "wrong"}. You Computer`);
+        expect([...document.querySelectorAll(".mark")].map((mark) => mark.classList.contains("lucide-check"))).toEqual([right[i], i < 3]);
         pass(REST);
         press(goOn()!);
         pass(REST);
@@ -756,7 +757,7 @@ describe("the score to share", () => {
     await until(() => screen.queryByRole("button", { name: "Copied" }));
     expect(told()).toBe("Copied");
     const theirs = (await playsIn(3)).filter((play) => computerSays(play) === ending(play)).length;
-    expect(writeText.mock.calls).toEqual([[`Caught or picked? Round 3\n🏈🏈❌🏈🏈 4 of 5, the computer got ${theirs}\n${window.location.origin}/simulator?round=3`]]);
+    expect(writeText.mock.calls).toEqual([[`Caught or picked? Round 3\nRight, right, wrong, right, right. 4 of 5, the computer got ${theirs}\n${window.location.origin}/simulator?round=3`]]);
   });
 
   it("says so when the browser doesn't copy", async () => {
