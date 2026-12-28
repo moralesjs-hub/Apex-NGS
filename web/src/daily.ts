@@ -7,8 +7,8 @@ export const listFor = (turn: number): ListKey => TURNS[(((turn - 1) % TURNS.len
 
 /** How many of the box score's best a question picks its names from, so that people know them. */
 const KNOWN = 14;
-/** The share of the list that has to be between the two, so that the answer is clear. */
-const CLEAR = 0.4;
+/** The share of the list that has to be between the two, so that the answer is clear. The next one is for a list where nobody is that far apart. */
+const CLEAR = [0.4, 0.2];
 
 /** Always the same number for the same turn, and no pattern from one turn to the next. */
 function mixed(turn: number, salt: number): number {
@@ -24,17 +24,17 @@ function mixed(turn: number, salt: number): number {
 export function questionFor<T>(lens: Lens<T>, rows: T[], turn: number): { pair: [T, T]; right: T } | null {
   const readings = readAll(lens, rows);
   const best = [...readings].sort(([, a], [, b]) => b.known.at - a.known.at).slice(0, KNOWN);
-  const fitting = (trap: boolean) =>
+  const fitting = (trap: boolean, clear: number) =>
     best.flatMap(([top, a], i) =>
       best.slice(i + 1).flatMap(([other, b]) => {
         if (a.known.at <= b.known.at) return [];
         const lead = trap ? b.missed.at - a.missed.at : a.missed.at - b.missed.at;
-        return lead >= CLEAR ? [{ top, other }] : [];
+        return lead >= clear ? [{ top, other }] : [];
       }));
   const trap = mixed(turn, 1) % 3 !== 0;
-  const wanted = fitting(trap);
-  const [pairs, trapped] = wanted.length > 0 ? [wanted, trap] : [fitting(!trap), !trap];
-  if (pairs.length === 0) return null;
+  const found = CLEAR.flatMap((clear) => [trap, !trap].map((trapped) => ({ trapped, pairs: fitting(trapped, clear) }))).find((f) => f.pairs.length > 0);
+  if (!found) return null;
+  const { pairs, trapped } = found;
   const { top, other } = pairs[mixed(turn, 2) % pairs.length]!;
   return { pair: mixed(turn, 3) % 2 ? [top, other] : [other, top], right: trapped ? other : top };
 }

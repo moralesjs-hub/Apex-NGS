@@ -126,7 +126,7 @@ function Frame({ full, question, onSent }: { full: boolean; question: string | n
         </div>
       )}
       <div className={css.site}>
-        {state === "loading" && <Message title="Opening Blitz" busy />}
+        {state === "loading" && <Message title="Opening Blitz" busy>Your sports chat. Ask it about any player, team or fantasy pick.</Message>}
         {state === "late" && (
           <Message title="Blitz didn't load" onRetry={() => { setState("loading"); setAttempt(attempt + 1); }}>
             Try again, or <a href={BLITZ_URL} target="_blank" rel="noopener noreferrer">open Blitz in a new tab</a>.

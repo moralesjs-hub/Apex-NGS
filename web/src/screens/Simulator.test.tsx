@@ -11,7 +11,7 @@ import { simulate } from "../simulator/motion";
 import { PLAY } from "../simulator/testing";
 import { type Coverage, COVERAGES, type Layers, type Play, ROUTES, SIDES, spaceText, type ThrowSetup, type Zone } from "../simulator/types";
 import { COVERAGE_HINTS, gameText, oddsText, ROUTE_HINTS, winningText } from "../simulator/words";
-import { changedSetup, depthsOf, fromParams, opening, resultText, sameMoment, Simulator } from "./Simulator";
+import { changedSetup, depthsOf, fromParams, opening, percentWithArticle, resultText, sameMoment, Simulator } from "./Simulator";
 
 /** While `fails`, the plays don't load. While `breaks` names a play, it can't be simulated. */
 const trouble = vi.hoisted(() => ({ fails: false, breaks: "" }));
@@ -677,7 +677,7 @@ it("says how a play ended", () => {
   expect(ended({ ...stolen, interceptor: 4, returned: true })).toBe("intercepted by Jevon Holland, returned for a touchdown");
 });
 
-const missedOf = (play: Play) => `The box score leaves out that this pass had a ${percent(play)}% chance of being caught. ${winningText(play)}.`;
+const missedOf = (play: Play) => `The box score leaves out that this pass had ${percentWithArticle(percent(play))} chance of being caught. ${winningText(play)}.`;
 
 it("tells the moment, who intercepted the ball and what it was worth, but only what became of the throw in the list", async () => {
   const play = PLAYS.find((p) => p.result.returned)!;

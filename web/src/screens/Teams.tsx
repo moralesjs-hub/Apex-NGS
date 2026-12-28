@@ -121,8 +121,7 @@ function Loaded({ teams, stale }: { teams: TeamStats[]; stale: boolean }) {
     const far = top < 0 || top > window.innerHeight * 0.7;
     set({ team: id }, { push: far || id !== current.team });
     if (far) {
-      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      panel.current?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
+      panel.current?.scrollIntoView({ block: "start" });
     }
   }
 

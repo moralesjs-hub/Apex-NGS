@@ -21,22 +21,24 @@ export interface Lens<T> {
   better: string;
   worse: string;
   same: string;
+  /** What the ends of the line are called where the lowest isn't the worst. */
+  ends?: [string, string];
 }
 
 export type Verdict = "better" | "worse" | "same";
 
 /** Where someone is on both. `at` is the share of the others that he beats, from 0 to 1. */
 export interface Reading {
-  known: { at: number; rank: number };
-  missed: { at: number; rank: number };
+  known: { at: number; rank: number; tied: boolean };
+  missed: { at: number; rank: number; tied: boolean };
   of: number;
   /** How much better the missed side is. Below 0, it is worse. */
   gap: number;
   verdict: Verdict;
 }
 
-/** The two disagree when they are a third of the list apart. */
-export const APART = 1 / 3;
+/** The two disagree when they are a fifth of the list apart, which is also far enough to see on the line. */
+export const APART = 1 / 5;
 /** With fewer, a place in the list says little. */
 const FEWEST = 3;
 
@@ -48,7 +50,7 @@ function placer<T>(rows: T[], { value, less }: Side<T>) {
     // Those who are level count half, and he is one of them.
     const level = all.filter((other) => other === mine).length - 1;
     const below = all.length - above - level - 1;
-    return { rank: above + 1, at: (below + level / 2) / Math.max(1, all.length - 1) };
+    return { rank: above + 1, at: (below + level / 2) / Math.max(1, all.length - 1), tied: level > 0 };
   };
 }
 
@@ -74,7 +76,7 @@ export function misses<T>(readings: Map<T, Reading>, verdict: "better" | "worse"
 /** "0.4 more yards per run than the blocking gave". */
 const than = (value: number, unit: string, others: string) => {
   const size = Math.abs(value).toFixed(1);
-  return Number(size) === 0 ? `The same as ${others}` : `${size} ${value > 0 ? "more" : "fewer"} ${unit} than ${others}`;
+  return Number(size) === 0 ? `As many ${unit} as ${others}` : `${size} ${value > 0 ? "more" : "fewer"} ${unit} than ${others}`;
 };
 const count = (value: number, one: string, many = `${one}s`) => `${value.toLocaleString("en-US")} ${value === 1 ? one : many}`;
 
@@ -170,6 +172,7 @@ export const LENSES: Record<ListKey, Lens<Row>> = {
     better: "Has harder kicks than the accuracy shows",
     worse: "Has easier kicks than the accuracy shows",
     same: "The accuracy has it about right",
+    ends: ["Lowest", "Highest"],
   },
   p: {
     known: { value: (r) => r.punt_average!, say: (r) => `${r.punt_average!.toFixed(1)} yards a punt` },

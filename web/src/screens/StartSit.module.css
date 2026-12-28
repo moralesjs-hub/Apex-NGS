@@ -33,6 +33,7 @@
 
 .pick { display: grid; gap: 22px; }
 .said { scroll-margin-bottom: 24px; }
+.said > button { margin-top: 12px; }
 .verdict { margin-top: 12px; font-size: 18px; font-weight: 560; line-height: 1.35; text-wrap: pretty; }
 .fine { font-size: 13px; }
 .verdict + .fine { margin-top: 3px; }

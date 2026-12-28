@@ -49,7 +49,7 @@ export function TwoDots<T>({ lens, row, reading, tone = "offense", reveal = fals
       {reading && (
         <div className={css.line} aria-hidden="true">
           <Line known={a} missed={b} />
-          <p><span>Worst</span><span>Best of {reading.of}</span></p>
+          <p><span>{lens.ends?.[0] ?? "Worst"}</span><span>{lens.ends?.[1] ?? "Best"} of {reading.of}{lens.enough && " regulars"}</span></p>
         </div>
       )}
       <dl className={css.facts}>
@@ -57,7 +57,7 @@ export function TwoDots<T>({ lens, row, reading, tone = "offense", reveal = fals
           <div key={key}>
             <dt><i data-dot={key} aria-hidden="true" />{label}</dt>
             <dd>{text}</dd>
-            {spot && <dd className={css.rank}>{ordinal(spot.rank)}<span className="sr-only"> of {reading!.of}</span></dd>}
+            {spot && <dd className={css.rank}>{spot.tied && "Tied "}{ordinal(spot.rank)}<span className="sr-only"> of {reading!.of}</span></dd>}
           </div>
         ))}
       </dl>

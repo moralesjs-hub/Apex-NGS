@@ -134,7 +134,7 @@ export function ReportFold({ children }: { children: ReactNode }) {
   const [opened, setOpened] = useState(false);
   return (
     <details onToggle={(e) => { if (e.currentTarget.open) setOpened(true); }}>
-      <summary>Scouting report by Blitz</summary>
+      <summary>Scouting report</summary>
       {opened && children}
     </details>
   );

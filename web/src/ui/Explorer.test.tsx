@@ -271,7 +271,7 @@ test("a season without players says so", async () => {
 test("keeps what is loaded when loading it again in the background fails", async () => {
   await open();
   await panel().findByText(/No single week/);
-  await userEvent.click(panel().getByText("Scouting report by Blitz"));
+  await userEvent.click(panel().getByText("Scouting report"));
   await panel().findByText(/No report has been written/);
   vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
   await act(async () => {

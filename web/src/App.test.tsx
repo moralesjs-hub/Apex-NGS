@@ -124,6 +124,8 @@ it("keeps Blitz out of a game whose address is written with percent codes, and s
     open(address);
     await waitFor(() => expect(document.title).toBe(`${title} | Apex`));
     expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Blitz" }).getAttribute("aria-disabled")).toBe("true");
+    await userEvent.click(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Blitz" }));
+    expect(screen.getByText("Blitz sits out while you play")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Blitz/ })).toBeNull();
     cleanup();
   }

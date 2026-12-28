@@ -179,8 +179,8 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
       const far = top < 0 || top > window.innerHeight * 0.7;
       pick(id, far || id !== currentId);
       if (far) {
-        const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        panelRef.current?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
+        // At once, because a smooth one is cut short when the new player's chart loads.
+        panelRef.current?.scrollIntoView({ block: "start" });
       }
     },
     [pick, currentId],

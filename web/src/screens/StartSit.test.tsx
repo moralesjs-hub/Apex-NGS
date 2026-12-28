@@ -317,6 +317,16 @@ it("puts the points beside what the chances were worth, and says nothing about a
   expect(box.queryByText("Justin Jefferson")).toBeNull();
 });
 
+it("offers the next week when everyone chosen has already played", async () => {
+  status.weeks = [{ week: 16, upcoming: true }, { week: 17, upcoming: true }];
+  const over = { status: "started" as const, points: null };
+  pick = (body) => json(makePick(body.week === 17 ? { week: 17 } : { pick: null, runner_up: null, label: null, chance: null, headline: "None of these players can start", players: [player("c", over), player("j", over)] }));
+  const user = open("?p=c,j&week=16");
+  await user.click(await screen.findByRole("button", { name: "Try week 17" }));
+  await headline();
+  expect(url.get("week")).toBe("17");
+});
+
 it("suggests three questions even when only one player can play", () => {
   expect(suggestQuestions(makePick())).toHaveLength(3);
   expect(suggestQuestions(makePick({ runner_up: null }))).toHaveLength(3);

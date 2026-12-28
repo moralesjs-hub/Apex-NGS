@@ -91,6 +91,8 @@ const PLAYERS = "Players";
 /** Receivers used to be at "/", so an address there with any of these is an older link to it. Others, such as the ones social sites add to links, are not. */
 const OLD_KEYS = ["season", "wr", "qb", "q", "team", "min", "sort", "dir"];
 
+const SITS_OUT = "Blitz sits out while you play";
+
 /** Everyone plays the day's Go Long before the site opens, and then has the page that the address asked for. */
 export function App() {
   const [open, setOpen] = useState(() => isFinished(today()) || !canSave());
@@ -144,6 +146,14 @@ function Site() {
 
   const picksSeason = season !== null && current !== undefined && !current.ownData;
 
+  // Said for a moment to whoever taps the Blitz tab during a game.
+  const [saysWhy, setSaysWhy] = useState(false);
+  useEffect(() => {
+    if (!saysWhy) return;
+    const timer = setTimeout(() => setSaysWhy(false), 4000);
+    return () => clearTimeout(timer);
+  }, [saysWhy]);
+
   if (path === HOME) {
     const query = new URLSearchParams(search);
     if (OLD_KEYS.some((key) => query.has(key))) return <Navigate replace to={`/receivers${search}`} />;
@@ -155,13 +165,14 @@ function Site() {
   return (
     <BlitzProvider off={game} page={path}>
       <PageTitle path={path} label={current?.label ?? "Not found"} season={season} />
+      <p className="why" role="status">{game && saysWhy && SITS_OUT}</p>
       <header className="topbar">
         <ScreenLink path={HOME} className="brand" aria-label="Apex home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? s.screens[0]!.path;
             const name = <><s.icon size={18} strokeWidth={1.75} aria-hidden="true" />{s.label}</>;
-            if (game && to === BLITZ) return <span key={s.label} className="off" role="link" aria-disabled="true" title="Blitz sits out while you play">{name}</span>;
+            if (game && to === BLITZ) return <span key={s.label} className="off" role="link" aria-disabled="true" title={SITS_OUT} onClick={() => setSaysWhy(true)}>{name}</span>;
             return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{name}</ScreenLink>;
           })}
         </nav>

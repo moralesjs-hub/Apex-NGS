@@ -58,7 +58,7 @@ export function Coverage() {
     <>
       <header>
         <h1>Coverage matchups</h1>
-        <p className="lede">These are estimates from hand-written rules and season averages, not measured results. They have not been shown to predict how a receiver will do.</p>
+        <p className="lede">How much room a receiver might get against each kind of defense. These are estimates from hand-written rules, not measured results.</p>
       </header>
       {receivers.isPending ? (
         <Message title="Loading receivers" busy />
@@ -77,13 +77,11 @@ export function Coverage() {
               <Stat label="Average separation" value={player.separation.toFixed(1)} note="yd" />
               <Stat label="Average cushion" value={player.cushion.toFixed(1)} note="yd" />
               <Stat label="Average air yards" value={player.air_yards.toFixed(1)} note="yd" />
-              <Stat label="Separation index (RSI)" value={player.route_separation_index.toFixed(2)} />
             </dl>
             <PdfExport playerId={player.player_id} season={player.season} />
             {askedId && player.player_id !== askedId && (
               <p className={`muted ${css.replaced}`}>
-                The player you had selected has no {player.season} figures, so this is {player.player_name}, who has the highest
-                separation index.
+                The player you had selected has no {player.season} figures, so this is {player.player_name}, who has the most room for the cushion given.
               </p>
             )}
           </section>

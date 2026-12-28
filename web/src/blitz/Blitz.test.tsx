@@ -152,7 +152,7 @@ it("only takes the lower part of a phone for a keyboard while something is typed
 it("says when Blitz doesn't load, and tries again", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   open("/blitz");
-  expect(screen.getByRole("status").textContent).toBe("Opening Blitz");
+  expect(screen.getByRole("status").textContent).toContain("Opening Blitz");
   await act(async () => { vi.advanceTimersByTime(15_000); });
   expect(screen.getByRole("alert").textContent).toContain("Blitz didn't load");
   const first = frame();

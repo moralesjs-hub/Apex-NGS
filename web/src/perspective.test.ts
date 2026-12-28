@@ -13,7 +13,7 @@ const LENS: Lens<Row> = {
 it("ranks both sides among those with enough plays, with the lower figure first where that is better", () => {
   const rows = [row("a", 9, 5), row("b", 5, 3), row("c", 1, 1), row("rare", 99, 0, 20)];
   const readings = readAll(LENS, rows);
-  expect(readings.get(rows[0]!)).toMatchObject({ known: { at: 1, rank: 1 }, missed: { at: 0, rank: 3 }, of: 3, verdict: "worse" });
+  expect(readings.get(rows[0]!)).toMatchObject({ known: { at: 1, rank: 1, tied: false }, missed: { at: 0, rank: 3 }, of: 3, verdict: "worse" });
   expect(readings.get(rows[1]!)!.verdict).toBe("same");
   expect(readings.has(rows[3]!)).toBe(false);
   expect(misses(readings, "better").map((r) => r.name)).toEqual(["c"]);
@@ -24,7 +24,7 @@ it("puts players who are level in the same place, and says nothing about a list 
   const rows = [row("a", 5, 1), row("b", 5, 1), row("c", 1, 1)];
   const readings = readAll(LENS, rows);
   expect(readings.get(rows[0]!)!.known).toEqual(readings.get(rows[1]!)!.known);
-  expect(readings.get(rows[2]!)!.missed).toEqual({ at: 0.5, rank: 1 });
+  expect(readings.get(rows[2]!)!.missed).toEqual({ at: 0.5, rank: 1, tied: true });
   expect(readAll(LENS, rows.slice(0, 2)).size).toBe(0);
 });
 
@@ -51,6 +51,9 @@ it("asks about two clear cases, the same ones for the same day, and the box scor
   expect(trapped).toBeGreaterThan(25);
   expect(trapped).toBeLessThan(55);
   expect(questionFor(LENS, rows.slice(0, 2), 1)).toBeNull();
+  // Where both sides nearly agree, a smaller difference will do.
+  const alike = Array.from({ length: 30 }, (_, i) => row(`p${i}`, 100 - i, i));
+  expect(questionFor(LENS, alike, 1)).not.toBeNull();
   expect(new Set([1, 2, 3, 4, 5].map(listFor)).size).toBe(5);
 });
 

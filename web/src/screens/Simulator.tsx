@@ -382,6 +382,8 @@ function Board({ play, plays, changes, busy, onChange, onOpen }: BoardProps) {
   );
 }
 
+/** "an 84%", but "a 74%". */
+export const percentWithArticle = (value: number) => `${/^(8|11$|18$)/.test(String(value)) ? "an" : "a"} ${value}%`;
 const percent = (setup: ThrowSetup, play: Play) => Math.round(completionChance(setup, play.situation) * 100);
 
 function fieldSummary(play: Play, setup: ThrowSetup, separation: number): string {
@@ -398,7 +400,7 @@ function Story({ play }: { play: Play }) {
   return (
     <div className={css.story}>
       <p><strong>What really happened: {resultText(play)}.</strong></p>
-      <p className="muted">{rare}The box score leaves out that this pass had a {percent(setup, play)}% chance of being caught. {winningText(play)}.</p>
+      <p className="muted">{rare}The box score leaves out that this pass had {percentWithArticle(percent(setup, play))} chance of being caught. {winningText(play)}.</p>
       <p className="muted">{play.season}, {gameText(play)}. {momentText(play)}.</p>
     </div>
   );

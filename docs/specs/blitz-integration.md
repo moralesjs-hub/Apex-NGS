@@ -38,7 +38,8 @@ in the page. Styles turn it into the popup, the phone's sheet or the full page.
 ## Lookups
 
 `POST /api/blitz/lookup` with `{"name", "arguments", "scoring": "ppr" | "half" | "standard"}`. The names are
-`query_ngs_metrics`, `search_scouting_reports` and `get_fantasy_outlook`; `src/blitz/tools.py` declares their arguments, and
+`query_ngs_metrics`, `search_scouting_reports`, `get_fantasy_outlook`, `get_team_figures`, `recent_games`, `role_trend`,
+`opponent_allowed` and `with_without_teammate`; `src/blitz/tools.py` declares their arguments, and
 `src/app/api/chat/route.ts` in the Blitz repository describes them to the model. The answer is `{"result": {...}}`, or
 `{"error": "a sentence for the model"}`. Other websites' pages are refused (403), and so are bodies over 8 KB (413), unknown fields
 (400), a search over the daily limit (429) and more than 8 lookups at once in a server process (503). No key is needed: everything

@@ -97,7 +97,7 @@ export function StartSit() {
     const about = pick.data;
     result = (
       <div className={css.layout} aria-busy={pick.isPlaceholderData}>
-        <StartSitPick ref={answer} pick={about} slots={slots} seasons={seasons} />
+        <StartSitPick ref={answer} pick={about} slots={slots} seasons={seasons} onWeek={(next) => set({ week: next })} />
         {/* While another pick loads this is still about the last one, so it can't be used. */}
         <div className={css.beside} inert={pick.isPlaceholderData}>
           <StartSitAsk pick={about} />
