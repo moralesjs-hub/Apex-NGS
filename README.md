@@ -60,7 +60,7 @@ docker compose exec apex-ngs python -m src.fantasy.ingest
 
 ### 4. Open the App
 - Web app: http://localhost:8000 (it opens on the player stats)
-- API docs: http://localhost:8000/docs
+- API docs: http://localhost:8000/docs (off on Vercel)
 
 Stop everything with `docker compose down`. Add `-v` to also delete the loaded data.
 
@@ -218,7 +218,7 @@ Set these in `.env` or your host's settings. `.env.example` explains each one.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, so that shared links show a preview picture. On Vercel that works without it. Also needed if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
 - `AI_CHATS_PER_VISITOR`, `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One message to Blitz can take up to six calls to the model, and one fantasy question several, so also set a [budget](https://vercel.com/docs/ai-gateway) for the key in Vercel's AI Gateway settings. Only the budget limits what you pay.
   - Blitz, fantasy questions, and reports with searches can each use at most two thirds of `AI_REQUESTS_PER_DAY`: 200 of the default 300. So no single one can use up everything. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use it all up.
-  - Blitz also takes at most 15 messages a minute from one visitor. The database counts them, or Upstash Redis if `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set.
+  - Blitz also takes at most 15 messages a minute from one visitor, and at most 3 of them at the same time in each server process. The database counts them, or Upstash Redis if `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set.
   - A request that the AI service refused or never got isn't counted. Failed reports and searches that may have been charged for count in full. A question or message that got no answer in time counts for the site, but not for the visitor.
 - `AI_MODEL`: the model for Blitz, fantasy answers and reports, `openai/gpt-4o-mini` unless you set another from the gateway's list. It has to support tools, and pictures for Blitz. The log names the tokens each reply used.
 - `AI_EMBEDDING_MODEL`: leave it alone once reports are saved. Search compares vectors, and those of two models can't be compared. After a change, run `python seed_index.py` and write the other reports again.

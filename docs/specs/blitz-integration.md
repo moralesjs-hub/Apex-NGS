@@ -15,7 +15,7 @@ assistant, reachable from every page, that looks figures up instead of rememberi
 
 Entering a game stops an answer that is still coming, closes the popup and keeps the chat. `App.tsx` marks these screens
 with `game`, and passes `off` and `page` to `BlitzProvider`. The server refuses a chat request whose `page` is a game
-(`blitz_off`). The browser says which page it is on, so that check is a second line and not a security boundary.
+(`blitz_off`). Only the first part of the address counts, decoded and in lower case, so `/simulator?m=1` is a game too. The browser says which page it is on, so that check is a second line and not a security boundary.
 
 ## The chat API
 
@@ -33,7 +33,7 @@ The answer is `application/x-ndjson`, one JSON object a line:
 
 | Line | Meaning |
 |---|---|
-| `{"type":"tool","id":"...","name":"get_scoreboard","state":"running"\|"done"\|"failed"}` | A lookup started or ended |
+| `{"type":"tool","id":"...","name":"get_live_scores","state":"running"\|"done"\|"failed"}` | A lookup started or ended |
 | `{"type":"text","text":"..."}` | More of the answer |
 | `{"type":"error","message":"..."}` | It broke off, with a sentence for the visitor. Last line |
 | `{"type":"done"}` | Finished. Last line |
@@ -44,12 +44,14 @@ Before the stream starts, errors are `{"detail": "a sentence for the visitor", "
 Nothing from the provider, no key and no exception text ever goes out.
 
 Limits: 4 MB body, counted as it arrives; 40 messages; 2,000 characters in a visitor's message; 2 pictures a message and
-4 a request, PNG, JPEG or WebP, checked by their first bytes; 1,200 output tokens a step; 6 steps; 15 requests a minute
-and 40 a day for each visitor, inside the site's daily AI total. Upstash Redis counts the minute when it is set up, or
+4 a request, PNG, JPEG or WebP, checked by their first bytes; 30,000 commas in the body, which bounds the items in its lists; 1,200 output tokens a step; 6 steps; 15 requests a minute,
+40 a day and 3 answers at the same time (in one server process) for each visitor, inside the site's daily AI total. Upstash Redis counts the minute when it is set up, or
 else the database does.
 
-`favorite_teams` only takes the names in `src/blitz/teams.py`; any other makes the request `invalid`. The oldest messages of
-a long chat are accepted but not read: the model gets the latest 24,000 characters.
+`favorite_teams` only takes the names in `src/blitz/teams.py`; any other makes the request `invalid`,
+except the old name of a renamed team, which counts as the new one. The oldest messages of a long chat are accepted but not read:
+the model gets the latest 24,000 characters. Of the pictures it gets only those of the newest message that has any. Earlier
+ones become the words "[screenshot shared earlier]".
 
 To try it without a key or a network, run a stand-in for the gateway and point the API at it. The words "scores", "two", "slow",
 "break" and "down" in a message show a failed lookup, two lookups at once, a slow answer, one that is cut off and one that
