@@ -47,7 +47,7 @@ const HAND_MADE: Record<string, ReactNode> = {
 /** Where the site opens. */
 const HOME = "/";
 const BLITZ = "/blitz";
-/** The entries in the main menu, at the top or, on a phone, at the bottom. Each opens on the screen last used there, or else on FIRST or its first one. */
+/** The entries in the main menu, at the top or, on a phone, at the bottom. Each opens on the screen last used there, or else on its first one. */
 const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
   { label: "Home", icon: House, screens: [{ path: HOME, label: "Home", element: <Home />, ownData: true }] },
   {
@@ -88,8 +88,6 @@ const FOOT: Screen[] = [
 const SCREENS = [...SECTIONS.flatMap((s) => s.screens), ...FOOT];
 /** The entry that stands for all positions in the second row of the menu. */
 const PLAYERS = "Players";
-/** Where Stats and Players open. */
-const FIRST = "/receivers";
 /** Receivers used to be at "/", so an address there with any of these is an older link to it. Others, such as the ones social sites add to links, are not. */
 const OLD_KEYS = ["season", "wr", "qb", "q", "team", "min", "sort", "dir"];
 
@@ -152,6 +150,7 @@ function Site() {
   }
 
   const game = Boolean(current?.game);
+  const players = last[PLAYERS] ?? POSITIONS[0]!.path;
 
   return (
     <BlitzProvider off={game} page={path}>
@@ -160,7 +159,7 @@ function Site() {
         <ScreenLink path={HOME} className="brand" aria-label="Apex-NGS home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
-            const to = last[s.label] ?? (s.screens.some((screen) => screen.path === FIRST) ? FIRST : s.screens[0]!.path);
+            const to = last[s.label] ?? s.screens[0]!.path;
             const name = <><s.icon size={18} strokeWidth={1.75} aria-hidden="true" />{s.label}</>;
             if (game && to === BLITZ) return <span key={s.label} className="off" role="link" aria-disabled="true" title="Blitz sits out while you play">{name}</span>;
             return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{name}</ScreenLink>;
@@ -174,7 +173,7 @@ function Site() {
       </header>
       {section && section.screens.length > 1 && (
         <nav className="subnav" aria-label="Screens" ref={nav}>
-          {section.screens.some((s) => s.position) && <ScreenLink path={last[PLAYERS] ?? FIRST} extra={own[last[PLAYERS] ?? FIRST]}>{PLAYERS}</ScreenLink>}
+          {section.screens.some((s) => s.position) && <ScreenLink path={players} extra={own[players]}>{PLAYERS}</ScreenLink>}
           {section.screens.filter((s) => !s.position).map((s) => (
             <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
           ))}

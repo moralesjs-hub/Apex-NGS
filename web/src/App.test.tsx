@@ -85,8 +85,9 @@ it("groups the screens into sections and reopens each where it was left", async 
   expect(tabs()).toEqual(["Start/Sit", "Lineup"]);
 
   await userEvent.click(section("Stats"));
-  expect(address()).toBe("/receivers");
-  expect(tabs()).toEqual(["Players", "Teams", "Compare", "Coverage", "Search"]);
+  expect(address()).toBe("/quarterbacks");
+  // The menu follows once the screen has downloaded.
+  await waitFor(() => expect(tabs()).toEqual(["Players", "Teams", "Compare", "Coverage", "Search"]));
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Fantasy Helper"));
@@ -112,7 +113,7 @@ it("opens the simulator without the stats, and brings its play back from another
   await waitFor(() => expect(document.title).toBe("Simulator | Apex-NGS"));
   const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
   await userEvent.click(section("Stats"));
-  expect(address()).toBe("/receivers?season=2025");
+  expect(address()).toBe("/quarterbacks?season=2025");
   await waitFor(() => expect(menu("Players").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Play"));
   expect(address()).toBe(`/simulator?season=2025&${play}`);
@@ -214,7 +215,7 @@ it("takes a question from Home to Blitz", async () => {
   // jsdom has no way to open a dialog.
   HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.close = () => {};
   open("/");
-  await userEvent.type(screen.getByRole("textbox", { name: "Ask Blitz a question" }), "Who won?{Enter}");
+  await userEvent.type(screen.getByRole("textbox", { name: "Ask Blitz" }), "Who won?{Enter}");
   expect(address()).toBe("/blitz");
   expect(screen.getByTitle("Chat with Blitz")).toBeTruthy();
 });
