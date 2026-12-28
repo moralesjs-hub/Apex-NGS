@@ -20,7 +20,7 @@ const COMPONENTS: Components = {
 const PLUGINS = [remarkGfm, tidy];
 const onlyWeb = (url: string) => (/^https?:\/\//i.test(url) ? url : "");
 
-/** An answer in Markdown. HTML in it is shown as text and pictures are left out, so it can't load anything. */
+/** An answer in Markdown. HTML in it is shown as text and pictures are left out, so it can't load anything. `coming` is for one that isn't whole. */
 export const Answer = memo(({ text, coming }: { text: string; coming: boolean }) => (
   <div className={css.answer}>
     <Markdown remarkPlugins={PLUGINS} components={COMPONENTS} disallowedElements={["img"]} urlTransform={onlyWeb}>{coming ? settled(text) : text}</Markdown>

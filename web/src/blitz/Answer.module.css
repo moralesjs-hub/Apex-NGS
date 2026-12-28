@@ -3,6 +3,7 @@
 .answer :is(h3, h4) { font-size: 16px; }
 .answer * + :is(h3, h4) { margin-top: 20px; }
 .answer :is(ul, ol) { padding-left: 20px; }
+.answer ul { list-style-type: disc; }
 .answer li + li { margin-top: 6px; }
 .answer li::marker { color: var(--muted); }
 .answer strong { font-weight: 640; }

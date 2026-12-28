@@ -25,7 +25,7 @@ export const Privacy = () => (
       <p>A screenshot of your roster on the Lineup page is read on your device and isn't sent anywhere. That is different from a screenshot you give to Blitz.</p>
     </section>
     <section>
-      <h2>Counting visits to the AI</h2>
+      <h2>Counting AI requests</h2>
       <p>AI costs money, so each visitor gets a set number of requests. To count them, we turn your internet address into a code that can't be read back and that changes every day. The counts are deleted after about a week, and we don't store the address itself.</p>
       <p>The companies that run our servers handle every request, and may keep a short log of addresses for security.</p>
     </section>

@@ -164,6 +164,14 @@ export function BlitzLauncher() {
     wasOpen.current = open;
   }, [open]);
 
+  // Without this, Chrome takes a quick drag for a swipe of the page, and ignores a tap right after it.
+  useEffect(() => {
+    const hold = (event: TouchEvent) => event.preventDefault();
+    const box = button.current;
+    box?.addEventListener("touchmove", hold, { passive: false });
+    return () => box?.removeEventListener("touchmove", hold);
+  }, [off]);
+
   function settle(next: Place) {
     setPlace(next);
     savePlace(next);

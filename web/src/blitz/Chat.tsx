@@ -98,14 +98,25 @@ function Conversation({ inert, onLeave, onTeams }: { inert: boolean; onLeave?: (
   const list = useRef<HTMLDivElement>(null);
   /** Whether to keep the newest text in view. Not while someone reads further up. */
   const follows = useRef(true);
+  /** Whether there is a chat to follow. The examples are read from the top. */
+  const started = useRef(false);
+  started.current = messages.length > 0;
   const [over, setOver] = useState(false);
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState("");
 
   useLayoutEffect(() => { follows.current = true; }, [chatId, messages.length]);
-  useLayoutEffect(() => {
-    if (follows.current && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [chatId, messages, busy]);
+  const toNewest = () => {
+    if (follows.current && list.current) list.current.scrollTop = started.current ? list.current.scrollHeight : 0;
+  };
+  useLayoutEffect(toNewest, [chatId, messages, busy]);
+  // A phone's keyboard, a picture or a long question leaves less room for the messages.
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(toNewest);
+    observer.observe(list.current!);
+    return () => observer.disconnect();
+  }, []);
 
   async function add(files: File[]) {
     if (files.length === 0 || adding) return;
@@ -176,7 +187,8 @@ function Conversation({ inert, onLeave, onTeams }: { inert: boolean; onLeave?: (
       <p role="status" className="sr-only">{busy ? "Blitz is answering" : messages.at(-1)?.role === "assistant" && !messages.at(-1)!.unfinished ? "Blitz answered" : ""}</p>
       <Composer adding={adding} problem={problem} setProblem={setProblem} add={add} />
       <p className={css.fine}>
-        AI can make mistakes · Not affiliated with ESPN · <Link to="/privacy" onClick={onLeave}>Privacy</Link> · <Link to="/terms" onClick={onLeave}>Terms</Link>
+        <span>AI can make mistakes · Not affiliated with ESPN</span>
+        <span><Link to="/privacy" onClick={onLeave}>Privacy</Link> · <Link to="/terms" onClick={onLeave}>Terms</Link></span>
       </p>
     </div>
   );
@@ -217,7 +229,7 @@ const Turn = memo(({ message, coming }: { message: Message; coming: boolean }) =
           ))}
         </ul>
       )}
-      {content && <Answer text={content} coming={coming} />}
+      {content && <Answer text={content} coming={coming || Boolean(message.unfinished)} />}
       {coming && !content && !used.some((tool) => tool.state === "running") && <p className={css.thinking}><LoaderCircle {...SMALL} className={css.spinner} />Thinking</p>}
       {!coming && content && <CopyButton text={content} />}
     </li>
@@ -269,8 +281,8 @@ function Composer({ adding, problem, setProblem, add }: ComposerProps) {
   const file = useRef<HTMLInputElement>(null);
   const ready = !busy && !adding && (draft.trim() !== "" || pictures.length > 0);
 
-  // As tall as its text, up to the limit in the stylesheet.
-  useLayoutEffect(() => {
+  // As tall as its text, up to the limit in the stylesheet. Not a layout effect, because the popup has no size before it opens.
+  useEffect(() => {
     const box = field.current!;
     box.style.height = "auto";
     box.style.height = `${box.scrollHeight}px`;
@@ -312,7 +324,7 @@ function Composer({ adding, problem, setProblem, add }: ComposerProps) {
             ref={field}
             rows={1}
             aria-label="Ask Blitz"
-            placeholder={pictures.length > 0 ? "Ask about this picture" : "Ask about a player, team or game"}
+            placeholder={pictures.length > 0 ? "Ask about this picture" : "Ask about a player or game"}
             enterKeyHint="send"
             maxLength={MAX_LETTERS}
             value={draft}

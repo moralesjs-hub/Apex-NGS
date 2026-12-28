@@ -28,7 +28,8 @@
 .conversation[data-over] .box { border-style: dashed; border-color: var(--accent); }
 .messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 16px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 .messages:focus-visible { outline-offset: -3px; }
-.messages > *, .composer, .fine { width: 100%; max-width: 760px; margin-inline: auto; }
+.messages > *, .fine { width: 100%; max-width: 760px; margin-inline: auto; }
+.composer { width: calc(100% - 24px); max-width: 760px; margin-inline: auto; }
 
 .start { display: grid; gap: 10px; }
 .start ul { margin: 14px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
@@ -78,7 +79,7 @@
 .again p { flex: 1 1 200px; color: var(--muted); font-size: 14px; }
 .again p[data-failed] { color: var(--bad); }
 
-.composer { flex: none; padding: 0 12px; }
+.composer { flex: none; }
 .problem { padding: 0 4px 8px; color: var(--bad); font-size: 14px; }
 .box { padding: 6px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); }
 .box:focus-within { border-color: var(--accent-bright); }
@@ -89,7 +90,7 @@
 }
 /* The box around it shows the focus. */
 .line textarea:focus-visible { outline: none; }
-.line textarea::placeholder { color: var(--muted); opacity: 1; }
+.line textarea::placeholder { color: var(--muted); opacity: 1; white-space: nowrap; }
 .attach, .send {
   display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px;
   border: 0; border-radius: var(--radius-small); cursor: pointer;
@@ -111,7 +112,7 @@
 .attached button::after { content: ""; position: absolute; inset: -10px; }
 .left { padding: 6px 4px 0; color: var(--muted); font-size: 13px; text-align: right; }
 
-.fine { flex: none; padding: 8px 12px 10px; color: var(--muted); font-size: 12px; text-align: center; }
+.fine { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 12px; flex: none; padding: 8px 12px 10px; color: var(--muted); font-size: 12px; text-align: center; }
 .fine a { text-underline-offset: 3px; }
 .fine a:hover { color: var(--chalk); }
 
