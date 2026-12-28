@@ -200,6 +200,7 @@ it("opens on Home, and sends older links to Receivers there, without another ste
   // What didn't load is left out, and a name leads to its page.
   expect((await screen.findByRole("link", { name: /Most open receiver/ })).getAttribute("href")).toBe("/receivers?wr=1");
   expect(screen.queryByText("Best offense")).toBeNull();
+  expect(screen.getByRole("link", { name: "Simulator" }).getAttribute("href")).toBe("/simulator");
   cleanup();
 
   open("/?season=2025&wr=2&q=jeff");
@@ -209,15 +210,6 @@ it("opens on Home, and sends older links to Receivers there, without another ste
   expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/");
   expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" }).getAttribute("href")).toBe("/");
   expect(window.history.length).toBe(steps);
-});
-
-it("takes a question from Home to Blitz", async () => {
-  // jsdom has no way to open a dialog.
-  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.close = () => {};
-  open("/");
-  await userEvent.type(screen.getByRole("textbox", { name: "Ask Blitz" }), "Who won?{Enter}");
-  expect(address()).toBe("/blitz");
-  expect(screen.getByTitle("Chat with Blitz")).toBeTruthy();
 });
 
 it("names the players of the page in the browser's title", async () => {

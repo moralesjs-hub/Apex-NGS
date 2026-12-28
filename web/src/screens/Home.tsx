@@ -1,7 +1,5 @@
-import { ArrowRight, ArrowUp } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { useQuarterbacks, useReceivers, useSeasons, useTeams } from "../api";
-import { useBlitz } from "../blitz/state";
 import { savedAnswers, QUESTIONS, streak, today, total } from "../goLong/goLong";
 import { FULL_NAMES } from "../teams";
 import { Message } from "../ui/Message";
@@ -12,10 +10,11 @@ const PAGES = [
   ["/quarterbacks", "Players"],
   ["/teams", "Teams"],
   ["/compare", "Compare"],
-  ["/simulator", "Simulator"],
   ["/start-sit", "Start/Sit"],
   ["/lineup", "Lineup"],
 ] as const;
+
+const ARROW = <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />;
 
 /** Where the site opens once the day's Go Long is done. */
 export function Home() {
@@ -26,9 +25,9 @@ export function Home() {
       </header>
       <div className={css.columns}>
         <section aria-labelledby="leaders"><Leaders /></section>
-        <div className={css.side}>
-          <AskBlitz />
+        <div className={`panel ${css.side}`}>
           <Today />
+          <ScreenLink path="/simulator" className={css.play}><strong>Simulator</strong>{ARROW}</ScreenLink>
         </div>
       </div>
       <nav aria-labelledby="explore">
@@ -96,24 +95,6 @@ const Leader = ({ path, extra, topic, name, figure, unit }: LeaderProps) => (
   </li>
 );
 
-function AskBlitz() {
-  const { ask } = useBlitz();
-  const [text, setText] = useState("");
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    ask(text);
-  }
-  return (
-    <form className={`panel ${css.ask}`} onSubmit={submit}>
-      <h2><label htmlFor="ask-blitz">Ask Blitz</label></h2>
-      <div>
-        <input id="ask-blitz" className="input" value={text} maxLength={2000} autoComplete="off" placeholder="Who gets open the most?" onChange={(event) => setText(event.target.value)} />
-        <button type="submit" className="button primary" aria-label="Ask"><ArrowUp size={18} strokeWidth={1.75} aria-hidden="true" /></button>
-      </div>
-    </form>
-  );
-}
-
 /** The day's Go Long. It can be unfinished here when it didn't load, or when the day changed. */
 function Today() {
   const day = today();
@@ -121,12 +102,12 @@ function Today() {
   const days = streak(day);
   const done = answers.length >= QUESTIONS;
   return (
-    <ScreenLink path="/go-long" className={css.today}>
+    <ScreenLink path="/go-long" className={css.play}>
       <span>
         <strong>{done ? `Go Long: ${total(answers).toLocaleString("en-US")} yards` : "Play today's Go Long"}</strong>
         {done && days > 1 && <span className="muted">{days} days in a row</span>}
       </span>
-      <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />
+      {ARROW}
     </ScreenLink>
   );
 }

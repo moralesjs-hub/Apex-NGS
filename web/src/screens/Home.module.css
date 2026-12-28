@@ -1,5 +1,5 @@
 .columns { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 32px 48px; align-items: start; margin-top: 8px; }
-.side { display: grid; gap: 8px; }
+.side { display: grid; padding-block: 4px; }
 .week { margin-left: 10px; color: var(--muted); font: 400 14px/1.3 var(--font); letter-spacing: 0; }
 
 .leaders, .pages { list-style: none; padding: 0; margin-top: 12px; }
@@ -10,13 +10,10 @@
 .figure { color: var(--muted); font-size: 14px; white-space: nowrap; }
 .figure b { color: var(--chalk); font: 600 21px/1.25 var(--display); }
 
-.ask { display: grid; gap: 12px; }
-.ask div { display: flex; gap: 8px; }
-.ask button { flex: none; width: 44px; padding: 0; }
-
-.today { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px; text-decoration: none; }
-.today > span { display: grid; }
-.today svg { flex: none; color: var(--muted); }
+.play { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding-block: 10px; text-decoration: none; }
+.play + .play { border-top: 1px solid var(--line); }
+.play > span { display: grid; }
+.play svg { flex: none; color: var(--muted); }
 
 .pages { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 48px; }
 .pages li { border-top: 1px solid var(--line); }
@@ -28,6 +25,5 @@
   .columns { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
-  .today { padding-inline: 16px; }
   .pages { grid-template-columns: 1fr 1fr; column-gap: 24px; }
 }

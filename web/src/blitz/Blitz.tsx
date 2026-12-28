@@ -1,6 +1,6 @@
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Maximize2, X, Zap } from "lucide-react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { Message } from "../ui/Message";
 import { loadPlace, moved, type Place, placeAt, savePlace, snapped } from "./place";
 import { BlitzContext, useBlitz, useKeyboard } from "./state";
@@ -29,8 +29,6 @@ export function BlitzProvider({ off, page, children }: Props) {
   /** Whether the frame is there. It loads on first use and then stays, hidden while the popup is closed. */
   const [wanted, setWanted] = useState(false);
   const [place, setPlace] = useState(loadPlace);
-  const question = useRef<string | null>(null);
-  const navigate = useNavigate();
 
   // The full page is the chat, and a game has none.
   if (open && (off || full)) setOpen(false);
@@ -45,21 +43,16 @@ export function BlitzProvider({ off, page, children }: Props) {
     }
   }, []);
 
-  function ask(text: string) {
-    question.current = text.trim() || null;
-    void navigate("/blitz");
-  }
-
   return (
-    <BlitzContext value={{ off, open, setOpen, place, setPlace, ask }}>
+    <BlitzContext value={{ off, open, setOpen, place, setPlace }}>
       {children}
-      {wanted && <Frame full={full} question={question} />}
+      {wanted && <Frame full={full} />}
     </BlitzContext>
   );
 }
 
 /** The Blitz site: beside the page on a computer, a sheet over it on a phone, or the whole page at /blitz. It is one element for all, because a frame that moves in the page starts over. */
-function Frame({ full, question }: { full: boolean; question: RefObject<string | null> }) {
+function Frame({ full }: { full: boolean }) {
   const { open, setOpen, place } = useBlitz();
   const phone = useSyncExternalStore(watchPhone, () => window.matchMedia?.(PHONE).matches ?? false);
   const keyboard = useKeyboard();
@@ -102,13 +95,6 @@ function Frame({ full, question }: { full: boolean; question: RefObject<string |
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
   }, [setOpen]);
-
-  // The question from Home, once Blitz can hear it.
-  useEffect(() => {
-    if (state !== "ready" || !full || !question.current) return;
-    frame.current?.contentWindow?.postMessage({ type: "blitz:ask", text: question.current }, ORIGIN);
-    question.current = null;
-  }, [state, full, question]);
 
   return (
     <dialog
