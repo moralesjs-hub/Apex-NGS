@@ -26,7 +26,8 @@ UNKNOWN_PLAYER = "We don't have data for one of those players."
 NO_KEY = "AI answers aren't set up on this site. Picks still work without them."
 
 TOO_LARGE = "That request is too large. Send up to 25 players."
-LINEUP_BYTES = 10_000  # a full roster takes about 1,500
+PLAYERS_BYTES = 10_000  # a full roster takes about 1,500
+ASK_BYTES = 100_000  # the longest conversation, with every character escaped
 
 WHAT_TO_FIX = {
     "week": "Choose a week from 1 to 18.",
@@ -49,11 +50,11 @@ def _what_to_fix(error: RequestValidationError, path: str) -> str:
     return WHAT_TO_FIX.get(field, "Something in that request wasn't filled in correctly.")
 
 
-def _at_most(request: Request, limit: int) -> Request:
+def _at_most(request: Request, limit: int, detail: str = TOO_LARGE) -> Request:
     """The same request, refused before it is read or parsed if its body is larger than the limit."""
     length = request.headers.get("content-length", "")
     if length.isdecimal() and int(length) > limit:
-        raise HTTPException(status_code=413, detail=TOO_LARGE)
+        raise HTTPException(status_code=413, detail=detail)
     left = limit
 
     async def receive():  # a body sent in chunks does not say how long it is
@@ -61,7 +62,7 @@ def _at_most(request: Request, limit: int) -> Request:
         message = await request.receive()
         left -= len(message.get("body", b""))
         if left < 0:
-            raise HTTPException(status_code=413, detail=TOO_LARGE)
+            raise HTTPException(status_code=413, detail=detail)
         return message
 
     return Request(request.scope, receive)
@@ -75,8 +76,10 @@ class PlainErrorRoute(APIRoute):
 
         async def handler(request: Request):
             try:
-                if self.path.startswith(f"{router.prefix}/lineup"):
-                    request = _at_most(request, LINEUP_BYTES)
+                if self.path.endswith("/ask"):
+                    request = _at_most(request, ASK_BYTES, "That question is too large to send.")
+                else:
+                    request = _at_most(request, PLAYERS_BYTES)
                 return await handle(request)
             except RequestValidationError as error:
                 status, detail = 422, _what_to_fix(error, self.path)

@@ -134,7 +134,7 @@ def test_pdf_uses_the_selected_seasons_metrics_and_dossier(client, two_seasons, 
 ])
 def test_status_says_who_can_build_the_index(client, monkeypatch, key, owner, can_index):
     monkeypatch.setenv("ADMIN_TOKEN", "secret")
-    monkeypatch.setattr(main, "get_agent", lambda: OfflineAgent(api_key=key))
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", key or "")
     headers = {"X-Admin-Token": "secret" if owner else "guess"}
     assert client.get("/api/system/status", headers=headers).json()["can_index"] is can_index
 

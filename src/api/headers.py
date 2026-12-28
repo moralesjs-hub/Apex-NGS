@@ -30,7 +30,7 @@ HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Strict-Transport-Security": "max-age=63072000",
 }
-DOCS = ("/docs", "/redoc")  # FastAPI's own pages load their scripts from another site
+DOCS = ("/docs", "/redoc")  # FastAPI's own pages load their scripts from another site. They are off on Vercel
 
 
 def content_policy() -> str:
@@ -39,6 +39,12 @@ def content_policy() -> str:
         for name, sources in TOOLBAR.items():
             rules[name] = f"{rules.get(name, '')} {sources}".strip()
     return "; ".join(f"{name} {sources}" for name, sources in rules.items())
+
+
+def headers_for(path: str) -> Dict[str, str]:
+    if path in DOCS and not os.getenv("VERCEL"):
+        return HEADERS
+    return {**HEADERS, "Content-Security-Policy": content_policy()}
 
 
 class SecurityHeaders:
@@ -54,10 +60,8 @@ class SecurityHeaders:
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                for name, value in HEADERS.items():
+                for name, value in headers_for(scope["path"]).items():
                     headers[name] = value
-                if scope["path"] not in DOCS:
-                    headers["Content-Security-Policy"] = content_policy()
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

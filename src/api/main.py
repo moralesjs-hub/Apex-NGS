@@ -1,9 +1,11 @@
 import logging
+import os
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -28,7 +30,7 @@ from src.analytics.metrics import (
 from src.analytics.reports import find_reports, is_searchable, qb_numbers, receiver_numbers, report_to_show
 from src.analytics.teams import find_team_stats
 from src.api import blitz, fantasy, limits, refresh
-from src.api.headers import SecurityHeaders
+from src.api.headers import SecurityHeaders, headers_for
 from src.api.web import mount_web
 from src.db.models import FantasyGame, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
@@ -42,8 +44,31 @@ app = FastAPI(
     title="Apex-NGS Analytics Core",
     description="NFL Next Gen Stats Spatial Tracking & AI Scouting Intelligence Gateway",
     version="1.3.0",
+    # The docs load a script from another site, so they are for local use. Without the schema there are none.
+    openapi_url=None if os.getenv("VERCEL") else "/openapi.json",
 )
 app.add_middleware(SecurityHeaders)
+
+
+@app.exception_handler(Exception)
+def broke(request: Request, error: Exception):
+    """Starlette logs the error and sends this from outside SecurityHeaders, so the headers are added here."""
+    return JSONResponse({"detail": "Something went wrong on our side. Try again in a moment."}, 500, headers_for(request.url.path))
+
+
+class SmallBodies(APIRoute):
+    """Refuses a large body before it is parsed. What these routes take is far smaller."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def handler(request: Request):
+            return await handle(fantasy._at_most(request, 10_000, "That request is too large."))
+
+        return handler
+
+
+app.router.route_class = SmallBodies
 
 OWN_PAGES_ONLY = [Depends(limits.own_pages_only)]
 MAX_QUERY = 300
@@ -56,7 +81,7 @@ def get_agent() -> ScoutingAgent:
 
 
 def has_key(agent: ScoutingAgent) -> bool:
-    return agent.api_key not in (None, "", gateway.PLACEHOLDER)
+    return bool(agent.api_key)
 
 
 @contextmanager

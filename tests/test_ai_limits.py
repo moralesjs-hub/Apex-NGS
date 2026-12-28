@@ -317,7 +317,8 @@ def test_a_saved_report_as_pdf_and_a_missing_player_are_free(client, two_seasons
 
 @pytest.mark.parametrize("key", [None, "your_ai_gateway_api_key_here"])
 def test_nothing_is_counted_without_a_key(client, two_seasons, monkeypatch, key):
-    monkeypatch.setattr(main, "get_agent", lambda: CountingAgent(api_key=key))
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", key or "")
+    monkeypatch.setattr(main, "get_agent", CountingAgent)
     assert client.post("/api/scout/receiver/wr1").status_code == 200
     assert counts(two_seasons) == {}
 

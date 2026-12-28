@@ -453,7 +453,7 @@ def test_weeks_and_players_that_do_not_exist(client):
     assert history.status_code == 404
 
 
-@pytest.mark.parametrize("path", ["lineup", "lineup/history"])
+@pytest.mark.parametrize("path", ["lineup", "lineup/history", "pick"])
 @pytest.mark.parametrize("chunked", [False, True])
 def test_a_huge_body_is_refused_before_it_is_parsed(client, path, chunked):
     body = b'{"player_ids": ["wr1"], "slots": {' + b",".join(b'"%d": 1' % n for n in range(300_000)) + b"}}"
@@ -477,3 +477,9 @@ def test_only_for_our_own_pages_and_once_data_is_loaded(client, past, path):
     past.db.query(FantasyProjection).delete()
     past.db.commit()
     assert (post().status_code, post().json()["detail"]) == (503, fantasy.NOT_LOADED)
+
+
+@pytest.mark.parametrize("path, field", [("/api/fantasy/ask", "history"), ("/api/analytics/semantic-search", "query")])
+def test_other_huge_bodies_are_refused_without_repeating_them(client, path, field):
+    response = client.post(path, content=b'{"%s": [' % field.encode() + b",".join([b"{}"] * 300_000) + b"]}")
+    assert response.status_code == 413 and len(response.content) < 100
