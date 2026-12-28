@@ -12,9 +12,9 @@
             }
         },
         {
-            "label": "Ingest & Seed NFL Data",
+            "label": "Ingest NFL Data",
             "type": "shell",
-            "command": "${workspaceFolder}/.venv/Scripts/python.exe -m src.ingestion.ngs_loader ; ${workspaceFolder}/.venv/Scripts/python.exe seed_index.py",
+            "command": "${workspaceFolder}/.venv/Scripts/python.exe -m src.ingestion.ngs_loader",
             "dependsOn": "Start Docker Database",
             "problemMatcher": [],
             "presentation": {

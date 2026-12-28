@@ -55,10 +55,6 @@ class Gateway(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path.endswith("/embeddings"):
-            texts = body["input"] if isinstance(body["input"], list) else [body["input"]]
-            vectors = [[1.0 + len(text) % 7] + [1.0] * (body["dimensions"] - 1) for text in texts]
-            return self._json(200, {"data": [{"index": n, "embedding": v} for n, v in enumerate(vectors)]})
         asked, text, calls = reply_to(body)
         if "down" in asked:
             return self._json(503, {"error": {"message": "down", "type": "overloaded"}})

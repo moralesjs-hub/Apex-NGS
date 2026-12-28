@@ -11,16 +11,13 @@ from src.analytics.matchups import estimate_coverages, target_depth, target_dist
 
 logger = logging.getLogger(__name__)
 
-# Together less than the 90 seconds the web app waits for a report.
+# Less than the 90 seconds the web app waits for a report.
 REPORT_TIME = 65.0
-EMBEDDING_TIME = 8.0
-MANY_TIME = 60.0  # for the vectors of many texts at once
-MOST_EMBEDDED = 24_000  # characters of one text. The model takes 8,192 tokens, and a report is far shorter
 
 NO_COMPARISON = """These are all the numbers there are. No league averages, rankings or results against single coverages are
 given, so don't claim any, and don't compare him with the league. Give each number the meaning stated above. Never use emoji."""
 
-# How the texts that no AI wrote begin: the ones made for the search index, and the templates below.
+# How the texts that no AI wrote begin: the ones made for the search this site once had, and the templates below.
 INDEX_TEXT = "Tactical Scouting Profile:"
 TEMPLATE_NOTE = "*(Synthesized via"
 RECEIVER_HEADING = "**1. Separation & Route Profile:**"
@@ -41,7 +38,7 @@ def is_qb_template(report: str) -> bool:
 
 
 def without_archetype(report: str) -> str:
-    """A text made for the search index, without its last sentence, which praises players for things nobody measured."""
+    """A text made for the old search, without its last sentence, which praises players for things nobody measured."""
     return report.split(" Archetype:")[0] if report.startswith(INDEX_TEXT) else report
 
 
@@ -113,23 +110,6 @@ class ScoutingAgent:
         if not text:
             logger.warning("The AI wrote no report, so it comes from the built-in template")
         return text
-
-    def embed_text(self, text: str) -> List[float]:
-        """A vector of 768 numbers for pgvector, or an empty list if the AI can't make one."""
-        if not text or not text.strip() or not self.api_key:
-            return []
-        for _ in range(2):
-            try:
-                return self._ask(gateway.embed, [text.strip()[:MOST_EMBEDDED]], EMBEDDING_TIME)[0]
-            except gateway.Failed as failure:
-                logger.warning("Embedding failed: %s", failure)
-                if failure.final:
-                    break
-        return []
-
-    def embed_texts(self, texts: List[str]) -> List[List[float]]:
-        """One vector for each text, all in one request. Raises gateway.Failed."""
-        return self._ask(gateway.embed, [text.strip()[:MOST_EMBEDDED] or "-" for text in texts], MANY_TIME)
 
     def _synthesize_analytical_receiver_dossier(self, player_name: str, metrics: Dict[str, Any]) -> str:
         """The report for when the AI can't write one. Its coverage advice comes from the same estimates as the coverage table."""

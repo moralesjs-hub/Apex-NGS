@@ -1,5 +1,6 @@
 services:
   db:
+    # Plain PostgreSQL 16 would do. Databases made when the site had a search of its reports still hold vectors.
     image: pgvector/pgvector:pg16
     container_name: apex-ngs-db
     restart: always

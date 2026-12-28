@@ -21,7 +21,7 @@ beforeEach(() => {
     }
     if (url === "/api/system/status")
       return statusOk
-        ? json({ seasons: [2026, 2025], indexed_dossiers: { "2026": 10 }, ai_configured: false, ai_model: "model-a" })
+        ? json({ seasons: [2026, 2025], ai_configured: false, ai_model: "model-a" })
         : json({}, 500);
     if (url === "/api/fantasy/status") return json({ loaded: true, updated_at: "2026-12-26T12:00:00Z" });
     if (url.startsWith("/api/analytics/receivers")) return json({ data: [{}, {}, {}] });
@@ -66,9 +66,8 @@ it("keeps models and keys in a closed section", async () => {
   await waitFor(() => expect(value("AI model")).toBe("model-a"));
   const technical = screen.getByText("Technical details").closest("details")!;
   expect(technical.open).toBe(false);
-  for (const label of ["API", "AI Gateway key", "Searchable reports", "AI model"])
+  for (const label of ["API", "AI Gateway key", "AI model"])
     expect(within(technical).getByText(label, { selector: "dt" })).toBeTruthy();
-  expect(value("Searchable reports")).toBe("10 from 20260 from 2025");
   expect(value("AI Gateway key")).toContain("Not set");
 });
 

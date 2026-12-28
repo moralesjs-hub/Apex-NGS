@@ -1,4 +1,4 @@
-"""What Blitz can look up here: this site's own figures, scouting reports and fantasy projections.
+"""What Blitz can look up here: this site's own figures and fantasy projections.
 
 Blitz is a site of its own, where a model chooses the lookups and their arguments. They are checked against the declarations
 before they are used. src/lib/apex.ts in the Blitz repository describes them to the model, so a change here may need one there.
@@ -11,7 +11,6 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func
 
-from src.agents.scouting_writer import ScoutingAgent
 from src.analytics.metrics import (
     LAST_REGULAR_WEEK,
     add_positions,
@@ -20,7 +19,6 @@ from src.analytics.metrics import (
     calculate_receiver_efficiency,
     find_position_stats,
 )
-from src.analytics.reports import find_reports, report_to_show
 from src.analytics.teams import find_team_stats
 from src.db.models import NGSRecipientMetric
 from src.db.session import SessionLocal
@@ -33,8 +31,6 @@ logger = logging.getLogger(__name__)
 
 BROKEN = "This lookup isn't working right now."
 MOST_LISTED = 10
-REPORTS_SHOWN = 3
-REPORT_LENGTH = 1500  # characters of each
 
 _SEASON = {"type": "integer", "description": "Season, such as 2025. Leave out for the latest one."}
 
@@ -112,13 +108,6 @@ DECLARATIONS: List[dict] = [
                       "Leave out to start with the best: the highest, or the lowest for " + ", ".join(LOWER_IS_BETTER) + "."},
             "season": _SEASON,
         },
-    ),
-    _declare(
-        "search_scouting_reports",
-        "Search this site's saved scouting reports on NFL receivers and quarterbacks by meaning, such as how a player "
-        "wins or who plays in a certain style.",
-        {"query": {"type": "string", "description": "What to look for, in a few words.", "maxLength": 200}, "season": _SEASON},
-        ["query"],
     ),
     _declare(
         "get_fantasy_outlook",
@@ -247,20 +236,6 @@ def query_ngs_metrics(db, player: Optional[str] = None, position: Optional[str] 
     }
 
 
-def search_scouting_reports(db, query: str, season: Optional[int] = None) -> dict:
-    vector = ScoutingAgent().embed_text(query)
-    if not vector:
-        raise LookupFailed("The scouting reports can't be searched right now.")
-    matches, total = find_reports(db, vector, REPORTS_SHOWN, season)
-    if not total:
-        raise LookupFailed("There are no scouting reports to search on this site yet.")
-    return {
-        "source": "Scouting reports saved on this site, written by its AI or its own rules, closest match first",
-        "reports": [{"player": report.player_name, "season": report.season, "text": report_to_show(db, report)[:REPORT_LENGTH]}
-                    for report, _ in matches],
-    }
-
-
 def get_fantasy_outlook(db, scoring: str, players: List[str], week: Optional[int] = None) -> dict:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     try:
@@ -322,7 +297,7 @@ def run(name: str, arguments: dict, scoring: str) -> dict:
                 return get_fantasy_outlook(db, scoring, **arguments)
             if name in FANTASY_DETAILS:
                 return get_fantasy_detail(db, name, scoring, arguments)
-            return {"get_team_figures": get_team_figures, "query_ngs_metrics": query_ngs_metrics, "search_scouting_reports": search_scouting_reports}[name](db, **arguments)
+            return {"get_team_figures": get_team_figures, "query_ngs_metrics": query_ngs_metrics}[name](db, **arguments)
     except LookupFailed:
         raise
     except Exception:

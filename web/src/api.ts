@@ -76,19 +76,12 @@ export interface QuarterbackWeek { week: number; attempts: number; time_to_throw
 export interface Trend<W, T> { weeks: W[]; seasons?: T[] }
 
 /** `can_rewrite` is false when a report is saved and this visitor may not replace it. */
-export interface SavedDossier { player_id: string; season: number; dossier: string | null; indexed: boolean; can_rewrite: boolean }
-export interface GeneratedDossier { player_id: string; player_name: string; position_type: string; dossier: string; indexed: boolean; can_rewrite: boolean }
-
-export interface SearchMatch { player_id: string; player_name: string; season: number; dossier: string; similarity_score: number }
-export interface SearchResponse { results: SearchMatch[]; total_indexed: number }
+export interface SavedDossier { player_id: string; season: number; dossier: string | null; can_rewrite: boolean }
+export interface GeneratedDossier { player_id: string; player_name: string; position_type: string; dossier: string; can_rewrite: boolean }
 
 export interface SystemStatus {
   seasons: number[];
-  /** Searchable dossiers by season, keyed by the year as a string. */
-  indexed_dossiers: Record<string, number>;
   ai_configured: boolean;
-  /** Whether this visitor may rebuild the search index. Older versions of the API leave it out. */
-  can_index?: boolean;
   ai_model: string;
 }
 

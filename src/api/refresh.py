@@ -8,8 +8,6 @@ from typing import Callable, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from src.agents.scouting_writer import ScoutingAgent
-from src.analytics.reports import renew_vectors
 from src.db.session import SessionLocal
 from src.fantasy import ingest
 from src.ingestion import ngs_loader, player_stats, team_stats
@@ -33,15 +31,6 @@ def refresh_ngs() -> None:
     ngs_loader.ingest_seasons(seasons)
 
 
-def refresh_vectors() -> None:
-    """Search works without the reports this is for, so a failure doesn't fail the run. The next one tries again."""
-    try:
-        with SessionLocal() as db:
-            renew_vectors(db, ScoutingAgent())
-    except Exception as error:
-        logger.warning("The search vectors weren't renewed (%s)", type(error).__name__)
-
-
 def _outcome(name: str, load: Callable[[], None]) -> str:
     try:
         load()
@@ -63,5 +52,4 @@ def refresh_data():
         "positions": _outcome("player stats", player_stats.refresh),
         "teams": _outcome("team stats", team_stats.refresh),
     }
-    refresh_vectors()
     return JSONResponse(outcomes, status_code=500 if "failed" in outcomes.values() else 200)

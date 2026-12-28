@@ -12,7 +12,6 @@ from src.api import main, web
 from src.api.web import mount_web
 from src.db.models import FantasyPlayer, PlayerStat, ScoutingDossier
 from src.db.session import get_db
-from tests.conftest import UNIT_VECTOR
 
 
 @pytest.fixture
@@ -52,24 +51,16 @@ def test_saved_dossier_is_read_per_season_and_never_generated(client, two_season
     two_seasons.commit()
 
     saved = client.get("/api/scout/dossier/wr1?season=2024").json()
-    assert (saved["dossier"], saved["indexed"]) == ("Saved", False)
+    assert saved["dossier"] == "Saved"
     assert client.get("/api/scout/dossier/wr1?season=2025").json()["dossier"] is None
     assert two_seasons.query(ScoutingDossier).count() == 1
 
 
 @pytest.mark.parametrize("key, configured", [("", False), ("your_ai_gateway_api_key_here", False), ("real", True)])
-def test_status_reports_index_size_and_the_ai_key(client, two_seasons, monkeypatch, key, configured):
+def test_status_reports_the_seasons_and_the_ai_key(client, monkeypatch, key, configured):
     monkeypatch.setenv("AI_GATEWAY_API_KEY", key)
-    two_seasons.add_all([
-        ScoutingDossier(player_id="a", player_name="A", season=2024, dossier_text="x", embedding=UNIT_VECTOR),
-        ScoutingDossier(player_id="old", player_name="O", season=2024, dossier_text="from another model", embedding=[0.02] * 768),
-        ScoutingDossier(player_id="b", player_name="B", season=2024, dossier_text="not searchable"),
-    ])
-    two_seasons.commit()
-
     status = client.get("/api/system/status").json()
     assert status["seasons"] == [2025, 2024]
-    assert status["indexed_dossiers"] == {"2024": 1}
     assert status["ai_configured"] is configured
     assert status["ai_model"] == "openai/gpt-4o-mini"
 
@@ -77,14 +68,6 @@ def test_status_reports_index_size_and_the_ai_key(client, two_seasons, monkeypat
 def test_other_websites_may_not_read_the_api(client):
     response = client.get("/api/analytics/seasons", headers={"Origin": "https://evil.example"})
     assert "access-control-allow-origin" not in response.headers
-
-
-@pytest.mark.parametrize("change, says", [
-    ({"query": "x" * 301}, "300 characters"), ({"limit": 21}, "1 to 20"), ({"limit": -1}, "1 to 20"),
-])
-def test_a_search_too_large_is_refused_in_a_sentence(client, change, says):
-    response = client.post("/api/analytics/semantic-search", json={"query": "deep threat", **change})
-    assert response.status_code == 422 and says in response.json()["detail"]
 
 
 def test_built_web_app_is_served_without_hiding_the_api(tmp_path):
@@ -139,10 +122,10 @@ def title(page):
 
 
 def test_each_page_says_what_it_is(site):
-    first, search = site("/"), site("/Search/")
-    assert title(first) == "Apex: See what the box score misses" and title(search) == "Search | Apex"
+    first, compare = site("/"), site("/Compare/")
+    assert title(first) == "Apex: See what the box score misses" and title(compare) == "Compare | Apex"
     assert "what it leaves out" in tag(first, "description")
-    assert tag(first, "og:description") == tag(first, "description") != tag(search, "description")
+    assert tag(first, "og:description") == tag(first, "description") != tag(compare, "description")
     assert tag(first, "og:image") == "http://localhost:8000/share.png"
     assert tag(first, "twitter:card") == "summary_large_image"
     for name in ("title", "description", "image", "image:alt"):

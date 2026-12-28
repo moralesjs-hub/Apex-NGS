@@ -9,20 +9,17 @@ const B = { player_id: "b", player_name: "Emeka Egbuka", team: "TB" };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 let saved: Record<string, string>;
-let ai: boolean;
 let mayRewrite: boolean;
 let write: (url: string) => Promise<Response>;
 const fetchMock = vi.fn((url: string, init: RequestInit = {}) => {
   if (init.method === "POST") return write(url);
-  if (url === "/api/system/status") return Promise.resolve(json({ ai_configured: ai }));
   const id = /dossier\/(\w+)/.exec(url)![1]!;
-  return Promise.resolve(json({ player_id: id, season: 2026, dossier: saved[id] ?? null, indexed: false, can_rewrite: !saved[id] || mayRewrite }));
+  return Promise.resolve(json({ player_id: id, season: 2026, dossier: saved[id] ?? null, can_rewrite: !saved[id] || mayRewrite }));
 });
 const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url);
 
 beforeEach(() => {
   saved = {};
-  ai = false;
   mayRewrite = true;
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -38,8 +35,8 @@ function show(first: DossierProps) {
   const { rerender } = render(tree(first));
   return (props: DossierProps) => rerender(tree(props));
 }
-const written = (id: string, text: string, indexed = false) =>
-  json({ player_id: id, player_name: id, position_type: "WR/TE", dossier: text, indexed, can_rewrite: mayRewrite });
+const written = (id: string, text: string) =>
+  json({ player_id: id, player_name: id, position_type: "WR/TE", dossier: text, can_rewrite: mayRewrite });
 
 it("loads the saved report and does not write one by itself", async () => {
   saved.a = "### Tactical Scouting Dossier: Jakobi Meyers\n\nSaved text";
@@ -52,7 +49,7 @@ it("loads the saved report and does not write one by itself", async () => {
   expect(posts()).toEqual([]);
 });
 
-it("writes a report, then explains why it is not searchable", async () => {
+it("writes a report when asked", async () => {
   let finish!: (r: Response) => void;
   write = () => new Promise((resolve) => { finish = resolve; });
   show({ player: A, kind: "qb", season: 2026 });
@@ -62,28 +59,16 @@ it("writes a report, then explains why it is not searchable", async () => {
   expect(posts()).toEqual(["/api/scout/qb/a?season=2026"]);
   await act(async () => finish(written("a", "New text")));
   expect(await screen.findByText("New text")).toBeTruthy();
-  expect(await screen.findByText(/AI is off on this site.*built-in rules/)).toBeTruthy();
 });
 
 it("offers no rewrite of a saved report to a visitor", async () => {
   mayRewrite = false;
-  ai = true;
   write = async () => written("a", "New text");
   show({ player: A, kind: "receiver", season: 2026 });
   await userEvent.click(await screen.findByRole("button", { name: "Write scouting report" }));
   expect(await screen.findByText("New text")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Write|Writing/ })).toBeNull();
-  expect((await screen.findByText(/could not be added to the search index/)).textContent).not.toContain("Write it again");
   expect(screen.getByRole("button", { name: "Export PDF report" })).toBeTruthy();
-});
-
-it("says nothing about search when the report was indexed", async () => {
-  ai = true;
-  write = async () => written("a", "New text", true);
-  show({ player: A, kind: "receiver", season: 2026 });
-  await userEvent.click(await screen.findByRole("button", { name: "Write scouting report" }));
-  expect(await screen.findByText("New text")).toBeTruthy();
-  expect(screen.queryByText(/not searchable/)).toBeNull();
 });
 
 it("keeps each player's report apart while one is being written", async () => {

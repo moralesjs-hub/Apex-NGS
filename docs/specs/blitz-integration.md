@@ -38,12 +38,12 @@ in the page. Styles turn it into the popup, the phone's sheet or the full page.
 ## Lookups
 
 `POST /api/blitz/lookup` with `{"name", "arguments", "scoring": "ppr" | "half" | "standard"}`. The names are
-`query_ngs_metrics`, `search_scouting_reports`, `get_fantasy_outlook`, `get_team_figures`, `recent_games`, `role_trend`,
+`query_ngs_metrics`, `get_fantasy_outlook`, `get_team_figures`, `recent_games`, `role_trend`,
 `opponent_allowed` and `with_without_teammate`; `src/blitz/tools.py` declares their arguments, and
 `src/app/api/chat/route.ts` in the Blitz repository describes them to the model. The answer is `{"result": {...}}`, or
 `{"error": "a sentence for the model"}`. Other websites' pages are refused (403), and so are bodies over 8 KB (413), unknown fields
-(400), a search over the daily limit (429) and more than 8 lookups at once in a server process (503). No key is needed: everything
-it returns is also on this site's pages. Only searches of the reports cost anything, so only those are counted.
+(400) and more than 8 lookups at once in a server process (503). No key is needed: everything
+it returns is also on this site's pages. None of it uses the AI, so nothing is counted.
 
 ## Both on one computer
 
@@ -63,13 +63,6 @@ BLITZ_URL=http://127.0.0.1:3000 uvicorn src.api.main:app --port 8000
 |---|---|---|
 | `AI_GATEWAY_API_KEY` | for all AI | none: AI is off and says so |
 | `AI_MODEL` | no | `openai/gpt-4o-mini` |
-| `AI_EMBEDDING_MODEL` | no | `openai/text-embedding-3-small`, at 768 dimensions |
-
-## Search vectors
-
-Reports saved before this change have vectors from another model, which can't be compared with new ones. Those vectors are
-shorter than 1 (0.59 to 0.60) and new ones are exactly 1 long, so search leaves the old ones out, and the refresh job
-makes new vectors for them in place. The report text doesn't change and there is no migration.
 
 ## Look
 

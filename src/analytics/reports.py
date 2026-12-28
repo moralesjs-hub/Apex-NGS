@@ -1,8 +1,6 @@
-"""The figures behind scouting reports, and the search through the saved ones."""
-import logging
-from typing import Any, Dict, List, Optional, Tuple
+"""The figures behind scouting reports, and how the saved ones are shown."""
+from typing import Any, Dict, Optional
 
-from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from src.agents import gateway
@@ -14,50 +12,6 @@ from src.analytics.metrics import (
     route_separation_index,
 )
 from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
-
-logger = logging.getLogger(__name__)
-
-RENEWED_AT_ONCE = 200
-
-
-def is_searchable():
-    """Vectors from the model used before are shorter than 1 and can't be compared with today's, which are 1 long."""
-    return func.vector_norm(ScoutingDossier.embedding).between(0.99, 1.01)
-
-
-def find_reports(
-    db: Session, vector: List[float], limit: int, season: Optional[int] = None
-) -> Tuple[List[Tuple[ScoutingDossier, float]], int]:
-    """The saved reports closest to a vector with their distance, and how many there are to search."""
-    filters = [is_searchable()]
-    if season is not None:
-        filters.append(ScoutingDossier.season == season)
-    total = db.query(ScoutingDossier).filter(*filters).count()
-    if total == 0:
-        return [], 0
-    distance = ScoutingDossier.embedding.cosine_distance(vector)
-    matches = db.query(ScoutingDossier, distance).filter(*filters).order_by(distance.asc()).limit(limit).all()
-    return [tuple(match) for match in matches], total
-
-
-def renew_vectors(db: Session, agent: ScoutingAgent) -> int:
-    """Makes new vectors, in one request, for reports that search has to leave out. Their text stays as it is."""
-    if not agent.api_key:
-        return 0
-    old = db.query(ScoutingDossier.id, ScoutingDossier.dossier_text).filter(
-        ScoutingDossier.embedding.is_not(None), ~is_searchable()
-    ).order_by(ScoutingDossier.id).limit(RENEWED_AT_ONCE).all()
-    db.rollback()  # gives the connection back, because the request can take seconds
-    vectors = agent.embed_texts([text for _, text in old]) if old else []
-    for (report_id, text), vector in zip(old, vectors):
-        # Not if someone replaced the report meanwhile.
-        db.execute(update(ScoutingDossier).where(
-            ScoutingDossier.id == report_id, ScoutingDossier.dossier_text == text
-        ).values(embedding=vector))
-    db.commit()
-    if old:
-        logger.info("Made new search vectors for %s of %s reports", len(vectors), len(old))
-    return len(vectors)
 
 
 def report_to_show(db: Session, saved: ScoutingDossier) -> str:

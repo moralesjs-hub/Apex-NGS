@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from src.api import blitz, limits, main
 from src.blitz import tools
-from src.db.models import AiUsage, FantasyGame, FantasyPlayer, PlayerStat, ScoutingDossier, TeamGame
+from src.db.models import AiUsage, FantasyGame, FantasyPlayer, PlayerStat, TeamGame
 from src.fantasy.lookups import LookupFailed
 from tests.conftest import passer, receiver
 
@@ -78,16 +78,6 @@ def test_leaders_start_with_the_best_also_when_lower_is_better(look_up, db):
     assert (first(), first(order="highest")) == ("Corner 60", "Corner 120")
 
 
-def test_a_search_of_the_reports_may_be_a_sentence(look_up, monkeypatch):
-    asked = []
-    monkeypatch.setattr(tools.ScoutingAgent, "embed_text", lambda self, text: asked.append(text) or [])
-    for length, says in ((200, "can't be searched"), (201, "up to 200")):
-        with pytest.raises(LookupFailed) as error:
-            look_up("search_scouting_reports", query="x" * length)
-        assert says in str(error.value)
-    assert asked == ["x" * 200]
-
-
 @pytest.mark.parametrize("args, says", [
     ({"player": "Allen"}, "Josh Allen (QB, CIN)"), ({"player": "Nobody"}, "No player called Nobody"), ({}, "needs a player or a position"),
     ({"position": "QB", "metric": "player_id"}, "metric must be one of"), ({"position": "QB", "season": 1999}, "2025, 2024 only"),
@@ -98,18 +88,14 @@ def test_what_cannot_be_looked_up_is_explained(look_up, args, says):
     assert says in str(error.value)
 
 
-def test_reports_that_cannot_be_searched_and_missing_projections_are_explained(look_up, db):
-    db.add(ScoutingDossier(player_id="a", player_name="A", season=2025, dossier_text="x", embedding=[0.02] * 768))
-    db.commit()
-    for name, args in (("search_scouting_reports", {"query": "deep threat"}), ("get_fantasy_outlook", {"players": ["Ja'Marr Chase"]})):
-        with pytest.raises(LookupFailed) as error:
-            look_up(name, **args)
-        assert str(error.value) != tools.BROKEN
+def test_missing_projections_are_explained(look_up):
+    with pytest.raises(LookupFailed) as error:
+        look_up("get_fantasy_outlook", players=["Ja'Marr Chase"])
+    assert str(error.value) != tools.BROKEN
 
 
 @pytest.fixture
-def ask(look_up, session_factory, monkeypatch):
-    monkeypatch.setattr(blitz, "SessionLocal", session_factory)
+def ask(look_up):
     client = TestClient(main.app)
     return lambda name, headers=None, **more: client.post("/api/blitz/lookup", json={"name": name, **more}, headers=headers)
 
@@ -129,15 +115,6 @@ def test_a_broken_lookup_says_nothing_about_why(ask, monkeypatch):
 
     monkeypatch.setattr(tools, "available_seasons", broken)
     assert ask("query_ngs_metrics", arguments={"position": "WR"}).json() == {"error": tools.BROKEN}
-
-
-def test_only_searches_of_the_reports_are_counted(ask, monkeypatch):
-    monkeypatch.setenv("AI_LOOKUPS_PER_VISITOR", "1")
-    monkeypatch.setattr(tools, "search_scouting_reports", lambda db, query: {"reports": []})
-    search = {"arguments": {"query": "deep threat"}}
-    assert ask("search_scouting_reports", arguments={}).json() == {"error": "search_scouting_reports needs query."}
-    assert [ask("search_scouting_reports", **search).status_code for _ in range(2)] == [200, 429]
-    assert ask("query_ngs_metrics", arguments={"position": "WR"}).status_code == 200
 
 
 def test_other_websites_large_bodies_and_a_crowd_are_refused(ask, monkeypatch):

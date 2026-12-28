@@ -14,9 +14,6 @@ class OfflineAgent(main.ScoutingAgent):
     def _call_resilient_llm(self, prompt):
         return None
 
-    def embed_text(self, text):
-        return [0.1] * 768
-
 
 @pytest.fixture
 def client(two_seasons, monkeypatch):
@@ -102,13 +99,6 @@ def test_scouting_keeps_one_dossier_per_season(client, two_seasons, position, pl
     assert dossier_seasons(two_seasons, player_id) == [2024, 2025]
 
 
-def test_batch_index_tags_dossiers_with_the_selected_season(client, two_seasons):
-    assert client.post("/api/scout/batch-index?season=2024").json()["indexed_count"] == 3
-
-    assert dossier_seasons(two_seasons, "wr1") == [2024]
-    assert dossier_seasons(two_seasons, "qb1") == [2024]
-
-
 def test_pdf_uses_the_selected_seasons_metrics_and_dossier(client, two_seasons, monkeypatch):
     for season in (2024, 2025):
         two_seasons.add(ScoutingDossier(player_id="wr1", season=season, dossier_text=f"dossier {season}"))
@@ -127,16 +117,6 @@ def test_pdf_uses_the_selected_seasons_metrics_and_dossier(client, two_seasons, 
     assert "2025" in res.headers["content-disposition"]
     assert captured["dossier_text"] == "dossier 2025"
     assert captured["player_data"]["separation"] == 4.0
-
-
-@pytest.mark.parametrize("key, owner, can_index", [
-    ("a key", True, True), ("a key", False, False), (None, True, False), ("your_ai_gateway_api_key_here", True, False),
-])
-def test_status_says_who_can_build_the_index(client, monkeypatch, key, owner, can_index):
-    monkeypatch.setenv("ADMIN_TOKEN", "secret")
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", key or "")
-    headers = {"X-Admin-Token": "secret" if owner else "guess"}
-    assert client.get("/api/system/status", headers=headers).json()["can_index"] is can_index
 
 
 def rostered(db, player_id, team, status="ACT", last_season=2025):
@@ -174,3 +154,16 @@ def test_the_leaderboards_work_without_the_fantasy_tables(client, two_seasons):
     FantasyPlayer.__table__.drop(two_seasons.connection())
     two_seasons.commit()
     assert now_team(client) is None and now_team(client, "qbs") is None
+
+
+def test_percentiles_rank_player_within_cohort(client, add_receiver):
+    for player_id, separation in [("a", 2.0), ("b", 3.0), ("c", 4.0), ("d", 5.0)]:
+        add_receiver(player_id, season=2026, avg_separation=separation)
+
+    response = client.get("/api/analytics/player-percentiles/c")
+
+    assert response.json()["percentiles"]["separation"] == 75.0
+
+
+def test_percentiles_unknown_player_is_404(client):
+    assert client.get("/api/analytics/player-percentiles/nobody").status_code == 404

@@ -1,5 +1,5 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, postJson, request, useStatus, writeDossierKey, type GeneratedDossier, type Player, type SavedDossier } from "../api";
+import { ApiError, postJson, request, writeDossierKey, type GeneratedDossier, type Player, type SavedDossier } from "../api";
 import css from "./Dossier.module.css";
 import { Message } from "./Message";
 import { PdfExport } from "./PdfExport";
@@ -17,7 +17,6 @@ export function Dossier(props: DossierProps) {
 function Report({ player, kind, season }: DossierProps) {
   const id = player.player_id;
   const client = useQueryClient();
-  const status = useStatus();
   const savedKey = ["dossier", id, season];
   const writeKey = writeDossierKey(kind, id, season);
 
@@ -30,12 +29,10 @@ function Report({ player, kind, season }: DossierProps) {
     mutationKey: writeKey,
     mutationFn: () =>
       postJson<GeneratedDossier>(`/api/scout/${kind}/${encodeURIComponent(id)}?season=${season}`, undefined, WRITE_TIMEOUT_MS),
-    onSuccess: async ({ dossier, indexed, can_rewrite }) => {
+    onSuccess: async ({ dossier, can_rewrite }) => {
       // A slower read of the old report must not overwrite the new one.
       await client.cancelQueries({ queryKey: savedKey });
-      client.setQueryData<SavedDossier>(savedKey, { player_id: id, season, dossier, indexed, can_rewrite });
-      void client.invalidateQueries({ queryKey: ["status"] });
-      void client.invalidateQueries({ queryKey: ["search"] });
+      client.setQueryData<SavedDossier>(savedKey, { player_id: id, season, dossier, can_rewrite });
     },
   });
   // Read from the shared cache, so coming back to a player still shows the writing in progress.
@@ -54,11 +51,8 @@ function Report({ player, kind, season }: DossierProps) {
       ) : saved.isError && !saved.data ? (
         <Message title={saved.error.message} onRetry={() => void saved.refetch()}>The saved report could not be loaded.</Message>
       ) : text ? (
-        <>
-          {/* The page has a title already. */}
-          <Prose text={text.replace(/^### Tactical Scouting Dossier:.*\n+/, "")} level={4} lines={12} about="the scouting report" />
-          {!saved.data.indexed && !writing && <p className={css.note}>{notSearchable(status.data?.ai_configured, saved.data.can_rewrite)}</p>}
-        </>
+        // The page has a title already.
+        <Prose text={text.replace(/^### Tactical Scouting Dossier:.*\n+/, "")} level={4} lines={12} about="the scouting report" />
       ) : (
         !writing && <p className="muted">No report has been written for {season} yet.</p>
       )}
@@ -83,12 +77,4 @@ function Report({ player, kind, season }: DossierProps) {
       </div>
     </section>
   );
-}
-
-function notSearchable(aiConfigured: boolean | undefined, canRewrite: boolean) {
-  if (aiConfigured === false)
-    return "Saved, but not searchable, because AI is off on this site. Reports are then written by built-in rules.";
-  if (aiConfigured)
-    return `Saved, but not searchable, because it could not be added to the search index.${canRewrite ? " Write it again to retry." : ""}`;
-  return "Saved, but not searchable.";
 }

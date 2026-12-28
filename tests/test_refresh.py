@@ -1,19 +1,15 @@
 """The route the host's scheduler calls to refresh the data."""
-import json
 from datetime import date
 
-import httpx
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from src.agents.scouting_writer import ScoutingAgent
-from src.analytics.reports import is_searchable
 from src.api import main, refresh
-from src.db.models import NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
+from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.fantasy import ingest
 from src.ingestion import ngs_loader, player_stats, team_stats
-from tests.conftest import UNIT_VECTOR, passer, receiver
+from tests.conftest import passer, receiver
 
 SECRET = "a long random secret"
 CALLED = {"Authorization": f"Bearer {SECRET}"}
@@ -78,58 +74,6 @@ def test_a_run_sent_twice_is_not_a_failure(client, loads):
     loads[1]["fantasy"] = ingest.AlreadyRunning("busy")
 
     assert client.get("/api/cron/refresh", headers=CALLED).status_code == 200
-
-
-# Search vectors from the model used before
-
-@pytest.fixture
-def reports(db, session_factory, monkeypatch):
-    """Two reports with old vectors, one with a new one and one without any. Give the reply to get the requests."""
-    old = [0.6 * value for value in UNIT_VECTOR]
-    for name, vector in [("old1", old), ("new", UNIT_VECTOR), ("old2", old), ("none", None)]:
-        db.add(ScoutingDossier(player_id=name, player_name=name, season=2026, dossier_text=f"Report on {name}", embedding=vector))
-    db.commit()
-    monkeypatch.setattr(refresh, "SessionLocal", session_factory)
-    requests = []
-
-    def _answer(reply):
-        def server(request):
-            requests.append(json.loads(request.content))
-            return reply
-        monkeypatch.setattr(refresh, "ScoutingAgent", lambda: ScoutingAgent(api_key="key", transport=httpx.MockTransport(server)))
-        return requests
-
-    return _answer
-
-
-def searchable(db):
-    db.expire_all()
-    return {row.player_id for row in db.query(ScoutingDossier).filter(is_searchable())}
-
-
-def test_old_vectors_are_replaced_in_one_request_and_only_once(client, loads, reports, db):
-    # The vectors may come back in any order.
-    requests = reports(httpx.Response(200, json={"data": [
-        {"index": 1, "embedding": [0.0, 5.0] + [0.0] * 766}, {"index": 0, "embedding": [3.0, 0.0] + [0.0] * 766}]}))
-    assert searchable(db) == {"new"}
-    for _ in range(2):
-        assert client.get("/api/cron/refresh", headers=CALLED).status_code == 200
-
-    assert [request["input"] for request in requests] == [["Report on old1", "Report on old2"]]
-    assert searchable(db) == {"old1", "new", "old2"}
-    rows = {row.player_id: row for row in db.query(ScoutingDossier)}
-    assert [list(rows[name].embedding[:2]) for name in ("old1", "old2")] == [[1.0, 0.0], [0.0, 1.0]]
-    assert rows["none"].embedding is None and {row.dossier_text for row in rows.values()} == {f"Report on {name}" for name in rows}
-
-
-@pytest.mark.parametrize("reply", [
-    httpx.Response(503), httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0] * 768}]}),
-    httpx.Response(200, json={"data": [{"index": n, "embedding": [1.0] * 5} for n in range(2)]}),
-])
-def test_a_failure_to_replace_them_does_not_fail_the_refresh(client, loads, reports, db, reply):
-    reports(reply)
-    assert client.get("/api/cron/refresh", headers=CALLED).status_code == 200
-    assert searchable(db) == {"new"}
 
 
 @pytest.mark.parametrize("today, current", [(date(2026, 12, 26), 2026), (date(2027, 2, 1), 2026), (date(2027, 9, 1), 2027)])
