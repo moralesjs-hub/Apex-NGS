@@ -10,7 +10,7 @@ export function PositionNav({ own }: { own: Record<string, Record<string, string
         <div key={group.label} className={css.group} role="group" aria-label={group.label}>
           <span className={css.label} aria-hidden="true">{group.label}</span>
           {group.positions.map((p) => (
-            <ScreenLink key={p.path} path={p.path} extra={own[p.path]} state={{ chosen: true }} aria-label={p.label} title={p.label}>
+            <ScreenLink key={p.path} path={p.path} extra={own[p.path]} state={{ chosen: true }} aria-label={`${p.short}, ${p.label.toLowerCase()}`} title={p.label}>
               {p.short}
             </ScreenLink>
           ))}
