@@ -8,7 +8,7 @@ import math
 import os
 import re
 import time
-from typing import AsyncIterator, List, Optional
+from typing import List, Optional
 
 import httpx
 
@@ -130,50 +130,6 @@ def embed(client: httpx.Client, key: str, texts: List[str], seconds: float) -> L
         raise Failed("unusable vectors")
     # Search tells these from the vectors of an earlier model by their length.
     return [[value / length for value in vector] for vector, length in zip(vectors, lengths)]
-
-
-async def _lines(response: httpx.Response) -> AsyncIterator[str]:
-    """Split at line feeds only. httpx also splits at characters that may stand inside the text, such as U+2028."""
-    rest = b""
-    async for part in response.aiter_bytes():
-        *lines, rest = (rest + part).split(b"\n")
-        for line in lines:
-            yield line.decode("utf-8", "replace")
-    yield rest.decode("utf-8", "replace")
-
-
-async def stream(client: httpx.AsyncClient, key: str, body: dict, seconds: float) -> AsyncIterator[dict]:
-    """The choices of one chat request as they arrive. Raises Failed if the stream ends before its last line.
-
-    `seconds` is how long to wait for each part. The caller limits the whole.
-    """
-    started, used = time.monotonic(), None
-    body = {"model": model(), "stream": True, **body}
-    try:
-        async with client.stream("POST", _address("chat/completions"), **_request(key, body, seconds)) as response:
-            if response.status_code != 200:
-                raise _refusal(response, await response.aread())
-            async for line in _lines(response):
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    _log(body["model"], started, used)
-                    return
-                try:
-                    part = json.loads(data)
-                    if part.get("error"):
-                        raise Failed("the stream reported an error")
-                    used = part.get("usage") or used
-                    choices = part.get("choices") or []
-                    choice = choices[0] if choices else None
-                except (ValueError, AttributeError, TypeError, LookupError):
-                    raise Failed("unreadable stream") from None
-                if isinstance(choice, dict):
-                    yield choice
-    except httpx.HTTPError as error:
-        raise _lost(error) from None
-    raise Failed("the stream was cut off")
 
 
 def text_of(reply: dict) -> Optional[str]:

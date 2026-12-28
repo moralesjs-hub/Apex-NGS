@@ -16,11 +16,43 @@
 .launcher:hover { background: var(--line); }
 .launcher[data-dragging] { cursor: grabbing; transition: none; }
 
-.waiting { position: fixed; z-index: 20; right: 20px; bottom: calc(var(--menu) + 20px); width: min(360px, 100% - 40px); border: 1px solid var(--line); border-radius: var(--radius); }
+/* The page behind the full chat has nothing to scroll. */
+:global(body:has(main[data-page="chat"]) #root) { min-height: calc(100dvh - var(--menu)); }
+
+/* As high up as the button was, and always inside the window. */
+.frame {
+  --width: 420px; --height: min(640px, 100dvh - 92px);
+  position: fixed; z-index: 20; margin: 0; padding: 0; overflow: hidden;
+  left: calc(20px + var(--x) * (100% - 40px - var(--width))); top: calc(72px + var(--y) * (100dvh - 92px - var(--height)));
+  width: var(--width); height: var(--height); max-width: none; max-height: none;
+  border: 1px solid var(--edge); border-radius: var(--radius); background: var(--blitz); color: var(--chalk);
+  /* The colour of the Blitz site, so that the two meet without an edge. */
+  --blitz: #0a0a0b;
+}
+.frame[open] { display: flex; flex-direction: column; }
+.frame::backdrop { background: var(--turf); }
+/* Between the site's menus, instead of a page of its own. */
+.frame[data-full] { z-index: 1; inset: max(60px, var(--top)) 0 max(var(--menu), var(--keyboard)); width: auto; height: auto; border: 0; border-radius: 0; }
+.bar { display: flex; justify-content: flex-end; flex: none; padding: 4px 4px 0; }
+.icon {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px;
+  border: 0; border-radius: var(--radius-small); background: transparent; color: var(--muted); cursor: pointer;
+}
+.icon:hover { background: var(--raised); color: var(--chalk); }
+.site { position: relative; flex: 1; min-height: 0; }
+.site > :global(.message) { position: absolute; inset: 0 0 auto; border: 0; background: none; }
+.site iframe { display: block; width: 100%; height: 100%; border: 0; color-scheme: dark; }
+.site iframe:not([data-ready]) { visibility: hidden; }
 
 @media (max-width: 760px) {
   .area { inset: 64px max(12px, env(safe-area-inset-right)) calc(var(--menu) + 12px) max(12px, env(safe-area-inset-left)); }
   /* Only the icon, so it covers as little as it can. */
   .launcher { padding: 0; }
   .launcher span:not(:global(.sr-only)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .frame {
+    inset: var(--top) 0 var(--keyboard); width: auto; height: auto; border: 0; border-radius: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  .frame[data-full] { top: max(52px, var(--top)); padding-top: 0; }
+  .icon { width: 44px; height: 44px; }
 }

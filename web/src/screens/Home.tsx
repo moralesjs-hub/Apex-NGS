@@ -1,8 +1,6 @@
 import { ArrowRight, ArrowUp } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { useNavigate } from "react-router";
 import { useQuarterbacks, useReceivers, useSeasons, useTeams } from "../api";
-import { MAX_LETTERS } from "../blitz/chat";
 import { useBlitz } from "../blitz/state";
 import { savedAnswers, QUESTIONS, streak, today, total } from "../goLong/goLong";
 import { FULL_NAMES, NICKNAMES } from "../teams";
@@ -109,20 +107,17 @@ const Leader = ({ path, extra, topic, name, figure, unit, children }: LeaderProp
 );
 
 function AskBlitz() {
-  const { busy, send, setDraft } = useBlitz();
+  const { ask } = useBlitz();
   const [text, setText] = useState("");
-  const navigate = useNavigate();
-  function ask(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
-    // An answer that is still coming can't be interrupted, so the question waits in the chat's own field.
-    if (busy) { if (text.trim()) setDraft(text); } else send(text, []);
-    void navigate("/blitz");
+    ask(text);
   }
   return (
-    <form className={`panel ${css.ask}`} onSubmit={ask}>
+    <form className={`panel ${css.ask}`} onSubmit={submit}>
       <h2><label htmlFor="ask-blitz">Ask Blitz a question</label></h2>
       <div>
-        <input id="ask-blitz" className="input" value={text} maxLength={MAX_LETTERS} autoComplete="off" placeholder="Who gets open the most?" onChange={(event) => setText(event.target.value)} />
+        <input id="ask-blitz" className="input" value={text} maxLength={2000} autoComplete="off" placeholder="Who gets open the most?" onChange={(event) => setText(event.target.value)} />
         <button type="submit" className="button primary" aria-label="Ask"><ArrowUp size={18} strokeWidth={1.75} aria-hidden="true" /></button>
       </div>
       <p className="muted">Scores, players, injuries, standings and fantasy.</p>

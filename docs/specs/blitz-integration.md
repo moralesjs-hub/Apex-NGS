@@ -5,64 +5,56 @@ assistant, reachable from every page, that looks figures up instead of rememberi
 
 ## Where Blitz is
 
-| Page | Floating button and popup | Blitz in the menu | Requests |
-|---|---|---|---|
-| Home, Stats, Fantasy Helper, Data status, Privacy, Terms, not found | yes | yes | allowed |
-| `/blitz` | no, the page is the chat | current | allowed |
-| `/go-long` | no | off | refused |
-| `/simulator`, both "Change a play" and "Caught or picked?" | no | off | refused |
-| The daily Go Long that comes before the site opens | no, the site isn't there yet | no menu | none are made |
+| Page | Floating button and popup | Blitz in the menu |
+|---|---|---|
+| Home, Stats, Fantasy Helper, Data status, Privacy, Terms, not found | yes | yes |
+| `/blitz` | no, the page is Blitz | current |
+| `/go-long` | no | off |
+| `/simulator`, both "Change a play" and "Caught or picked?" | no | off |
+| The daily Go Long that comes before the site opens | no, the site isn't there yet | no menu |
 
-Entering a game stops an answer that is still coming, closes the popup and keeps the chat. `App.tsx` marks these screens
-with `game`, and passes `off` and `page` to `BlitzProvider`. The server refuses a chat request whose `page` is a game
-(`blitz_off`). Only the first part of the address counts, decoded and in lower case, so `/simulator?m=1` is a game too. The browser says which page it is on, so that check is a second line and not a security boundary.
+Entering a game removes the frame, which stops an answer that is still coming. Finished answers are in Blitz's history. `App.tsx` marks
+these screens with `game`, and passes `off` and `page` to `BlitzProvider`. Blitz has an address of its own, so this keeps
+answers out of the way and is not a security boundary.
 
-## The chat API
+## The frame
 
-`POST /api/blitz/chat`, JSON:
+Blitz is the site in [sports-llm-web](https://github.com/moralesjs-hub/sports-llm-web), at `https://sports-llm-web.vercel.app`.
+`web/src/blitz/Blitz.tsx` shows it in one `<iframe>` that loads on first use and stays, because a frame starts over when it moves
+in the page. Styles turn it into the popup, the phone's sheet or the full page.
 
-```
-{
-  "messages": [{"role": "user" | "assistant", "content": "...", "images": [{"name": "...", "type": "image/png", "url": "data:image/png;base64,..."}]}],
-  "preferences": {"favorite_teams": ["Kansas City Chiefs"], "fantasy_format": "none" | "ppr" | "half_ppr" | "standard"},
-  "page": "/receivers"
-}
-```
+- Blitz allows only this site to frame it (`frame-ancestors`), and this site allows only Blitz as a frame (`frame-src`).
+- They talk with `postMessage`, and each checks the other's address and window. A preview deployment of this site is another address, so Blitz doesn't open there:
 
-The answer is `application/x-ndjson`, one JSON object a line:
+| From | Message | Meaning |
+|---|---|---|
+| Blitz | `{type: "blitz:ready"}` | It can take a question. Without this for 15 seconds, the visitor is told and can try again |
+| Blitz | `{type: "blitz:close"}` | Escape was pressed with nothing open in Blitz |
+| Apex | `{type: "blitz:ask", text}` | A question from Home |
 
-| Line | Meaning |
-|---|---|
-| `{"type":"tool","id":"...","name":"get_live_scores","state":"running"\|"done"\|"failed"}` | A lookup started or ended |
-| `{"type":"text","text":"..."}` | More of the answer |
-| `{"type":"error","message":"..."}` | It broke off, with a sentence for the visitor. Last line |
-| `{"type":"done"}` | Finished. Last line |
+- Browsers keep what a framed site saves apart from what it saves on its own address. So chats made here don't show on the Blitz
+  site, or the other way round. Safari deletes them when it is closed. One parent domain for both sites would end that.
 
-A stream that ends without `done` or `error` was cut off, and the client says so.
-Before the stream starts, errors are `{"detail": "a sentence for the visitor", "code": "..."}`: 400 `invalid`, 403
-`blitz_off` or `forbidden`, 413 `too_large`, 429 `rate_limited` (with `Retry-After`), 503 `not_configured` or `busy`.
-Nothing from the provider, no key and no exception text ever goes out.
+## Lookups
 
-Limits: 4 MB body, counted as it arrives; 40 messages; 2,000 characters in a visitor's message; 2 pictures a message and
-4 a request, PNG, JPEG or WebP, checked by their first bytes; 30,000 commas in the body, which bounds the items in its lists; 1,200 output tokens a step; 6 steps; 15 requests a minute,
-40 a day and 3 answers at the same time (in one server process) for each visitor, inside the site's daily AI total. Upstash Redis counts the minute when it is set up, or
-else the database does.
+`POST /api/blitz/lookup` with `{"name", "arguments", "scoring": "ppr" | "half" | "standard"}`. The names are
+`query_ngs_metrics`, `search_scouting_reports` and `get_fantasy_outlook`; `src/blitz/tools.py` declares their arguments, and
+`src/app/api/chat/route.ts` in the Blitz repository describes them to the model. The answer is `{"result": {...}}`, or
+`{"error": "a sentence for the model"}`. Other websites' pages are refused (403), and so are bodies over 8 KB (413), unknown fields
+(400), a search over the daily limit (429) and more than 8 lookups at once in a server process (503). No key is needed: everything
+it returns is also on this site's pages. Only searches of the reports cost anything, so only those are counted.
 
-`favorite_teams` only takes the names in `src/blitz/teams.py`; any other makes the request `invalid`,
-except the old name of a renamed team, which counts as the new one. The oldest messages of a long chat are accepted but not read:
-the model gets the latest 24,000 characters. Of the pictures it gets only those of the newest message that has any. Earlier
-ones become the words "[screenshot shared earlier]".
-
-To try it without a key or a network, run a stand-in for the gateway and point the API at it. The words "scores", "two", "slow",
-"break" and "down" in a message show a failed lookup, two lookups at once, a slow answer, one that is cut off and one that
-never starts. `AI_GATEWAY_URL` is ignored on Vercel.
+## Both on one computer
 
 ```bash
-python -m tests.fake_gateway 8090
-AI_GATEWAY_URL=http://127.0.0.1:8090 AI_GATEWAY_API_KEY=fake AI_CHATS_PER_VISITOR=1000 uvicorn src.api.main:app --port 8002
+# in sports-llm-web
+NEXT_PUBLIC_APEX_URL=http://localhost:8000 npm run build && AI_GATEWAY_API_KEY=... npx next start -p 3000
+# here
+(cd web && VITE_BLITZ_URL=http://127.0.0.1:3000 npm run build)
+BLITZ_URL=http://127.0.0.1:3000 uvicorn src.api.main:app --port 8000
 ```
 
-`GET /api/system/status` tells the site whether AI is on (`ai_configured`) and which model writes (`ai_model`).
+`tests/fake_gateway.py` stands in for the AI Gateway for this site's own AI features: set `AI_GATEWAY_URL` to it.
 
 ## Environment
 
@@ -71,7 +63,6 @@ AI_GATEWAY_URL=http://127.0.0.1:8090 AI_GATEWAY_API_KEY=fake AI_CHATS_PER_VISITO
 | `AI_GATEWAY_API_KEY` | for all AI | none: AI is off and says so |
 | `AI_MODEL` | no | `openai/gpt-4o-mini` |
 | `AI_EMBEDDING_MODEL` | no | `openai/text-embedding-3-small`, at 768 dimensions |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | none: the database counts |
 
 ## Search vectors
 

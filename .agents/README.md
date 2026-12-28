@@ -11,4 +11,4 @@ Guides for coding agents, copied from `moralesjs-hub/sports-llm-web`. The app do
 | `karpathy-guidelines` | https://github.com/multica-ai/andrej-karpathy-skills |
 | the others, such as `code-review`, `tdd` and `diagnosing-bugs` | https://github.com/mattpocock/skills |
 
-The Blitz guides are in `docs/skills/`.
+Blitz has its own repository: see `docs/specs/blitz-integration.md`.
