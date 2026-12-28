@@ -48,7 +48,8 @@ Limits: 4 MB body, counted as it arrives; 40 messages; 2,000 characters in a vis
 and 40 a day for each visitor, inside the site's daily AI total. Upstash Redis counts the minute when it is set up, or
 else the database does.
 
-`GET /api/health/data` tells the site whether AI is on: `ai_configured`, and `ai_model`.
+`GET /api/system/status` tells the site whether AI is on (`ai_configured`) and which model writes (`ai_model`). They replace
+`gemini_configured`, `primary_model` and `fallback_model`.
 
 ## Environment
 
