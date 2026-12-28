@@ -208,7 +208,7 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
   return (
     <div className={css.root} data-stale={stale || undefined}>
       <div className={css.filters}>
-        <input className="input" type="search" aria-label="Search by name or team" placeholder="Name or team, such as Bengals" value={q} onChange={(e) => change({ q: e.target.value })} />
+        <input className="input" type="search" aria-label="Search by name or team" placeholder="Name or team" value={q} onChange={(e) => change({ q: e.target.value })} />
         <label className={css.slider}>
           <span>At least <b>{min}</b> {size.label.toLowerCase()}</span>
           <input

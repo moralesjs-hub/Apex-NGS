@@ -54,7 +54,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
       />
     );
   }
-  return <main className={css.gate}><p className={css.brand}>Apex-NGS</p>{body}</main>;
+  return <main className={css.gate}><p className="brand"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</p>{body}</main>;
 }
 
 /** The page in the menu: today's result, and other sets for practice. Nothing here changes the day's score. */

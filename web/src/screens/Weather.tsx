@@ -1,10 +1,10 @@
-import { Clock, CloudRain, CloudSnow, type LucideIcon, Snowflake, Sun, Tent, Warehouse, Wind } from "lucide-react";
+import { Clock, CloudRain, CloudSnow, House, type LucideIcon, Snowflake, Sun, Warehouse, Wind } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { GameWeather, PickPlayer } from "../fantasy";
 import css from "./Weather.module.css";
 
 const SYMBOL: Record<GameWeather["kind"], LucideIcon> = {
-  fair: Sun, wind: Wind, rain: CloudRain, snow: CloudSnow, cold: Snowflake, indoors: Warehouse, roof: Tent, later: Clock,
+  fair: Sun, wind: Wind, rain: CloudRain, snow: CloudSnow, cold: Snowflake, indoors: House, roof: Warehouse, later: Clock,
 };
 
 /** Half PPR points compared with calm games, against the player's own average, in games from 2012 to 2025. */
