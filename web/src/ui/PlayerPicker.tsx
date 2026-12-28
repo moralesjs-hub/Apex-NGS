@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import type { Player } from "../api";
@@ -164,9 +165,7 @@ export function PlayerPicker({ label, players, value, onChange, tone, adding }: 
           onBlur={() => setOpen(false)}
           onKeyDown={onKeyDown}
         />
-        <svg className={css.chevron} width="12" height="8" viewBox="0 0 12 8" aria-hidden="true">
-          <path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDown size={18} strokeWidth={1.75} className={css.chevron} aria-hidden="true" />
         {open && (
           <div
             className={css.popup}

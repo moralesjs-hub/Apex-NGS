@@ -1,48 +1,42 @@
 .gate, .page { width: 100%; max-width: 640px; margin: 0 auto; font-size: 16px; display: grid; gap: 12px; align-content: start; }
 .gate { padding: 20px 16px 40px; }
-.brand { font-weight: 700; font-stretch: 122%; font-size: 15px; color: var(--muted); }
+.brand { font: 700 18px/1 var(--display); letter-spacing: -0.02em; }
 .title { font-size: clamp(38px, 10vw, 48px); font-weight: 700; }
-.years { color: var(--offense-bright); font-weight: 600; }
+.years { font-weight: 600; }
 .top { display: flex; justify-content: space-between; color: var(--muted); }
 
-.example { display: grid; gap: 6px; background: var(--panel); border-radius: var(--radius); padding: 10px 14px 14px; }
+.example { display: grid; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 16px; }
 .example .bar { background: var(--turf); margin-top: 6px; }
 .thrown { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
-.thrown b { color: var(--offense-bright); font-size: 20px; white-space: nowrap; }
+.thrown b { color: var(--accent-bright); font-size: 20px; white-space: nowrap; }
 .rules { padding-left: 20px; display: grid; gap: 4px; }
 
 .bar { height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; }
-.bar i { display: block; height: 100%; border-radius: 3px; background: var(--offense-bright); }
+.bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent-bright); }
 
-.main, .quiet {
-  width: 100%; min-height: 54px; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line);
-  font: 650 16px/1.2 var(--font); cursor: pointer;
-}
-.main { background: var(--offense-bright); border-color: var(--offense-bright); color: #1b1503; }
-.main:hover { background: #f3c859; }
-.main:disabled { opacity: 0.55; cursor: progress; }
-.quiet { min-height: 48px; background: none; color: var(--muted); font-weight: 560; }
-.quiet:hover { color: var(--chalk); border-color: var(--muted); }
+.main, .quiet { width: 100%; min-height: 54px; font-size: 16px; }
+.quiet { min-height: 48px; }
 
 .box { height: 54px; font-size: 18px; font-weight: 600; background: var(--panel); }
 .miss { color: var(--bad); min-height: 24px; }
 .found { display: grid; gap: 6px; }
 .found button {
   display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px; text-align: left;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--chalk); font: 600 16px/1.2 var(--font); cursor: pointer;
+  border: 1px solid var(--edge); border-radius: var(--radius-small); background: var(--panel); color: var(--chalk); font: 600 16px/1.2 var(--font); cursor: pointer;
 }
-.found button:hover { border-color: var(--chalk); }
+.found button:hover { background: var(--raised); border-color: var(--muted); }
 .found button span { font-weight: 400; }
 
-.throw, .incomplete { font-size: clamp(34px, 10vw, 54px); font-weight: 800; font-stretch: 120%; line-height: 1; color: var(--offense-bright); }
+.throw, .incomplete { font-size: clamp(34px, 10vw, 54px); font-weight: 700; line-height: 1; color: var(--accent-bright); }
 .incomplete { color: var(--bad); }
-.field { display: block; width: 100%; background: var(--panel); border-radius: var(--radius); }
+.field { display: block; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .field text { fill: var(--muted); font-size: 16px; font-weight: 600; text-anchor: middle; }
 .ground { stroke: var(--line); stroke-width: 2; fill: none; }
-.arc { stroke: var(--offense-bright); stroke-width: 3; stroke-dasharray: 7 7; fill: none; }
+.arc { stroke: var(--accent-bright); stroke-width: 3; stroke-dasharray: 7 7; fill: none; }
 .ball { fill: #b9703d; stroke: var(--chalk); stroke-width: 1.5; }
 
-.marks { font-size: clamp(20px, 6.4vw, 28px); letter-spacing: 2px; }
+/* A bar for each of the ten, as high as the throw was long. */
+.throws { display: flex; align-items: end; gap: 4px; height: 56px; border-bottom: 1px solid var(--edge); }
+.throws i { flex: 1; border-radius: 3px 3px 0 0; background: var(--accent); }
 .list, .all ul { list-style: none; padding: 0; }
 .list li, .all li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
-.all summary { cursor: pointer; min-height: 44px; display: list-item; padding: 10px 0; }

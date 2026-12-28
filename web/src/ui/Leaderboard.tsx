@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { memo } from "react";
 import type { Player } from "../api";
 import { teamText } from "../teams";
@@ -70,14 +71,13 @@ export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, cap
   const { selectedId, highlightId, onHighlight, onSelect } = rest;
   const header = (key: string, label: string, title: string | undefined, first: Sort["dir"]) => {
     const active = sort.key === key;
+    const Arrow = active && sort.dir === "asc" ? ArrowUp : ArrowDown;
     const next = active ? (sort.dir === "asc" ? "desc" : "asc") : first;
     return (
       <th key={key} scope="col" aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined} className={key === "team" ? css.team : undefined}>
         <button type="button" title={title} onClick={() => onSort({ key, dir: next })}>
           {label}
-          <svg width="8" height="6" aria-hidden="true" className={css.arrow}>
-            <path d={active && sort.dir === "asc" ? "M0 6 4 0 8 6Z" : "M0 0 4 6 8 0Z"} />
-          </svg>
+          <Arrow size={14} strokeWidth={1.75} className={css.arrow} aria-hidden="true" />
         </button>
       </th>
     );

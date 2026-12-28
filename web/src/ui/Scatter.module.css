@@ -14,7 +14,7 @@
 .mark { stroke: var(--panel); stroke-width: 2; }
 .selected { fill: var(--offense-bright); stroke: var(--panel); stroke-width: 2; }
 .halo { fill: none; stroke: var(--chalk); stroke-width: 2; }
-.dot:focus-visible .halo { stroke: var(--offense-bright); stroke-width: 3; }
+.dot:focus-visible .halo { stroke: var(--accent-bright); stroke-width: 3; }
 .labels { pointer-events: none; }
 .labels text { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 .label { fill: var(--muted); font-size: 12px; }

@@ -458,7 +458,7 @@ export function Lineup() {
     answer = (
       <div className={css.answer} aria-busy={lineup.isPlaceholderData}>
         {lineup.error && (
-          <p className={css.caution}>
+          <p className="callout">
             {lineup.error.message} This is the last lineup that loaded.{" "}
             <button type="button" className={css.link} onClick={() => void lineup.refetch()}>Try again</button>
           </p>
@@ -488,9 +488,12 @@ export function Lineup() {
 
   return (
     <>
-      <header className={css.top}>
-        <h1>Set my lineup</h1>
-        {roster.length > 0 ? (
+      <header className="head">
+        <div>
+          <h1>Set my lineup</h1>
+          {roster.length === 0 && <p className="lede">Add your players once and get your best lineup every week, the close calls, and how this tool would have done with your team.</p>}
+        </div>
+        {roster.length > 0 && (
           <Settings
             status={status.data}
             week={week}
@@ -498,8 +501,6 @@ export function Lineup() {
             onWeek={changeWeek}
             onScoring={(next) => { rememberScoring(next); set({ scoring: next }); }}
           />
-        ) : (
-          <p className={css.promise}>Add your players once and get your best lineup every week, the close calls, and how this tool would have done with your team.</p>
         )}
       </header>
       <p role="status" className="sr-only">{said}</p>
@@ -512,7 +513,7 @@ export function Lineup() {
         onWeek={changeWeek}
       />
       {(foreign || isExample) && (
-        <div className={css.foreign}>
+        <div className="callout">
           <p>
             {isExample ? "This is an example roster." : "This isn't the roster saved on this device."}{" "}
             {foreign ? "The saved one is kept until you change this one." : rosterOpen ? "Clear it to enter your own." : "Choose Edit roster to enter your own."}

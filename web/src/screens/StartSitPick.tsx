@@ -1,3 +1,4 @@
+import { CircleAlert } from "lucide-react";
 import type { Ref } from "react";
 import { formatPoints, formatResults, localTime, useWeather, zone, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
@@ -78,7 +79,7 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
           </p>
         )}
         {pick.notice && (
-          <p className={css.caution}>
+          <p className={`callout ${css.caution}`}>
             {pick.label && pick.chance === null && <><strong>{pick.label}.</strong> </>}
             {pick.notice}
           </p>
@@ -87,7 +88,7 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
       </div>
       {warnings.length > 0 && (
         <ul className={css.warnings} aria-label="Player status">
-          {warnings.map((p) => <li key={p.player_id}><strong>{p.player_name}:</strong> {statusNote(p)}</li>)}
+          {warnings.map((p) => <li key={p.player_id}><CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" /><span><strong>{p.player_name}:</strong> {statusNote(p)}</span></li>)}
         </ul>
       )}
       <StartSitChains pick={pick} slots={slots} />

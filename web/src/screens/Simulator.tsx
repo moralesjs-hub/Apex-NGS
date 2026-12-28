@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Component, type ReactNode, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { PlayClock } from "../simulator/clock";
@@ -8,7 +9,7 @@ import {
 import { type Mode, type ModeLinks, Modes, type ModesProps } from "../simulator/Modes";
 import { simulate } from "../simulator/motion";
 import { OddsBar } from "../simulator/OddsBar";
-import { Icon, Stage } from "../simulator/Stage";
+import { Stage } from "../simulator/Stage";
 import { type Coverage, COVERAGES, type Driver, type Play, ROUTES, SIDES, type Simulation, spaceText, type ThrowSetup } from "../simulator/types";
 import { capital, count, COVERAGE_HINTS, gameText, HARD, oddsText, ROUTE_HINTS, winningText } from "../simulator/words";
 import { useAddressNow, useUrlState } from "../state";
@@ -264,7 +265,7 @@ function Picker({ season, team, plays, play, onSeason, onOpen }: PickerProps) {
     <div className={css.pick} role="group" aria-label="Pick a play">
       <button type="button" ref={button} className={`button ${css.picked}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span>{play ? <>{between(play)}<small>{capital(routeText(play))}, {shortResult(play)}, {gameText(play)}</small></> : plays === undefined ? "Loading plays" : "Pick a play"}</span>
-        <Icon name="Down" size={14} />
+        <ChevronDown size={18} strokeWidth={1.75} aria-hidden="true" />
       </button>
       <div id={id} className={css.lists} data-open={open || undefined}>
         <select className="input" aria-label="Season" value={season} onChange={(e) => onSeason(Number(e.target.value))}>
@@ -488,7 +489,7 @@ function Settings({ play, setup, changes, onChange }: SettingsProps) {
         label="Pressure" was={was("pressure", real.pressure ? "yes" : "no")} options={["no", "yes"]} value={setup.pressure ? "yes" : "no"}
         chance={(option) => chanceWith({ pressure: option === "yes" })} onChange={(option) => pick({ pressure: option === "yes" })}
       />
-      <button type="button" className={css.more} aria-expanded={more} aria-controls={id} onClick={() => setMore(!more)}><Icon name="Play" size={12} />More settings</button>
+      <button type="button" className={css.more} aria-expanded={more} aria-controls={id} onClick={() => setMore(!more)}><ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />More settings</button>
       <div id={id} className={css.behind} data-open={more || undefined}>
         <Choice label="Side" was={was("side", real.side)} options={SIDES} value={setup.side} chance={(side) => chanceWith({ side })} onChange={(side) => pick({ side })} />
         <Slider

@@ -109,7 +109,7 @@ export function Search() {
                   : `No players were indexed for ${index.variables}. Check that AI_GATEWAY_API_KEY is valid and has credit left.`}
               </p>
             ) : index.isError ? (
-              <p className={css.error}>
+              <p className="error">
                 Indexing did not finish. {index.error.message}
                 {index.error instanceof ApiError && index.error.status === 0 && " Players finished before then are kept."}
               </p>

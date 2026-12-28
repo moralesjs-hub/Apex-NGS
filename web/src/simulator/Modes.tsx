@@ -15,7 +15,7 @@ export function Modes({ now, links, title, children }: ModesProps) {
   return (
     <div className={css.top}>
       <h1 className="sr-only" ref={title} tabIndex={-1}>Play simulator: {NAMES[now]}</h1>
-      <nav className={css.modes} aria-label="What to do">
+      <nav className={`segmented ${css.modes}`} aria-label="What to do">
         {(Object.keys(NAMES) as Mode[]).map((mode) => (
           <Link key={mode} to={screenLink(search, pathname, links[mode])} preventScrollReset aria-current={mode === now ? "page" : undefined}>{NAMES[mode]}</Link>
         ))}

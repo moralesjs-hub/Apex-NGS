@@ -6,10 +6,9 @@
 .ask { display: flex; flex-wrap: wrap; gap: 8px; }
 .ask input { flex: 1 1 160px; width: auto; min-width: 0; }
 .ask button { flex: none; }
-.error { padding-left: 12px; border-left: 3px solid var(--bad); overflow-wrap: anywhere; }
 .league {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px;
-  border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--panel); color: var(--chalk); font: inherit; text-align: left; cursor: pointer;
+  border: 1px solid var(--edge); border-radius: var(--radius-small); background: var(--panel); color: var(--chalk); font: inherit; text-align: left; cursor: pointer;
   transition: border-color 0.15s;
 }
 .league:hover { border-color: var(--muted); }
@@ -27,38 +26,33 @@
 .switch {
   appearance: none; field-sizing: content; justify-self: start; max-width: 100%; margin: -6px -8px; padding: 6px 30px 6px 8px; overflow: hidden; text-overflow: ellipsis;
   border: 0; border-radius: var(--radius-small); color: var(--chalk); font: inherit; font-weight: 700; cursor: pointer;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a3b9ae' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5'/%3E%3C/svg%3E") no-repeat right 9px center;
+  background: var(--chevron) no-repeat right 8px center;
 }
 .switch:hover { background-color: var(--raised); }
 .switch option { background: var(--panel); font-weight: 400; }
 .again { padding: 6px 4px; margin: -6px -4px; border: 0; background: none; color: var(--chalk); font: inherit; font-weight: 560; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.bar summary { width: fit-content; padding: 4px 0; color: var(--muted); font-size: 14px; cursor: pointer; }
-.bar summary:hover { color: var(--chalk); }
+.bar summary { font-size: 14px; }
 .bar ul { display: grid; gap: 4px; padding-left: 18px; max-width: 70ch; font-size: 14px; }
 
-.changes { display: grid; gap: 12px; padding: 14px; border-radius: var(--radius-small); background: var(--raised); animation: in 0.25s var(--ease); }
+.changes { display: grid; gap: 12px; padding: 14px; border-radius: var(--radius-small); background: var(--raised); }
 .changes h3 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; font-size: 16px; }
-.gain { color: var(--offense-bright); font-size: 15px; }
-.changes ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; padding: 0; list-style: none; }
-.changes li { display: grid; gap: 4px; align-content: start; padding: 10px 12px; border-radius: var(--radius-small); background: var(--panel); }
+.gain { color: var(--accent-bright); font-size: 15px; }
+.changes ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0 24px; padding: 0; list-style: none; }
+.changes li { display: grid; gap: 4px; align-content: start; padding: 10px 0; border-top: 1px solid var(--edge); }
 .changes li p { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
 .changes li p[class="muted"] { display: block; padding-left: 52px; font-size: 14px; }
-.word { font-size: 13px; font-weight: 620; color: var(--offense-bright); }
+.word { font-size: 13px; font-weight: 620; color: var(--accent-bright); }
 [data-word="Bench"] .word, [data-word="Bench"] b, .worth { color: var(--muted); }
 [data-word="Bench"] b { font-weight: 480; }
 .worth { font-variant-numeric: tabular-nums; }
 .changes > a { justify-self: start; }
 .changes > .muted, .changes > p:last-child { font-size: 14px; }
-.apart { padding: 2px 0 2px 12px; border-left: 3px solid var(--muted); max-width: 70ch; }
-.changes[data-done] svg { vertical-align: -2px; color: var(--offense-bright); }
-@keyframes in { from { opacity: 0; transform: translateY(6px); } }
-@media (prefers-reduced-motion: reduce) { .changes { animation: none; } }
+.changes[data-done] svg { vertical-align: -4px; color: var(--accent-bright); }
 @media (max-width: 760px) {
   .start button { justify-self: stretch; min-height: 48px; font-size: 16px; }
   .ask button, .ask input { min-height: 48px; }
   /* iOS zooms in on a smaller one. */
   .ask input { font-size: 16px; }
   .switch { min-height: 44px; margin-block: -8px; font-size: 16px; }
-  .bar summary { padding-block: 10px; }
   .again { padding-block: 12px; margin-block: -12px; }
 }

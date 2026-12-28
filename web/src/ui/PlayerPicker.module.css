@@ -5,12 +5,11 @@
 
 .control { position: relative; }
 .input { padding-right: 36px; text-overflow: ellipsis; }
-.chevron { position: absolute; right: 14px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
+.chevron { position: absolute; right: 10px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 
 .popup {
   position: absolute; z-index: 8; inset: calc(100% + 6px) 0 auto; min-width: min(100%, 240px); overflow: hidden;
-  background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-small);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  background: var(--raised); border: 1px solid var(--edge); border-radius: var(--radius-small);
 }
 .popup[data-above] { inset: auto 0 calc(100% + 6px); }
 .list {

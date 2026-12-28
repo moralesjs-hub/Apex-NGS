@@ -1,3 +1,4 @@
+import { Square, SquareCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatPoints, formatResults, gameTime, useWeather, zone, type GameWeather, type PickPlayer, type Scoring } from "../fantasy";
 import { slotInfo, type Call, type Lineup, type Slot } from "../lineup";
@@ -55,7 +56,7 @@ export function LineupResult({ changes, lineup, started, onStarted }: Props) {
         )}
       </div>
       {changes ?? <Started lineup={lineup} started={started} onStarted={onStarted} />}
-      {lineup.notice && <p className={css.caution}>{lineup.notice}</p>}
+      {lineup.notice && <p className="callout">{lineup.notice}</p>}
       <ol className={css.players} aria-label="Starters">
         {lineup.starters.map(({ slot, player, locked, absent }, i) =>
           player ? row(player, slot, locked, absent) : (
@@ -89,12 +90,10 @@ function Started({ lineup, started, onStarted }: Props) {
       <div className={css.actions}>
         {asked.map((p) => {
           const on = started.includes(p.player_id);
+          const Box = on ? SquareCheck : Square;
           return (
             <button key={p.player_id} type="button" className={`button ${css.toggle}`} aria-pressed={on} aria-label={`I started ${p.player_name}`} onClick={() => onStarted(p.player_id, !on, p.player_name)}>
-              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                <rect x="1" y="1" width="12" height="12" rx="3" />
-                {on && <path d="M4 7.2 6.2 9.4 10.2 4.8" />}
-              </svg>
+              <Box size={16} strokeWidth={1.75} aria-hidden="true" />
               {p.player_name}
             </button>
           );

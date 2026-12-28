@@ -65,10 +65,10 @@ function Report({ player, kind, season }: DossierProps) {
       )}
 
       <div role="status">
-        {writing && <p className={css.progress}>Writing the report. This can take up to 90 seconds.</p>}
+        {writing && <p className="muted">Writing the report. This can take up to 90 seconds.</p>}
       </div>
       {write?.status === "error" && (
-        <p role="alert" className={css.error}>
+        <p role="alert" className="error">
           The report was not received. {write.error?.message}
           {write.error instanceof ApiError && write.error.status === 0 && " If the API finishes it later, it will be saved."}
         </p>

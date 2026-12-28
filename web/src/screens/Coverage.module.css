@@ -7,8 +7,6 @@
 .mandate p { max-width: 65ch; }
 
 .listHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
-.listHead :global(.segmented) { background: var(--turf); }
-.listHead :global(.segmented) button { min-height: 40px; }
 
 .about { margin: 10px 0 14px; font-size: 13px; }
 
@@ -22,8 +20,8 @@
   border-radius: var(--radius-small); border: 1px solid transparent; transition: background 0.15s;
 }
 .option:hover { background: var(--turf); }
-.option:has(input:checked) { background: var(--raised); border-color: var(--muted); }
-.option:has(input:focus-visible) { outline: 2px solid var(--offense-bright); outline-offset: 2px; }
+.option:has(input:checked) { background: var(--raised); border-color: var(--accent); }
+.option:has(input:focus-visible) { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .option { position: relative; }
 
 .name, .separation, .chances { display: grid; }
@@ -48,6 +46,5 @@
   .setup { grid-template-columns: minmax(0, 1fr); }
   .setup :is(dl, .replaced) { order: 0; }
   .setup dl { grid-template-columns: 1fr 1fr; }
-  .listHead :global(.segmented) button { min-height: 44px; }
   .columns, .option { grid-template-columns: 48px minmax(0, 1fr) 64px 60px; column-gap: 9px; padding-inline: 8px; }
 }

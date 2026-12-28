@@ -2,14 +2,14 @@
   One screen on a phone: the field takes what the rest leaves of it. The text and the buttons below it keep their height from the question to the
   answer, so nothing moves when the ball lands. `--facts` is what the longest answer needs.
 */
-.game { --facts: 148px; --field: max(200px, calc(100svh - 298px - var(--facts))); display: grid; gap: 8px; }
+.game { --facts: 148px; --field: max(200px, calc(100svh - 298px - var(--facts) - var(--menu))); display: grid; gap: 8px; }
 
 /* As high without "3 in a row" as with it. */
 .round { flex: 1; display: flex; align-items: center; gap: 12px; height: 20px; }
 .round h2 { font-size: 16px; white-space: nowrap; }
 .round p { margin-left: auto; color: var(--muted); line-height: 1; white-space: nowrap; }
 .dots { display: flex; gap: 6px; }
-.dots i { position: relative; width: 12px; height: 12px; border: 2px solid var(--line); border-radius: 50%; }
+.dots i { position: relative; width: 12px; height: 12px; border: 2px solid var(--edge); border-radius: 50%; }
 .dots i[data-now] { border-color: var(--chalk); }
 .dots i[data-right="yes"] { border-color: var(--chalk); background: var(--chalk); }
 .dots i[data-right="no"] { border-color: var(--muted); }
@@ -18,7 +18,7 @@
 /* With the menus above, a small screen doesn't have room for all of it. The page then moves it into view, and this much more. */
 .ask { display: grid; gap: 8px; scroll-margin-bottom: 8px; }
 .field { display: grid; height: var(--field); border-radius: var(--radius); background: #0a130f; }
-.field > :global(.message) { place-self: center; background: none; }
+.field > :global(.message) { place-self: center; border: 0; background: none; }
 
 /* The answer comes where the question was. If its empty place moved up to there, Chrome would scroll the page along with it. */
 .facts { display: grid; align-items: start; min-height: var(--facts); font-size: 14px; line-height: 1.35; }
@@ -27,13 +27,14 @@
 .throw, .ending { font-size: 19px; font-weight: 700; line-height: 1.25; }
 .ending > [aria-hidden] { color: var(--chalk); font-size: 16px; font-weight: 600; white-space: nowrap; }
 .ending > [aria-hidden] > span { margin-left: 8px; }
+.mark { flex: none; margin-right: 4px; vertical-align: -4px; }
 [data-side="caught"]:is(.ending, .score b) { color: var(--offense-bright); }
 [data-side="picked"]:is(.ending, .score b) { color: var(--defense-bright); }
 .odds { display: grid; gap: 3px; }
 
 .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .buttons > * {
-  display: grid; place-content: center; min-height: 56px; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px;
+  display: grid; place-content: center; min-height: 56px; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius-small);
   font: 700 18px/1.15 var(--font); text-align: center; text-decoration: none; cursor: pointer; transition: opacity 0.15s, background 0.15s;
 }
 .buttons span { font-size: 13px; font-weight: 520; }
@@ -41,8 +42,8 @@
 .buttons [data-side="picked"] { background: var(--defense-bright); color: #0b1526; }
 .buttons [aria-disabled="true"] { cursor: default; }
 .buttons [aria-disabled="true"]:not([data-said]) { opacity: 0.3; }
-.next { background: var(--chalk); color: var(--turf); }
-.change, .copy { background: none; border-color: var(--line); color: var(--chalk); font-weight: 560; font-size: 16px; }
+.next { background: var(--accent); color: var(--on-accent); }
+.change, .copy { background: none; border-color: var(--edge); color: var(--chalk); font-weight: 560; font-size: 16px; }
 
 /* The buttons are where they were in the game, so the thumb can stay. Whoever uses the keyboard gets to them before the list. */
 .score { display: grid; grid-template-rows: auto 1fr; gap: 8px; }
@@ -50,14 +51,14 @@
 .score .buttons { order: 2; }
 .score > p { order: 3; padding-top: 4px; }
 .score > div:first-child { display: grid; gap: 4px; padding-bottom: 6px; }
-.score h2 { font-size: 64px; font-weight: 750; font-stretch: 118%; line-height: 1; }
+.score h2 { font-size: 64px; font-weight: 700; line-height: 1; }
 .score h2:focus { outline: none; }
 .score ul { padding: 0; list-style: none; }
 .score li a { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 8px; min-height: 44px; border-top: 1px solid var(--line); text-decoration: none; }
 
 /* On a touch screen the last thing touched stays hovered, and that would be the button that comes in its place. */
 @media (hover: hover) {
-  .next:hover { background: #fff; }
+  .next:hover { background: var(--accent-bright); }
   .change:hover, .copy:hover { background: var(--raised); border-color: var(--muted); }
   .score li a:hover { background: var(--raised); }
 }
@@ -73,7 +74,7 @@
 }
 /* A phone on its side: the text and the buttons stand beside the field, so that all of it can be in view under the top bar. */
 @media (min-width: 560px) and (max-width: 960px) and (max-height: 599px) and (orientation: landscape) {
-  .game { --facts: auto; --field: clamp(190px, calc(100svh - 84px), 400px); }
+  .game { --facts: auto; --field: clamp(190px, calc(100svh - 84px - var(--menu)), 400px); }
   .ask { grid-template: 1fr auto / minmax(0, 1fr) 288px; gap: 8px 16px; }
   .field { grid-row: 1 / 3; }
 }

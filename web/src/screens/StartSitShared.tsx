@@ -69,7 +69,7 @@ export function WeekNotice({ status, week, unknown, shown, subject, onWeek }: We
   const replay = week !== null && status?.weeks.find((w) => w.week === week)?.upcoming === false;
   if (!replay && unknown === null) return null;
   return (
-    <div className={css.notice}>
+    <div className="callout">
       {unknown !== null ? (
         <p>Week {unknown} isn't available, so this shows week {shown ?? status?.week}.</p>
       ) : (
@@ -108,9 +108,3 @@ export function DataFooter({ updatedAt }: { updatedAt: string | null | undefined
     </footer>
   );
 }
-
-export const Cross = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <path d="M1.5 1.5l9 9m0-9l-9 9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-  </svg>
-);

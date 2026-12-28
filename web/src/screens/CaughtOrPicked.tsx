@@ -1,3 +1,4 @@
+import { Check, X } from "lucide-react";
 import { Component, type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { PlayClock } from "../simulator/clock";
@@ -310,14 +311,14 @@ function Answer({ play, guess }: { play: Play; guess: Side }) {
     <>
       <p className={css.ending} data-side={side}>
         {endingText(play)}<span className="sr-only">. You were {said(you)}, the computer was {said(computer)}.</span>
-        <span aria-hidden="true"> <span><Mark right={you} /> You</span> <span><Mark right={computer} /> Computer</span></span>
+        <span aria-hidden="true"> <span><Mark right={you} />You</span> <span><Mark right={computer} />Computer</span></span>
       </p>
       <p className="muted">{season}, {gameText(play)}. {winningText(play)}.{side === "caught" && harder >= HARD && ` Harder than ${harder} of 100 catches.`}</p>
       <div className={css.odds}><p className="muted">In real games, throws like this are:</p><OddsBar odds={odds(setup, situation)} /></div>
     </>
   );
 }
-const Mark = ({ right }: { right: boolean }) => <span className={css.mark} aria-hidden="true">{right ? "✓" : "✗"}</span>;
+const Mark = ({ right }: { right: boolean }) => { const Sign = right ? Check : X; return <Sign size={18} strokeWidth={1.75} className={css.mark} aria-hidden="true" />; };
 
 /** Into the simulator. This is a step in the history, and Back returns here. */
 function OpenPlay({ play, resting, className, children }: { play: Play; resting: () => boolean; className?: string; children: ReactNode }) {

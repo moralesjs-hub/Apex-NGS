@@ -4,7 +4,7 @@
 .leaders { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0 28px; margin: -8px 0; }
 .leaders button { all: unset; box-sizing: border-box; min-height: 40px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; cursor: pointer; }
 .leaders button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
-.leaders button:focus-visible { outline: 2px solid var(--offense-bright); outline-offset: 2px; border-radius: 4px; }
+.leaders button:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; border-radius: 4px; }
 .leaders strong { font-weight: 620; }
 
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
@@ -17,17 +17,17 @@
 .count { display: flex; align-items: center; gap: 20px; color: var(--muted); margin-left: auto; }
 .toTable { display: none; }
 .table:focus { outline: none; }
-.table:focus-visible { outline: 2px solid var(--offense-bright); }
+.table:focus-visible { outline: 2px solid var(--accent-bright); }
 
 .stage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--gap); align-items: start; }
 .chart { display: grid; gap: 12px; }
 .notes { display: grid; gap: 4px; color: var(--muted); font-size: 13px; max-width: 90ch; }
 .player { display: grid; gap: 20px; }
-.team { color: var(--muted); font-weight: 400; font-stretch: 100%; font-size: 15px; }
+.team { color: var(--muted); font-weight: 400; font-size: 15px; }
 .standing { color: var(--muted); font-size: 14px; margin-top: 2px; }
 
 @media (min-width: 901px) {
-  .chart { position: sticky; top: 80px; }
+  .chart { position: sticky; top: calc(var(--top) + 20px); }
 }
 @media (max-width: 1100px) {
   .stage { grid-template-columns: minmax(0, 1fr) 340px; }
@@ -40,7 +40,11 @@
 @media (max-width: 760px) {
   .leaders { display: grid; }
   .leaders button, .slider, .slider input { min-height: 44px; }
-  .filters > input { flex: 1 1 100%; }
+  /* The search and the team share the first row. */
+  .filters { gap: 8px 12px; }
+  .filters > input { flex: 1 1 180px; }
+  .filters > select { order: -1; width: 116px; }
+  .filters > input { order: -1; }
   .slider { flex: 1 1 100%; }
   .slider input { flex: 1; width: auto; }
   .count { margin-left: 0; }

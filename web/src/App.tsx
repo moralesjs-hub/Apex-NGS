@@ -140,7 +140,7 @@ function Site() {
     if (missing) set({ season });
   }, [missing, season, set]);
 
-  const picksSeason = season !== null && !current?.ownData;
+  const picksSeason = season !== null && current !== undefined && !current.ownData;
 
   if (path === "/") {
     const query = new URLSearchParams(search);
@@ -153,7 +153,7 @@ function Site() {
     <BlitzProvider off={game} page={path}>
       <PageTitle path={path} label={current?.label ?? "Not found"} season={season} />
       <header className="topbar">
-        <ScreenLink path={FIRST} className="brand" aria-label="Apex-NGS home">Apex-NGS</ScreenLink>
+        <ScreenLink path={FIRST} className="brand" aria-label="Apex-NGS home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? (s.screens.some((screen) => screen.path === FIRST) ? FIRST : s.screens[0]!.path);
@@ -162,24 +162,19 @@ function Site() {
             return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{name}</ScreenLink>;
           })}
         </nav>
+        {picksSeason && (
+          <select className="input season" aria-label="Season" value={season} onChange={(e) => set({ season: e.target.value })}>
+            {loaded.map((year) => <option key={year}>{year}</option>)}
+          </select>
+        )}
       </header>
-      {/* The season sits with the screens it changes. A phone has no room for it beside the three sections. */}
-      {((section && section.screens.length > 1) || picksSeason) && (
-        <div className="subbar">
-          {section && section.screens.length > 1 && (
-            <nav className="subnav" aria-label="Screens" ref={nav}>
-              {section.screens.some((s) => s.position) && <ScreenLink path={last[PLAYERS] ?? FIRST} extra={own[last[PLAYERS] ?? FIRST]}>{PLAYERS}</ScreenLink>}
-              {section.screens.filter((s) => !s.position).map((s) => (
-                <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
-              ))}
-            </nav>
-          )}
-          {picksSeason && (
-            <select className="input season" aria-label="Season" value={season} onChange={(e) => set({ season: e.target.value })}>
-              {loaded.map((year) => <option key={year}>{year}</option>)}
-            </select>
-          )}
-        </div>
+      {section && section.screens.length > 1 && (
+        <nav className="subnav" aria-label="Screens" ref={nav}>
+          {section.screens.some((s) => s.position) && <ScreenLink path={last[PLAYERS] ?? FIRST} extra={own[last[PLAYERS] ?? FIRST]}>{PLAYERS}</ScreenLink>}
+          {section.screens.filter((s) => !s.position).map((s) => (
+            <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
+          ))}
+        </nav>
       )}
       <main data-page={path === BLITZ ? "chat" : undefined}>
         {current?.position && <PositionNav own={own} />}
@@ -209,7 +204,7 @@ function Site() {
             <SeasonContext value={season}>
               <Routes>
                 {SCREENS.map((s) => <Route key={s.path} path={s.path} element={s.element} />)}
-                <Route path="*" element={<><h1 className="sr-only">Page not found</h1><Message title="There is no page here">Pick a screen from the menu above.</Message></>} />
+                <Route path="*" element={<header><h1>Page not found</h1><p className="lede">There is no page here. Pick a screen from the menu.</p></header>} />
               </Routes>
             </SeasonContext>
           )}

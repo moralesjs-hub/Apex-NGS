@@ -146,7 +146,7 @@ function Reply({ exchange: { answer, error }, onRepeat }: { exchange: Exchange; 
             {answer.kind === "numbers" && answer.sources.map((table, i) => <Source key={i} table={table} />)}
           </>
         ) : error ? (
-          <p className={css.failed}>{failure(error)}</p>
+          <p className="error">{failure(error)}</p>
         ) : (
           <p className="muted">Looking up the numbers. This can take up to a minute.</p>
         )}
@@ -166,7 +166,7 @@ function Source({ table }: { table: SourceTable }) {
   return (
     <figure className={css.source}>
       <figcaption>{table.title}</figcaption>
-      <div className={css.scroll} role="region" aria-label={table.title} tabIndex={0}>
+      <div className="scroll" role="region" aria-label={table.title} tabIndex={0}>
         <table>
           <thead><tr>{table.columns.map((c, i) => <th key={i} scope="col">{c}</th>)}</tr></thead>
           <tbody>
