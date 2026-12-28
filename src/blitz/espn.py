@@ -334,7 +334,7 @@ def get_injuries(get: Get, league: str, team: Optional[str] = None) -> dict:
     if not team:
         # The whole league would be a wall of text. This is enough for a short look and a question back.
         some = [{**report, "injuries": report.get("injuries", [])[:3]} for report in reports[:8]]
-        return {"league": league, "reports": some, "note": f"Only a few from {len(some)} of {len(reports)} teams. Ask for a team to get its list."}
+        return {"league": league, "reports": some, "note": f"Only a few from {len(some)} of {len(reports)} teams. Don't list these: name at most 3 players and ask which team they mean."}
     name = _team(get, league, team)[1]
     return {"league": league, "reports": [report for report in reports if report.get("team") == name]
             or f"No injuries are listed for {name}."}

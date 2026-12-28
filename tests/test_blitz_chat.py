@@ -180,6 +180,15 @@ def test_a_failure_ends_with_a_sentence_and_costs_what_it_should(ask, session_fa
     assert "secret-key" not in caplog.text + json.dumps(lines) and "provider details" not in caplog.text + json.dumps(lines)
 
 
+def test_a_crowded_gateway_is_asked_again_and_then_given_up(ask, session_factory, monkeypatch):
+    monkeypatch.setattr(chat, "WAITS", (0.0, 0.0))
+    lines, gateway = ask(429, lookups("get_standings"), 429, 429, text("Here."))
+    assert lines[-1] == {"type": "done"} and len(gateway.bodies) == 5
+    lines, gateway = ask(429)
+    assert lines == [{"type": "error", "message": chat.CROWDED}] and len(gateway.bodies) == 3
+    assert used(session_factory) == COUNTED  # only the first of the two
+
+
 def test_keep_alive_lines_do_not_extend_the_time_limit(monkeypatch):
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "secret-key")
     monkeypatch.setattr(chat, "TIME_LIMIT", 0.2)

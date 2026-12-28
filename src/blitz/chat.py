@@ -23,10 +23,13 @@ TIME_LIMIT = 90.0  # for the whole answer, well inside the 300 seconds of vercel
 QUIET_LIMIT = 30.0  # without a word from the model
 LOOKUP_LIMIT = 20.0
 LAST_START = 30.0  # with less time than this left, the next step has to be the answer
+WAITS = (3.0, 10.0)  # before asking again when the gateway says too much was asked at once
+LONGEST_WAIT = 20.0
 HISTORY = 24_000  # characters of earlier messages the model gets. Older ones are left out
 
 UNAVAILABLE = "Blitz can't answer right now. This wasn't counted, so try again in a few minutes."
 UNFINISHED = "Blitz started on that but didn't finish. Try asking again, or ask for a smaller part of it."
+CROWDED = "Blitz is getting a lot of questions right now. Try again in a minute."
 TOO_LONG = "That answer got too long, so it stops here. Ask for a smaller part of it."
 REFUSED = "Blitz can't help with that one. Try another question."
 
@@ -45,8 +48,9 @@ or "I hope this helps".
 - Fit the depth to the question. A score or a rule gets a quick answer. "Why", a comparison or a breakdown gets more.
 - Explain any term a new fan might not know in a few everyday words.
 - When a question is broad, such as "Who's injured in the NFL?", "What's the news?" or "Who should I start?", don't list \
-everything. Give at most 2 or 3 short bullets, then ask ONE short question that narrows it down. When the question is already \
-specific, answer it first.
+everything. Say one or two sentences with at most 3 big names or headlines, no list by team, then ask ONE short question that \
+narrows it down. Example: "Plenty of guys are banged up after Week 16, with Puka Nacua the biggest name out. Which team are you \
+following, or is this for fantasy?" When the question is already specific, answer it in full.
 
 Facts:
 - Look up anything that changes: scores, schedules, standings, rosters, injuries, news, rankings, stats and projections. Never \
@@ -163,6 +167,9 @@ class Reply:
         except gateway.Failed as failure:
             self.sent = self.sent or failure.sent
             logger.warning("Blitz failed: %s", failure)
+            if failure.wait is not None:
+                yield {"type": "error", "message": CROWDED}
+                return
         except Exception:
             logger.exception("Blitz broke")
         yield {"type": "error", "message": UNFINISHED if self.answered else UNAVAILABLE}
@@ -176,6 +183,7 @@ class Reply:
             "tool_choice": "none" if last else "auto",
         }
         parts = gateway.stream(client, gateway.api_key(), body, QUIET_LIMIT)
+        waits = iter(WAITS)
         while True:
             try:
                 # The gateway's keep-alive lines reset QUIET_LIMIT, so the wait itself has to end in time.
@@ -184,6 +192,14 @@ class Reply:
                 return
             except asyncio.TimeoutError:
                 raise gateway.Failed("out of time") from None
+            except gateway.Failed as failure:
+                # This comes before any part of the answer, so asking again repeats nothing.
+                pause = next(waits, None) if failure.wait is not None else None
+                if pause is None or max(pause, failure.wait) > min(LONGEST_WAIT, deadline - time.monotonic()):
+                    raise
+                await asyncio.sleep(max(pause, failure.wait))
+                parts = gateway.stream(client, gateway.api_key(), body, QUIET_LIMIT)
+                continue
             self.answered = self.sent = True
             yield part
 

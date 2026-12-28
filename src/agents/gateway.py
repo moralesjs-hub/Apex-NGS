@@ -32,8 +32,9 @@ def clean(text: str) -> str:
 class Failed(Exception):
     """One request gave nothing usable. The text never holds the key or what the gateway said."""
 
-    def __init__(self, reason: str, final: bool = False, sent: bool = True):
+    def __init__(self, reason: str, final: bool = False, sent: bool = True, wait: Optional[float] = None):
         super().__init__(reason)
+        self.wait = wait  # set when too much was asked at once: the seconds to wait, 0 if the gateway didn't say
         self.final = final  # trying again would fail the same way
         self.sent = sent  # the model may have done the work, and it may have been charged for
 
@@ -57,8 +58,10 @@ def _address(path: str) -> str:
     return f"{base or URL}/{path}"
 
 
-def _refusal(status: int, content: bytes) -> Failed:
-    kind = None
+def _refusal(response: httpx.Response, content: bytes) -> Failed:
+    status, kind = response.status_code, None
+    after = response.headers.get("retry-after", "")
+    wait = float(after) if after.isdecimal() else 0.0
     try:
         error = json.loads(content)
         nested = error.get("error")
@@ -67,7 +70,8 @@ def _refusal(status: int, content: bytes) -> Failed:
         pass
     # Only its type. The message can repeat what the visitor wrote.
     kind = kind if isinstance(kind, str) and kind.replace("_", "").isalnum() and len(kind) <= 60 else "no type"
-    return Failed(f"HTTP {status}, {kind}", final=status not in (408, 429) and status < 500, sent=False)
+    return Failed(f"HTTP {status}, {kind}", final=status not in (408, 429) and status < 500, sent=False,
+                  wait=wait if status == 429 else None)
 
 
 def _lost(error: httpx.HTTPError) -> Failed:
@@ -96,7 +100,7 @@ def _post(client: httpx.Client, key: str, path: str, body: dict, seconds: float)
     except httpx.HTTPError as error:
         raise _lost(error) from None
     if response.status_code != 200:
-        raise _refusal(response.status_code, response.content)
+        raise _refusal(response, response.content)
     try:
         reply = response.json()
     except ValueError:
@@ -148,7 +152,7 @@ async def stream(client: httpx.AsyncClient, key: str, body: dict, seconds: float
     try:
         async with client.stream("POST", _address("chat/completions"), **_request(key, body, seconds)) as response:
             if response.status_code != 200:
-                raise _refusal(response.status_code, await response.aread())
+                raise _refusal(response, await response.aread())
             async for line in _lines(response):
                 if not line.startswith("data:"):
                     continue
