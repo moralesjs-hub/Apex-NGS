@@ -1,5 +1,5 @@
 .gate, .page { width: 100%; max-width: 640px; margin: 0 auto; font-size: 16px; display: grid; gap: 12px; align-content: start; }
-.gate { padding: clamp(16px, 6vh, 72px) 16px 40px; }
+.gate { padding: clamp(16px, 6vh, 72px) max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); }
 .gate > :first-child { margin-bottom: 8px; }
 .title { font-size: clamp(38px, 10vw, 48px); font-weight: 700; }
 .years { font-weight: 600; }
