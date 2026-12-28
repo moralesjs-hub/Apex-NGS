@@ -280,9 +280,13 @@ function CopyButton({ text }: { text: string }) {
     Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => setCopied("Copied"), () => setCopied("Your browser blocked copying"));
   };
   return (
-    <button type="button" className={css.copy} onClick={copy}>
-      {copied === "Copied" ? <Check {...SMALL} /> : <Copy {...SMALL} />}<span role="status">{copied || "Copy"}</span>
-    </button>
+    <>
+      <button type="button" className={css.copy} onClick={copy}>
+        {copied === "Copied" ? <Check {...SMALL} /> : <Copy {...SMALL} />}{copied || "Copy"}
+      </button>
+      {/* Not in the button, which would have no name in Chrome then. */}
+      <span role="status" className="sr-only">{copied}</span>
+    </>
   );
 }
 

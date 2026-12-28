@@ -355,4 +355,5 @@ it("says when the browser blocks copying", async () => {
   vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("no"));
   await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(await screen.findByRole("button", { name: "Your browser blocked copying" })).toBeTruthy();
+  expect(screen.getByText("Your browser blocked copying", { selector: "[role=status]" }).closest("button")).toBeNull();
 });
