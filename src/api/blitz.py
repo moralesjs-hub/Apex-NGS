@@ -5,7 +5,9 @@ Errors before the answer starts are {"detail": "a sentence for the visitor", "co
 import base64
 import binascii
 import json
+import re
 from typing import AsyncIterator, List, Literal, Optional
+from urllib.parse import unquote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -17,7 +19,7 @@ from src.api import limits
 from src.api.fantasy import _at_most
 from src.api.web import PAGES
 from src.blitz.chat import Reply
-from src.blitz.teams import TEAMS
+from src.blitz.teams import RENAMED, TEAMS
 from src.db.session import SessionLocal
 
 BODY_BYTES = 4 * 1024 * 1024
@@ -26,6 +28,7 @@ MAX_CHARACTERS = 2000
 MAX_ANSWER = 40_000  # Blitz's own earlier answers come back with every message
 MAX_IMAGES = 2  # in a message
 MAX_IMAGES_IN_ALL = 4
+MAX_COMMAS = 30_000  # several times what the longest chat has. Pictures have none
 GAMES = ("/go-long", "/simulator")  # the screens that App.tsx marks with `game`
 SCORING = {"ppr": "ppr", "half_ppr": "half", "standard": "standard", "none": None}
 
@@ -76,7 +79,7 @@ class Image(Strict):
 class ChatMessage(Strict):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=MAX_ANSWER)
-    images: List[Image] = []
+    images: List[Image] = Field(default=[], max_length=MAX_IMAGES, fail_fast=True)
 
     @model_validator(mode="after")
     def within_limits(self):
@@ -84,8 +87,6 @@ class ChatMessage(Strict):
             raise ValueError("Only your own messages can have pictures.")
         if self.role == "user" and len(self.content) > MAX_CHARACTERS:
             raise ValueError(f"Keep a message to {MAX_CHARACTERS:,} characters or fewer.")
-        if len(self.images) > MAX_IMAGES:
-            raise ValueError(f"Send up to {MAX_IMAGES} pictures with a message.")
         return self
 
     def for_model(self) -> dict:
@@ -96,26 +97,25 @@ class ChatMessage(Strict):
 
 
 class Preferences(Strict):
-    favorite_teams: List[str] = Field(default=[], max_length=len(TEAMS))
+    favorite_teams: List[str] = Field(default=[], max_length=len(TEAMS), fail_fast=True)
     fantasy_format: Literal["none", "ppr", "half_ppr", "standard"] = "none"
 
     @field_validator("favorite_teams")
     @classmethod
     def known(cls, teams):
+        teams = [RENAMED.get(team, team) for team in teams]
         if not TEAMS.issuperset(teams):
             raise ValueError("One of your favorite teams isn't on the list.")
         return list(dict.fromkeys(teams))
 
 
 class ChatRequest(Strict):
-    messages: List[ChatMessage] = Field(min_length=1)
+    messages: List[ChatMessage] = Field(min_length=1, max_length=MAX_MESSAGES, fail_fast=True)
     preferences: Preferences = Preferences()
     page: str = Field(default="/blitz", max_length=200)
 
     @model_validator(mode="after")
     def a_question(self):
-        if len(self.messages) > MAX_MESSAGES:
-            raise ValueError("This chat is too long to continue. Start a new one.")
         if sum(len(message.images) for message in self.messages) > MAX_IMAGES_IN_ALL:
             raise ValueError(f"A chat can have up to {MAX_IMAGES_IN_ALL} pictures. Start a new one to send more.")
         last = self.messages[-1]
@@ -124,12 +124,25 @@ class ChatRequest(Strict):
         return self
 
 
+TOO_MANY = {
+    "messages": "This chat is too long to continue. Start a new one.",
+    "images": f"Send up to {MAX_IMAGES} pictures with a message.",
+}
+
+
 def _what_to_fix(error: ValidationError) -> str:
     """The sentence of the first check above that failed. Pydantic's own say nothing to a visitor."""
     for problem in error.errors(include_input=False, include_url=False):
         if problem["type"] == "value_error":
             return str(problem["ctx"]["error"])
+        if problem["type"] == "too_long" and problem["loc"][-1] in TOO_MANY:
+            return TOO_MANY[problem["loc"][-1]]
     return INVALID
+
+
+def _page(address: str) -> str:
+    """The page of an address: "/simulator" for "/%73imulator/x?m=1"."""
+    return "/" + re.split("[/?#]", unquote(address).strip("/ ").lower())[0]
 
 
 async def _read(request: Request) -> ChatRequest:
@@ -137,6 +150,9 @@ async def _read(request: Request) -> ChatRequest:
         body = await _at_most(request, BODY_BYTES).body()
     except HTTPException:
         raise Refused(413, "too_large", TOO_LARGE) from None
+    # Every item of a list or an object after the first takes a comma, and reading millions of them blocks everyone.
+    if body.count(b",") > MAX_COMMAS:
+        raise Refused(400, "invalid", INVALID)
     try:
         return ChatRequest.model_validate_json(body)
     except ValidationError as error:
@@ -148,15 +164,19 @@ def _with_db(action, *args, **options):
         return action(db, *args, **options)
 
 
+def _refused(error: HTTPException) -> Refused:
+    """The refusal of one of the limits as an answer of this route."""
+    if error.status_code == 429:
+        return Refused(429, "rate_limited", error.detail, error.headers or {"Retry-After": str(limits.until_midnight())})
+    return Refused(503, "busy", error.detail)
+
+
 async def _count(limit, request: Request, *args) -> None:
     """Runs one of the limits in a thread. Its refusals become answers of this route."""
     try:
         await run_in_threadpool(_with_db, limit, request, *args)
     except HTTPException as error:
-        if error.status_code == 429:
-            headers = error.headers or {"Retry-After": str(limits.until_midnight())}
-            raise Refused(429, "rate_limited", error.detail, headers) from None
-        raise Refused(503, "busy", error.detail) from None
+        raise _refused(error) from None
 
 
 class Answer(StreamingResponse):
@@ -193,15 +213,15 @@ async def chat(request: Request):
             raise Refused(503, "not_configured", NOT_CONFIGURED)
         await _count(limits.not_too_fast, request)
         body = await _read(request)
-        page = "/" + body.page.strip("/").lower()
+        page = _page(body.page)
         if page in GAMES:
             raise Refused(403, "blitz_off", OFF)
 
-        place = limits.slot("chat")
+        place = limits.chat_slot(request)
         try:
             place.__enter__()
         except HTTPException as error:
-            raise Refused(503, "busy", error.detail) from None
+            raise _refused(error) from None
         try:
             await _count(limits.spend, request, "chat")
             title = PAGES[page][0] if page in PAGES else None

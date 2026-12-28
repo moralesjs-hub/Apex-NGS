@@ -11,6 +11,7 @@ import logging
 import os
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
@@ -41,6 +42,10 @@ SAVED_PICKS_PER_VISITOR = 200
 AT_ONCE = {
     "question": threading.BoundedSemaphore(8), "report": threading.BoundedSemaphore(4), "chat": threading.BoundedSemaphore(20),
 }
+# How many of those chats one visitor may have at the same time, and who has them now.
+CHATS_AT_ONCE = 3
+_chatting: Counter = Counter()
+_chatting_lock = threading.Lock()
 # How many messages to Blitz one visitor may send in a minute.
 BURST, WINDOW = 15, 60
 BUSY = "The AI is busy with other visitors right now. This wasn't counted, so try again in a minute."
@@ -219,6 +224,27 @@ def slot(kind: Kind):
         yield
     finally:
         AT_ONCE[kind].release()
+
+
+@contextmanager
+def chat_slot(request: Request):
+    """A place for a chat with Blitz. Raises 429 when this visitor already has CHATS_AT_ONCE of them."""
+    visitor = client_address(request)
+    with _chatting_lock:
+        if _chatting[visitor] >= CHATS_AT_ONCE:
+            raise HTTPException(
+                status_code=429, detail="Blitz is still answering your other messages. Wait until one is finished.",
+                headers={"Retry-After": "10"},
+            )
+        _chatting[visitor] += 1
+    try:
+        with slot("chat"):
+            yield
+    finally:
+        with _chatting_lock:
+            _chatting[visitor] -= 1
+            if not _chatting[visitor]:
+                del _chatting[visitor]  # nobody's address stays
 
 
 def _salt() -> str:
