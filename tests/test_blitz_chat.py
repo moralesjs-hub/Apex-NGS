@@ -132,7 +132,7 @@ def test_an_unknown_lookup_is_never_run_or_shown(ask):
 
 def test_the_last_step_has_to_be_an_answer(ask):
     lines, gateway = ask(*[lookups("get_standings")] * 5, text("Enough."))
-    assert [body["tool_choice"] for body in gateway.bodies] == ["auto"] * 5 + ["none"]
+    assert [body["tool_choice"] for body in gateway.bodies] == ["required"] + ["auto"] * 4 + ["none"]
     assert said(lines) == "Enough." and lines[-1] == {"type": "done"}
 
 
@@ -178,6 +178,13 @@ def test_a_failure_ends_with_a_sentence_and_costs_what_it_should(ask, session_fa
     assert [line["type"] for line in lines].count("error") == 1 and "done" not in [line["type"] for line in lines]
     assert used(session_factory) == count
     assert "secret-key" not in caplog.text + json.dumps(lines) and "provider details" not in caplog.text + json.dumps(lines)
+
+
+def test_the_model_has_to_choose_between_looking_up_and_talking(ask):
+    lines, gateway = ask(lookups("just_talk", arguments="{}"), text("Hey."))
+    assert lines == [{"type": "text", "text": "Hey."}, {"type": "done"}]
+    assert [body["tool_choice"] for body in gateway.bodies] == ["required", "auto"]
+    assert chat.TALK_REPLY in gateway.bodies[1]["messages"][-1]["content"]
 
 
 def test_a_crowded_gateway_is_asked_again_and_then_given_up(ask, session_factory, monkeypatch):

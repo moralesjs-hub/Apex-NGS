@@ -105,10 +105,11 @@ def test_a_schedule_shows_the_last_results_and_what_comes_next():
 
 def test_injuries_of_the_league_are_a_taste_and_of_a_team_are_a_list():
     hurt = [{"athlete": {"displayName": f"P{n}", "position": {"abbreviation": "WR"}}, "status": "Out"} for n in range(6)]
+    hurt.append({"athlete": {"displayName": "Passer", "position": {"abbreviation": "QB"}}, "status": "Out"})
     get = Espn(injuries={"injuries": [{"displayName": name, "injuries": hurt} for name in ("Kansas City Chiefs", "Atlanta Falcons")]})
-    assert [len(report["injuries"]) for report in espn.get_injuries(get, "nfl")["reports"]] == [3, 3]
+    assert [[injury["player"] for injury in report["injuries"]] for report in espn.get_injuries(get, "nfl")["reports"]] == [["Passer"]] * 2
     [report] = espn.get_injuries(get, "nfl", "KC")["reports"]
-    assert report["team"] == "Kansas City Chiefs" and len(report["injuries"]) == 6
+    assert report["team"] == "Kansas City Chiefs" and len(report["injuries"]) == 7
     assert "No injuries" in espn.get_injuries(get, "nfl", "Rams")["reports"]
 
 

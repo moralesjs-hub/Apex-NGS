@@ -16,6 +16,7 @@ from src.fantasy.lookups import LookupFailed, _eastern
 
 logger = logging.getLogger(__name__)
 
+KNOWN = ("QB", "WR", "RB", "TE")  # the NFL positions that fans ask about first
 LEAGUES = {
     "nfl": "football/nfl", "nba": "basketball/nba", "mlb": "baseball/mlb", "nhl": "hockey/nhl", "wnba": "basketball/wnba",
     "ncaaf": "football/college-football", "ncaab": "basketball/mens-college-basketball", "soccer": "soccer/eng.1",
@@ -332,9 +333,13 @@ def get_injuries(get: Get, league: str, team: Optional[str] = None) -> dict:
 
     reports = _keep(("injuries", league), 300, load)
     if not team:
-        # The whole league would be a wall of text. This is enough for a short look and a question back.
-        some = [{**report, "injuries": report.get("injuries", [])[:3]} for report in reports[:8]]
-        return {"league": league, "reports": some, "note": f"Only a few from {len(some)} of {len(reports)} teams. Don't list these: name at most 3 players and ask which team they mean."}
+        # The whole league would be a wall of text. The best known player of each team is enough for a short look and a question back.
+        def known(injury):
+            return KNOWN.index(injury["position"]) if injury.get("position") in KNOWN else len(KNOWN)
+
+        some = [{**report, "injuries": sorted(report["injuries"], key=known)[:1]} for report in reports if report.get("injuries")]
+        return {"league": league, "reports": some,
+                "note": "Only one player a team. Don't list these: name at most 3 well-known players and ask which team they mean."}
     name = _team(get, league, team)[1]
     return {"league": league, "reports": [report for report in reports if report.get("team") == name]
             or f"No injuries are listed for {name}."}

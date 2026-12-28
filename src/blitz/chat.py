@@ -36,6 +36,15 @@ REFUSED = "Blitz can't help with that one. Try another question."
 # Lookups wait on a database or on ESPN, so they get threads of their own and leave the site's alone.
 _threads = ThreadPoolExecutor(max_workers=16, thread_name_prefix="blitz")
 
+# The first step must pick a lookup or this. Left free, small models make up injuries and scores instead of looking them up.
+TALK = {
+    "name": "just_talk",
+    "description": "Answer without a lookup. Only for a greeting, a rule or term to explain, a question about this chat or a picture in it, "
+                   "or something that isn't sports. Never when the answer would name a current team, player, score, injury, ranking or figure.",
+    "parameters": {"type": "object", "properties": {}},
+}
+TALK_REPLY = "Go ahead. Don't state anything current about a player, team or game, because nothing was looked up."
+
 SHARED_EARLIER = "[screenshot shared earlier]"
 
 PROMPT = """You are Blitz, the chat on Apex-NGS, a website that helps casual football fans see what Next Gen Stats add to \
@@ -49,12 +58,12 @@ or "I hope this helps", and no "Anything else?" at the end.
 - Explain any term a new fan might not know in a few everyday words.
 - When a question is broad, such as "Who's injured in the NFL?", "What's the news?" or "Who should I start?", don't list \
 everything. Say one or two sentences with at most 3 big names or headlines, no list by team, then ask ONE short question that \
-narrows it down. Example: "Plenty of guys are banged up after Week 16, with Puka Nacua the biggest name out. Which team are you \
-following, or is this for fantasy?" When the question is already specific, answer it in full.
+narrows it down. The names come from a lookup you made for this question. For injuries, end with something like "Which team are you following, or is \
+this for fantasy?" When the question is already specific, answer it in full.
 
 Facts:
 - Look up anything that changes: scores, schedules, standings, rosters, injuries, news, rankings, stats and projections. Never \
-answer those from memory, and never invent or estimate a figure. If a lookup fails or doesn't have it, say so plainly.
+answer those from memory, which is out of date: players change teams and get hurt or healthy. Never invent or estimate a figure. If a lookup fails or doesn't have it, say so plainly.
 - Live sports data comes from ESPN. query_ngs_metrics, search_scouting_reports and get_fantasy_outlook are this site's own \
 (Apex) figures. Say in a few words which of the two a figure comes from, such as "per ESPN" or "from Apex's numbers".
 - For NFL player performance use query_ngs_metrics, and say what the figure means in everyday words, with the average at his \
@@ -68,7 +77,7 @@ for updates or what is happening now, look it up instead of repeating the pictur
 
 Format:
 - Markdown. Several games, standings, rankings, schedules and comparisons go in a compact table with short values on one line. \
-Games use | Matchup | Score | Status | TV | with short team names, such as 49ers @ Chiefs.
+Games use | Matchup | Score | Status | with short team names, such as 49ers @ Chiefs. Add TV only for games still to come.
 - Write scores with an en dash and no spaces: 20\u201317.
 - Never use HTML, <br> included. Put headlines in a short bulleted list under the table.
 - Keep an opening or closing line to one short sentence. No nested lists.
@@ -141,7 +150,7 @@ class Reply:
                 for step in range(MAX_STEPS):
                     last = step == MAX_STEPS - 1 or deadline - time.monotonic() < LAST_START
                     said, calls, finish = "", {}, None
-                    async for choice in self._ask(client, last, deadline):
+                    async for choice in self._ask(client, step == 0, last, deadline):
                         finish = choice.get("finish_reason") or finish
                         delta = choice.get("delta") or {}
                         _collect(calls, delta.get("tool_calls"))
@@ -174,13 +183,13 @@ class Reply:
             logger.exception("Blitz broke")
         yield {"type": "error", "message": UNFINISHED if self.answered else UNAVAILABLE}
 
-    async def _ask(self, client: httpx.AsyncClient, last: bool, deadline: float) -> AsyncIterator[dict]:
+    async def _ask(self, client: httpx.AsyncClient, first: bool, last: bool, deadline: float) -> AsyncIterator[dict]:
         """One step of the model, within the time that is left."""
         body = {
             "messages": self.messages, "max_tokens": MAX_OUTPUT_TOKENS, "temperature": 0.7,
-            "tools": [{"type": "function", "function": declaration} for declaration in tools.DECLARATIONS],
+            "tools": [{"type": "function", "function": declaration} for declaration in [*tools.DECLARATIONS, TALK]],
             # Some models refuse earlier lookups without the list of tools, so it stays when none may be used.
-            "tool_choice": "none" if last else "auto",
+            "tool_choice": "none" if last else "required" if first else "auto",
         }
         parts = gateway.stream(client, gateway.api_key(), body, QUIET_LIMIT)
         waits = iter(WAITS)
@@ -210,6 +219,9 @@ class Reply:
         try:
             for number, call in enumerate(calls):
                 name = call["function"]["name"]
+                if name == TALK["name"]:
+                    found[call["id"]] = {"note": TALK_REPLY}
+                    continue
                 if number >= MAX_CALLS or name not in tools.BY_NAME:
                     found[call["id"]] = {"error": "Too many lookups at once." if name in tools.BY_NAME else "There is no such lookup."}
                     continue
