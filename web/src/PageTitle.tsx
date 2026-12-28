@@ -11,6 +11,7 @@ export function PageTitle({ path, label, season }: Props) {
   const { get } = useUrlState();
   const ids = (...keys: string[]) => keys.map((key) => get(key)).filter((id) => id !== null);
 
+  if (path === "/") return <Title />;
   if (path === "/start-sit") {
     const chosen = [...new Set((get("p") ?? "").split(",").slice(0, 4).map((id) => id.trim()).filter(Boolean))];
     if (chosen.length > 1) return <Fantasy ids={chosen} label={label} say={(names) => `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`} />;
@@ -48,7 +49,8 @@ function Named({ ids, label, say, players }: NamedProps & { players: Player[] | 
   return <Title text={names.length === ids.length ? say(names) : label} />;
 }
 
-function Title({ text }: { text: string }) {
-  useEffect(() => { document.title = `${text} | Apex-NGS`; }, [text]);
+/** Without a text it is Home's, which is HOME in src/api/web.py. */
+function Title({ text }: { text?: string }) {
+  useEffect(() => { document.title = text ? `${text} | Apex-NGS` : "Apex-NGS: Next Gen Stats for everyday fans"; }, [text]);
   return null;
 }

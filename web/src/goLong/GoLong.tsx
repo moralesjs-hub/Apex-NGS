@@ -33,7 +33,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   const [game, retry] = useGame(day);
   useEffect(() => { document.title = "Go Long | Apex-NGS"; }, []);
 
-  const enter = <button type="button" className={`button primary ${css.main}`} onClick={onEnter}>Open Apex-NGS</button>;
+  const enter = <button type="button" className={`button primary ${css.main}`} onClick={onEnter}>Enter Apex</button>;
   let body: ReactNode;
   if (game === null) {
     body = <><Message title="Today's game didn't load" onRetry={retry}>You can go on without it.</Message>{enter}</>;
@@ -41,9 +41,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
     body = <Result answers={answers} questions={game?.questions} day={day}>{enter}</Result>;
   } else if (!playing) {
     body = (
-      <Intro started={answers.length} ready={!!game} onStart={() => setPlaying(true)}>
-        <p className="muted">Play today's ten to open Apex-NGS.</p>
-      </Intro>
+      <Intro title={`${answers.length ? "Finish" : "Play"} today's Go Long to enter Apex`} started={answers.length} ready={!!game} onStart={() => setPlaying(true)} />
     );
   } else {
     body = game && (
@@ -80,10 +78,10 @@ export function GoLong() {
 
 const EXAMPLE = [["Ja'Marr Chase", "A star everyone names", 10], ["Diontae Johnson", "Out of the league", 100]] as const;
 
-function Intro({ started, ready, onStart, children }: { started: number; ready: boolean; onStart: () => void; children: ReactNode }) {
+function Intro({ title = "Go Long", started, ready, onStart, children }: { title?: string; started: number; ready: boolean; onStart: () => void; children?: ReactNode }) {
   return (
     <>
-      <h1 className={css.title}>Go Long</h1>
+      <h1 className={css.title}>{title}</h1>
       <p>Name NFL players. The less obvious your answer, the farther you throw.</p>
       {children}
       <p className={css.years}>Only seasons from 2016 on count.</p>

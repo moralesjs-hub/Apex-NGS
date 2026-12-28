@@ -75,12 +75,12 @@ it("keeps a menu click while the next screen downloads, whatever the old screen 
   expect(address()).toBe("/compare?season=2025");
 });
 
-it("groups the screens under four sections and reopens each where it was left", async () => {
+it("groups the screens into sections and reopens each where it was left", async () => {
   open("/start-sit?week=5");
   const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
   const tabs = () => within(screen.getByRole("navigation", { name: "Screens" })).getAllByRole("link").map((a) => a.textContent);
-  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent)).toEqual(["Stats", "Play", "Fantasy helper", "Blitz"]);
-  expect(section("Fantasy helper").getAttribute("aria-current")).toBe("true");
+  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent)).toEqual(["Home", "Stats", "Play", "Fantasy Helper", "Blitz"]);
+  expect(section("Fantasy Helper").getAttribute("aria-current")).toBe("true");
   expect(section("Stats").getAttribute("aria-current")).toBeNull();
   expect(tabs()).toEqual(["Start/Sit", "Lineup"]);
 
@@ -89,7 +89,7 @@ it("groups the screens under four sections and reopens each where it was left", 
   expect(tabs()).toEqual(["Players", "Teams", "Compare", "Coverage", "Search"]);
   await userEvent.click(menu("Coverage"));
   await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
-  await userEvent.click(section("Fantasy helper"));
+  await userEvent.click(section("Fantasy Helper"));
   expect(address()).toBe("/start-sit?week=5");
   await userEvent.click(section("Play"));
   expect(address()).toBe("/go-long");
@@ -189,23 +189,32 @@ it("tells visitors that the stats didn't load, and only a developer how to start
   expect(await screen.findByRole("searchbox")).toBeTruthy();
 });
 
-it("opens on Receivers, and keeps what older links to it ask for, without another step in the history", async () => {
+it("opens on Home, and sends older links to Receivers there, without another step in the history", async () => {
   const steps = window.history.length;
-  open("/");
-  expect(await screen.findByRole("heading", { name: "Wide receivers" })).toBeTruthy();
-  expect(address()).toBe("/receivers");
-  expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/receivers");
-  cleanup();
-
   // Facebook adds this to every link.
   open("/?fbclid=abc");
-  await waitFor(() => expect(address()).toBe("/receivers"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("See what the box score misses");
+  expect(document.title).toBe("Apex-NGS: Next Gen Stats for everyday fans");
+  expect(screen.queryByRole("combobox", { name: "Season" })).toBeNull();
+  // What didn't load is left out, and a name leads to its page.
+  expect((await screen.findByRole("link", { name: /Most open receiver/ })).getAttribute("href")).toBe("/receivers?wr=1");
+  expect(screen.queryByText("Best offense")).toBeNull();
   cleanup();
 
   open("/?season=2025&wr=2&q=jeff");
   expect(await screen.findByRole("heading", { name: "Wide receivers" })).toBeTruthy();
   expect(address()).toBe("/receivers?season=2025&wr=2&q=jeff");
+  // With the season, the way back to Home would be such a link too.
+  expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/");
+  expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" }).getAttribute("href")).toBe("/");
   expect(window.history.length).toBe(steps);
+});
+
+it("takes a question from Home to Blitz", async () => {
+  open("/");
+  await userEvent.type(screen.getByRole("textbox", { name: "Ask Blitz a question" }), "Who won?{Enter}");
+  expect(address()).toBe("/blitz");
+  expect(await screen.findByText("Who won?", { selector: "section *" })).toBeTruthy();
 });
 
 it("names the players of the page in the browser's title", async () => {

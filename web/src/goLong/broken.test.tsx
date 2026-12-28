@@ -9,6 +9,6 @@ it("lets people in when the game doesn't load", async () => {
   render(<GoLongGate onEnter={onEnter} />);
   expect((await screen.findByRole("alert")).textContent).toContain("Today's game didn't load");
   expect(onEnter).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Open Apex-NGS" }));
+  fireEvent.click(screen.getByRole("button", { name: "Enter Apex" }));
   expect(onEnter).toHaveBeenCalledOnce();
 });

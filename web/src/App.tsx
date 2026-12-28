@@ -1,4 +1,4 @@
-import { ChartNoAxesColumn, Gamepad2, type LucideIcon, Trophy, Zap } from "lucide-react";
+import { ChartNoAxesColumn, Gamepad2, House, type LucideIcon, Trophy, Zap } from "lucide-react";
 import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { matchRoutes, Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
 import { ApiError, useSeasons } from "./api";
@@ -8,12 +8,12 @@ import { SeasonContext, useOwnParams, useUrlState } from "./state";
 import { BlitzLauncher, BlitzProvider } from "./blitz/Blitz";
 import { GoLong, GoLongGate } from "./goLong/GoLong";
 import { canSave, isFinished, today } from "./goLong/goLong";
-import { Receivers, TightEnds } from "./screens/Receivers";
+import { Home } from "./screens/Home";
 import { DevHint, Message } from "./ui/Message";
 import { PositionNav } from "./ui/PositionNav";
 import { ScreenLink } from "./ui/ScreenLink";
 
-/** The site opens on Receivers, so it comes with the page. Every other screen is its own download. That can fail when the site was updated since this page loaded, and a reload fixes that. */
+/** The site opens on Home, so it comes with the page. Every other screen is its own download. That can fail when the site was updated since this page loaded, and a reload fixes that. */
 const screen = <P extends object = object>(load: () => Promise<ComponentType<P>>) =>
   lazy((): Promise<{ default: ComponentType<P> }> =>
     load().then(
@@ -29,11 +29,13 @@ const Privacy = screen(async () => (await import("./blitz/Legal")).Privacy);
 const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks")).Quarterbacks);
 const Specialists = screen(async () => (await import("./screens/Specialists")).Specialists);
 const Simulator = screen(async () => (await import("./screens/Simulator")).Simulator);
+const Receivers = screen(async () => (await import("./screens/Receivers")).Receivers);
 const Search = screen(async () => (await import("./screens/Search")).Search);
 const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
 const Terms = screen(async () => (await import("./blitz/Legal")).Terms);
 const Teams = screen(async () => (await import("./screens/Teams")).Teams);
+const TightEnds = screen(async () => (await import("./screens/Receivers")).TightEnds);
 
 /** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. On `game` screens Blitz is off, so nobody can ask it for the answers. */
 interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean; game?: boolean }
@@ -43,9 +45,12 @@ const HAND_MADE: Record<string, ReactNode> = {
   "/receivers": <Receivers key="wr" />,
   "/tight-ends": <TightEnds key="te" />,
 };
+/** Where the site opens. */
+const HOME = "/";
 const BLITZ = "/blitz";
 /** The entries in the main menu, at the top or, on a phone, at the bottom. Each opens on the screen last used there, or else on FIRST or its first one. */
 const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
+  { label: "Home", icon: House, screens: [{ path: HOME, label: "Home", element: <Home />, ownData: true }] },
   {
     label: "Stats",
     icon: ChartNoAxesColumn,
@@ -66,7 +71,7 @@ const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
     ],
   },
   {
-    label: "Fantasy helper",
+    label: "Fantasy Helper",
     icon: Trophy,
     screens: [
       { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
@@ -84,7 +89,7 @@ const FOOT: Screen[] = [
 const SCREENS = [...SECTIONS.flatMap((s) => s.screens), ...FOOT];
 /** The entry that stands for all positions in the second row of the menu. */
 const PLAYERS = "Players";
-/** Where the site opens. */
+/** Where Stats and Players open. */
 const FIRST = "/receivers";
 /** Receivers used to be at "/", so an address there with any of these is an older link to it. Others, such as the ones social sites add to links, are not. */
 const OLD_KEYS = ["season", "wr", "qb", "q", "team", "min", "sort", "dir"];
@@ -142,9 +147,9 @@ function Site() {
 
   const picksSeason = season !== null && current !== undefined && !current.ownData;
 
-  if (path === "/") {
+  if (path === HOME) {
     const query = new URLSearchParams(search);
-    return <Navigate replace to={OLD_KEYS.some((key) => query.has(key)) ? `/receivers${search}` : FIRST} />;
+    if (OLD_KEYS.some((key) => query.has(key))) return <Navigate replace to={`/receivers${search}`} />;
   }
 
   const game = Boolean(current?.game);
@@ -153,7 +158,7 @@ function Site() {
     <BlitzProvider off={game} page={path}>
       <PageTitle path={path} label={current?.label ?? "Not found"} season={season} />
       <header className="topbar">
-        <ScreenLink path={FIRST} className="brand" aria-label="Apex-NGS home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</ScreenLink>
+        <ScreenLink path={HOME} className="brand" aria-label="Apex-NGS home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? (s.screens.some((screen) => screen.path === FIRST) ? FIRST : s.screens[0]!.path);

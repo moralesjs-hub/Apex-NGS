@@ -391,7 +391,7 @@ it("brings back the players, week and scoring after a visit to another screen, w
   await user.click(screen.getByRole("link", { name: "Data status" }));
   await screen.findByRole("combobox", { name: "Season" });
   expect([...url.keys()]).toEqual(["season"]);
-  await user.click(screen.getByRole("link", { name: "Fantasy helper" }));
+  await user.click(screen.getByRole("link", { name: "Fantasy Helper" }));
   await headline();
   expect(Object.fromEntries(url)).toEqual({ season: "2025", p: "c,j", week: "5", scoring: "half" });
 });

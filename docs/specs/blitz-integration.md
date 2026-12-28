@@ -7,7 +7,7 @@ assistant, reachable from every page, that looks figures up instead of rememberi
 
 | Page | Floating button and popup | Blitz in the menu | Requests |
 |---|---|---|---|
-| Stats, Fantasy helper, Data status, Privacy, Terms, not found | yes | yes | allowed |
+| Home, Stats, Fantasy Helper, Data status, Privacy, Terms, not found | yes | yes | allowed |
 | `/blitz` | no, the page is the chat | current | allowed |
 | `/go-long` | no | off | refused |
 | `/simulator`, both "Change a play" and "Caught or picked?" | no | off | refused |
