@@ -28,6 +28,7 @@ from src.analytics.metrics import (
 from src.analytics.reports import find_reports, is_searchable, qb_numbers, receiver_numbers, report_to_show
 from src.analytics.teams import find_team_stats
 from src.api import blitz, fantasy, limits, refresh
+from src.api.headers import SecurityHeaders
 from src.api.web import mount_web
 from src.db.models import FantasyGame, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
@@ -42,6 +43,7 @@ app = FastAPI(
     description="NFL Next Gen Stats Spatial Tracking & AI Scouting Intelligence Gateway",
     version="1.3.0",
 )
+app.add_middleware(SecurityHeaders)
 
 OWN_PAGES_ONLY = [Depends(limits.own_pages_only)]
 MAX_QUERY = 300

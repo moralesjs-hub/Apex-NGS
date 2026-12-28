@@ -2,15 +2,17 @@ import os
 
 # Set before any src import so tests can never reach a real database.
 os.environ["DATABASE_URL"] = "sqlite://"
-os.environ.pop("GEMINI_API_KEY", None)
+os.environ.pop("AI_GATEWAY_API_KEY", None)
+
+import json
+import math
 
 import httpx
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from src.agents import gemini as gemini_api
 from src.agents.scouting_writer import ScoutingAgent
 from src.db.models import NGSPassingMetric, NGSRecipientMetric
 from src.db.session import Base
@@ -21,6 +23,9 @@ def session_factory():
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
+    # PostgreSQL has this function from pgvector. SQLite keeps a vector as text.
+    event.listen(engine, "connect", lambda connection, _: connection.create_function(
+        "vector_norm", 1, lambda vector: vector and math.hypot(*json.loads(vector))))
     Base.metadata.create_all(engine)
     yield sessionmaker(bind=engine, autoflush=False)
     engine.dispose()
@@ -73,33 +78,30 @@ def add_qb(db):
     return _add
 
 
-class FakeGemini:
-    """Stands in for Gemini's servers only; ScoutingAgent's own code still runs."""
+UNIT_VECTOR = [768 ** -0.5] * 768  # 1 long, as the ones that search uses
+
+
+class FakeGateway:
+    """Stands in for the AI gateway only; ScoutingAgent's own code still runs."""
 
     def __init__(self):
         self.fail_for = None  # embedding any text containing this fails
 
     def __call__(self, request):
         text = request.content.decode()
-        if not request.url.path.endswith(":embedContent") or (self.fail_for and self.fail_for in text):
-            return httpx.Response(429, json={"error": {"message": "quota exceeded"}})
-        return httpx.Response(200, json={"embedding": {"values": [0.1] * 768}})
-
-
-@pytest.fixture(autouse=True)
-def rested_models():
-    """No model is still resting from an earlier test."""
-    gemini_api._resting.clear()
+        if not request.url.path.endswith("/embeddings") or (self.fail_for and self.fail_for in text):
+            return httpx.Response(429, json={"error": {"message": "quota exceeded", "type": "rate_limit"}})
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1] * 768}]})
 
 
 @pytest.fixture
-def gemini():
-    return FakeGemini()
+def fake_ai():
+    return FakeGateway()
 
 
 @pytest.fixture
-def agent(gemini):
-    return ScoutingAgent(api_key="test-key", transport=httpx.MockTransport(gemini))
+def agent(fake_ai):
+    return ScoutingAgent(api_key="test-key", transport=httpx.MockTransport(fake_ai))
 
 
 def receiver(player_id, season, week=0, **overrides):

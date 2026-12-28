@@ -11,8 +11,8 @@ VECTOR = [0.1] * 768
 PLAYERS = [("receiver", "wr1"), ("qb", "qb1")]
 
 
-class Gemini(ScoutingAgent):
-    """Writes "AI report 1", "AI report 2" and so on. `text` None stands for every model failing."""
+class Writer(ScoutingAgent):
+    """Writes "AI report 1", "AI report 2" and so on. `text` None stands for the AI failing."""
 
     def __init__(self):
         super().__init__(api_key="test-key")
@@ -35,7 +35,7 @@ class Gemini(ScoutingAgent):
 def ai(monkeypatch):
     monkeypatch.setenv("VISITOR_SALT", "test salt")
     monkeypatch.delenv("ADMIN_TOKEN", raising=False)
-    agent = Gemini()
+    agent = Writer()
     monkeypatch.setattr(main, "get_agent", lambda: agent)
     return agent
 

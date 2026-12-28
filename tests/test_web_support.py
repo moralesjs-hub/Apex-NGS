@@ -12,6 +12,7 @@ from src.api import main, web
 from src.api.web import mount_web
 from src.db.models import FantasyPlayer, PlayerStat, ScoutingDossier
 from src.db.session import get_db
+from tests.conftest import UNIT_VECTOR
 
 
 @pytest.fixture
@@ -56,11 +57,12 @@ def test_saved_dossier_is_read_per_season_and_never_generated(client, two_season
     assert two_seasons.query(ScoutingDossier).count() == 1
 
 
-@pytest.mark.parametrize("key, configured", [("", False), ("your_gemini_api_key_here", False), ("real", True)])
-def test_status_reports_index_size_and_gemini_key(client, two_seasons, monkeypatch, key, configured):
-    monkeypatch.setenv("GEMINI_API_KEY", key)
+@pytest.mark.parametrize("key, configured", [("", False), ("your_ai_gateway_api_key_here", False), ("real", True)])
+def test_status_reports_index_size_and_the_ai_key(client, two_seasons, monkeypatch, key, configured):
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", key)
     two_seasons.add_all([
-        ScoutingDossier(player_id="a", player_name="A", season=2024, dossier_text="x", embedding=[0.1] * 768),
+        ScoutingDossier(player_id="a", player_name="A", season=2024, dossier_text="x", embedding=UNIT_VECTOR),
+        ScoutingDossier(player_id="old", player_name="O", season=2024, dossier_text="from another model", embedding=[0.02] * 768),
         ScoutingDossier(player_id="b", player_name="B", season=2024, dossier_text="not searchable"),
     ])
     two_seasons.commit()
@@ -68,7 +70,8 @@ def test_status_reports_index_size_and_gemini_key(client, two_seasons, monkeypat
     status = client.get("/api/system/status").json()
     assert status["seasons"] == [2025, 2024]
     assert status["indexed_dossiers"] == {"2024": 1}
-    assert status["gemini_configured"] is configured
+    assert status["ai_configured"] is configured
+    assert status["ai_model"] == "openai/gpt-4o-mini"
 
 
 def test_other_websites_may_not_read_the_api(client):
@@ -137,11 +140,13 @@ def title(page):
 
 def test_each_page_says_what_it_is(site):
     first, search = site("/"), site("/Search/")
-    assert title(first) == "Apex-NGS" and title(search) == "Search | Apex-NGS"
+    assert title(first) == "Apex-NGS: Next Gen Stats for everyday fans" and title(search) == "Search | Apex-NGS"
     assert "start or sit" in tag(first, "description")
     assert tag(first, "og:description") == tag(first, "description") != tag(search, "description")
     assert tag(first, "og:image") == "http://localhost:8000/share.png"
     assert tag(first, "twitter:card") == "summary_large_image"
+    for name in ("title", "description", "image", "image:alt"):
+        assert tag(first, f"twitter:{name}") == tag(first, f"og:{name}")
     assert title(site("/nothing")) == "Not found | Apex-NGS" and tag(site("/nothing"), "og:url") is None
 
 

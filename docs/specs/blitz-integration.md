@@ -48,6 +48,18 @@ Limits: 4 MB body, counted as it arrives; 40 messages; 2,000 characters in a vis
 and 40 a day for each visitor, inside the site's daily AI total. Upstash Redis counts the minute when it is set up, or
 else the database does.
 
+`favorite_teams` only takes the names in `src/blitz/teams.py`; any other makes the request `invalid`. The oldest messages of
+a long chat are accepted but not read: the model gets the latest 24,000 characters.
+
+To try it without a key or a network, run a stand-in for the gateway and point the API at it. The words "scores", "two", "slow",
+"break" and "down" in a message show a failed lookup, two lookups at once, a slow answer, one that is cut off and one that
+never starts. `AI_GATEWAY_URL` is ignored on Vercel.
+
+```bash
+python -m tests.fake_gateway 8090
+AI_GATEWAY_URL=http://127.0.0.1:8090 AI_GATEWAY_API_KEY=fake uvicorn src.api.main:app --port 8002
+```
+
 `GET /api/system/status` tells the site whether AI is on (`ai_configured`) and which model writes (`ai_model`). They replace
 `gemini_configured`, `primary_model` and `fallback_model`.
 

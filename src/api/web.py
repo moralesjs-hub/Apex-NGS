@@ -20,11 +20,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 NAME = "Apex-NGS"
-ABOUT = "NFL player stats, a daily football game, and fantasy start or sit answers."
+HOME = f"{NAME}: Next Gen Stats for everyday fans"
+ABOUT = "NFL Next Gen Stats for everyday fans, with Blitz to ask. Player and team stats, fantasy start or sit answers and a daily game."
 # What web/index.html has, and what the title and tags of each page take the place of.
 PLAIN_TITLE = f"<title>{NAME}</title>"
 IMAGE = "share.png"
-IMAGE_SAYS = "Apex-NGS. Who should I start? Fantasy start or sit answers, your best lineup, and NFL player stats."
+IMAGE_SAYS = "Apex-NGS. NFL Next Gen Stats for everyday fans, with Blitz to ask."
 
 # Title and description of each page, by its address. The titles are also in web/src/App.tsx.
 PAGES = {
@@ -48,6 +49,9 @@ PAGES = {
     "/simulator": ("Simulator", "Change a real NFL pass on a simulated 3D field and see the chance of a catch move. Or watch a pass stop at the throw and guess: caught or picked?"),
     "/search": ("Search", "Find NFL players by describing how they play."),
     "/go-long": ("Go Long", "Name NFL players. The less obvious your answer, the farther you throw."),
+    "/blitz": ("Blitz", "Ask Blitz about scores, players, injuries, standings and fantasy football, and get an answer in plain words."),
+    "/privacy": ("Privacy", "What this site keeps, what stays in your browser, and what happens to the messages you send to Blitz."),
+    "/terms": ("Terms", "The rules for using this site and Blitz, and what the numbers can and can't promise."),
     "/status": ("Data status", "When the numbers on this site were last updated."),
 }
 
@@ -154,9 +158,9 @@ def page_tags(request: Request, path: str, has_image: bool) -> str:
     if path == "/" and any(key in query for key in OLD_KEYS):
         path = "/receivers"
     title = _title(path, query)
-    title = f"{title} | {NAME}" if title else NAME
+    title = f"{title} | {NAME}" if title else HOME
     about = PAGES.get(path, PAGES["/"])[1]
-    tags = {"og:site_name": NAME, "og:type": "website", "og:title": title, "og:description": about}
+    tags = {"og:site_name": NAME, "og:type": "website", "og:locale": "en_US", "og:title": title, "og:description": about}
     site = site_address(request)
     # A lineup's address holds someone's roster, which has no place in a preview.
     if site and path in PAGES and not (path == "/lineup" and query) and len(str(query)) <= MAX_QUERY:
@@ -168,8 +172,9 @@ def page_tags(request: Request, path: str, has_image: bool) -> str:
         })
     lines = [f"<title>{escape(title)}</title>", f'<meta name="description" content="{escape(about)}" />']
     lines += [f'<meta property="{key}" content="{escape(value)}" />' for key, value in tags.items()]
-    # Title, description and picture come from the tags above.
-    lines.append(f'<meta name="twitter:card" content="{"summary_large_image" if "og:image" in tags else "summary"}" />')
+    twitter = {"card": "summary_large_image" if "og:image" in tags else "summary"}
+    twitter.update({name: tags[f"og:{name}"] for name in ("title", "description", "image", "image:alt") if f"og:{name}" in tags})
+    lines += [f'<meta name="twitter:{key}" content="{escape(value)}" />' for key, value in twitter.items()]
     return "\n    ".join(lines)
 
 
