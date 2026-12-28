@@ -75,11 +75,11 @@ it("keeps a menu click while the next screen downloads, whatever the old screen 
   expect(address()).toBe("/compare?season=2025");
 });
 
-it("groups the screens under three sections and reopens each where it was left", async () => {
+it("groups the screens under four sections and reopens each where it was left", async () => {
   open("/start-sit?week=5");
   const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
   const tabs = () => within(screen.getByRole("navigation", { name: "Screens" })).getAllByRole("link").map((a) => a.textContent);
-  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent)).toEqual(["Stats", "Play", "Fantasy helper"]);
+  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent)).toEqual(["Stats", "Play", "Fantasy helper", "Blitz"]);
   expect(section("Fantasy helper").getAttribute("aria-current")).toBe("true");
   expect(section("Stats").getAttribute("aria-current")).toBeNull();
   expect(tabs()).toEqual(["Start/Sit", "Lineup"]);

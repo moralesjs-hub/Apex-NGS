@@ -1,28 +1,38 @@
 /*
-  A night game: dark turf, chalk lines, and two colours with fixed meanings.
-  Offense is always flag yellow and defense always blue. On Compare they mark player one and two.
+  Matt charcoal with a trace of turf, chalk text, hairline edges.
+  One accent, grass green, marks what can be used or is chosen. Yellow and blue are data, never decoration:
+  offense is always flag yellow and defense always blue. On Compare they mark player one and two.
 */
 :root {
   color-scheme: dark;
-  --turf: #101d18;
-  --panel: #182a23;
-  --raised: #21382f;
-  --line: #2f4b40;
-  --chalk: #eef4ef;
-  --muted: #a3b9ae;
+  --turf: #0d100f;
+  --panel: #151a18;
+  --raised: #202724;
+  --line: #2c3531;
+  /* The edge of a control, which has to stand out more than a divider. */
+  --edge: #66756d;
+  --chalk: #f1f5f2;
+  --muted: #a3b0a9;
+  --accent: #4fc48a;
+  --accent-bright: #74d8a6;
+  --on-accent: #06140d;
   /* Marks (dots, lines, fills), checked for colour-blind separation on --panel. */
   --offense: #c08f10;
   --defense: #5b93e6;
-  /* Brighter steps for small highlights and focus. Never for body text. */
+  /* Brighter steps for small highlights. Never for body text. */
   --offense-bright: #e9b83f;
   --defense-bright: #8db6f5;
   --bad: #ef8a74;
 
-  --font: "Archivo Variable", "Archivo", system-ui, sans-serif;
-  --radius: 10px;
-  --radius-small: 6px;
+  --font: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  --display: "Space Grotesk Variable", "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  /* An inner corner is the outer one less the padding between them. */
+  --radius: 14px;
+  --radius-small: 8px;
   --gap: 20px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* The phone's bottom menu. Anything fixed to the bottom has to clear it. */
+  --menu: 0px;
 }
 
 /* Keeps what is scrolled or tabbed to clear of the header. */
@@ -38,16 +48,17 @@ body {
 }
 
 h1, h2, h3, p, dl, dd, ul, ol { margin: 0; }
-/* Wide letterforms are the display voice; everything else is normal width. */
-h1 { font-size: clamp(24px, 3vw, 32px); font-weight: 650; font-stretch: 118%; line-height: 1.1; letter-spacing: -0.01em; text-wrap: balance; }
-h2 { font-size: 18px; font-weight: 620; font-stretch: 110%; line-height: 1.25; }
-h3 { font-size: 15px; font-weight: 620; line-height: 1.3; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; }
+h1 { font-size: clamp(26px, 3vw, 36px); font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; }
+h2 { font-size: 19px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
+h3 { font-size: 16px; font-weight: 600; line-height: 1.3; }
+p { text-wrap: pretty; }
 a { color: inherit; }
 code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-size: 0.92em; overflow-wrap: anywhere; }
 .muted { color: var(--muted); }
 .lede { color: var(--muted); max-width: 68ch; margin-top: 6px; }
 
-:focus-visible { outline: 2px solid var(--offense-bright); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .topbar {
@@ -56,15 +67,16 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
   padding: 0 28px; height: 60px;
   background: var(--turf); border-bottom: 1px solid var(--line);
 }
-.brand { flex: none; white-space: nowrap; font-weight: 700; font-stretch: 122%; font-size: 17px; text-decoration: none; }
+.brand { flex: none; white-space: nowrap; font: 700 18px/1 var(--display); letter-spacing: -0.02em; text-decoration: none; }
 .topbar nav { display: flex; gap: 4px; align-self: stretch; }
-.topbar nav a {
-  display: flex; align-items: center; padding: 0 12px; flex: none;
+.topbar nav :is(a, .off) {
+  display: flex; align-items: center; gap: 8px; padding: 0 12px; flex: none;
   color: var(--muted); text-decoration: none; font-weight: 520;
-  box-shadow: inset 0 0 0 var(--offense-bright); transition: color 0.15s, box-shadow 0.15s;
+  box-shadow: inset 0 0 0 var(--accent); transition: color 0.15s, box-shadow 0.15s;
 }
+.topbar nav .off { opacity: 0.5; cursor: not-allowed; }
 .topbar nav a:hover { color: var(--chalk); }
-.topbar nav a.active { color: var(--chalk); box-shadow: inset 0 -3px 0 var(--offense-bright); }
+.topbar nav a.active { color: var(--chalk); box-shadow: inset 0 -2px 0 var(--accent); }
 .topbar nav a:focus-visible, .subnav a:focus-visible { outline-offset: -3px; }
 .subbar { display: flex; align-items: center; gap: 8px; max-width: 1480px; width: 100%; margin: 0 auto; padding: 12px 28px 0 16px; }
 .subbar .season { flex: none; width: auto; margin-left: auto; font-weight: 560; }
@@ -110,7 +122,7 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 20px 28px 48px; 
   border: 1px solid var(--line); background: var(--turf); color: var(--chalk); font: 400 15px/1.4 var(--font);
 }
 .input::placeholder { color: var(--muted); opacity: 1; }
-input[type="range"] { accent-color: var(--offense-bright); }
+input[type="range"] { accent-color: var(--accent); }
 
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 16px; }
 .stat dt { color: var(--muted); font-size: 13px; }
@@ -128,9 +140,17 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 }
 
 @media (max-width: 760px) {
-  .topbar { padding: 0 16px; gap: 10px; }
-  .topbar nav { gap: 0; }
-  .topbar nav a { padding: 0 8px; white-space: nowrap; }
+  :root { --menu: calc(60px + env(safe-area-inset-bottom)); }
+  body { padding-bottom: var(--menu); }
+  .topbar { padding: 0 16px; height: 52px; }
+  /* Within reach of a thumb. */
+  .topbar nav {
+    position: fixed; inset: auto 0 0; z-index: 10; height: var(--menu); padding-bottom: env(safe-area-inset-bottom); gap: 0;
+    background: var(--turf); border-top: 1px solid var(--line);
+  }
+  .topbar nav :is(a, .off) { flex: 1; flex-direction: column; justify-content: center; gap: 4px; padding: 0 2px; font-size: 12px; white-space: nowrap; }
+  .topbar nav a.active { box-shadow: inset 0 2px 0 var(--accent); }
+  .topbar nav a.active svg { color: var(--accent); }
   .subbar { padding: 8px 8px 0; }
   .subbar .season { padding: 0 4px; }
   .subnav { gap: 0; }
@@ -144,21 +164,14 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 }
 
 @media (max-width: 389px) {
-  .topbar { padding: 0 8px; gap: 4px; }
-  .topbar nav a { padding: 0 5px; font-size: 13.5px; }
   .subbar { gap: 4px; }
   .subbar .season { padding: 0 2px; }
   .subnav a { padding: 0 4px; font-size: 13px; }
-  .brand { font-size: 14px; }
 }
 /* Too narrow for all the screens in one row. */
 @media (max-width: 339px) {
   .subbar { align-items: flex-start; }
   .subnav { flex-wrap: wrap; }
-}
-@media (max-width: 300px) {
-  .topbar { flex-wrap: wrap; height: auto; padding-top: 8px; }
-  .topbar nav a { min-height: 44px; }
 }
 
 /* This mode takes away backgrounds and shadows, which show what is selected. */

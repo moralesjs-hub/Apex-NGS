@@ -1,9 +1,11 @@
+import { ChartNoAxesColumn, Gamepad2, type LucideIcon, Trophy, Zap } from "lucide-react";
 import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
 import { ApiError, useSeasons } from "./api";
 import { PageTitle } from "./PageTitle";
 import { POSITIONS } from "./positions";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
+import { BlitzLauncher, BlitzProvider } from "./blitz/Blitz";
 import { GoLong, GoLongGate } from "./goLong/GoLong";
 import { canSave, isFinished, today } from "./goLong/goLong";
 import { Receivers, TightEnds } from "./screens/Receivers";
@@ -19,29 +21,34 @@ const screen = <P extends object = object>(load: () => Promise<ComponentType<P>>
       () => ({ default: () => <Message title="This screen didn't load" onRetry={() => window.location.reload()} /> }),
     ),
   );
+const BlitzPage = screen(async () => (await import("./blitz/BlitzPage")).BlitzPage);
 const Compare = screen(async () => (await import("./screens/Compare")).Compare);
 const Coverage = screen(async () => (await import("./screens/Coverage")).Coverage);
 const Lineup = screen(async () => (await import("./screens/Lineup")).Lineup);
+const Privacy = screen(async () => (await import("./blitz/Legal")).Privacy);
 const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks")).Quarterbacks);
 const Specialists = screen(async () => (await import("./screens/Specialists")).Specialists);
 const Simulator = screen(async () => (await import("./screens/Simulator")).Simulator);
 const Search = screen(async () => (await import("./screens/Search")).Search);
 const StartSit = screen(async () => (await import("./screens/StartSit")).StartSit);
 const Status = screen(async () => (await import("./screens/Status")).Status);
+const Terms = screen(async () => (await import("./blitz/Legal")).Terms);
 const Teams = screen(async () => (await import("./screens/Teams")).Teams);
 
-/** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. */
-interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean }
+/** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. On `game` screens Blitz is off, so nobody can ask it for the answers. */
+interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean; game?: boolean }
 /** The keys start each page afresh. Without them, one position would open with the list of the one before it. */
 const HAND_MADE: Record<string, ReactNode> = {
   "/quarterbacks": <Quarterbacks />,
   "/receivers": <Receivers key="wr" />,
   "/tight-ends": <TightEnds key="te" />,
 };
-/** The entries in the top menu. Each opens on the screen last used there, or else on FIRST or its first one. */
-const SECTIONS: { label: string; screens: Screen[] }[] = [
+const BLITZ = "/blitz";
+/** The entries in the main menu, at the top or, on a phone, at the bottom. Each opens on the screen last used there, or else on FIRST or its first one. */
+const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
   {
     label: "Stats",
+    icon: ChartNoAxesColumn,
     screens: [
       ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
       { path: "/teams", label: "Teams", element: <Teams /> },
@@ -52,22 +59,29 @@ const SECTIONS: { label: string; screens: Screen[] }[] = [
   },
   {
     label: "Play",
+    icon: Gamepad2,
     screens: [
-      { path: "/go-long", label: "Go Long", element: <GoLong />, ownData: true },
-      { path: "/simulator", label: "Simulator", element: <Simulator />, ownData: true },
+      { path: "/go-long", label: "Go Long", element: <GoLong />, ownData: true, game: true },
+      { path: "/simulator", label: "Simulator", element: <Simulator />, ownData: true, game: true },
     ],
   },
   {
     label: "Fantasy helper",
+    icon: Trophy,
     screens: [
       { path: "/start-sit", label: "Start/Sit", element: <StartSit />, ownData: true },
       { path: "/lineup", label: "Lineup", element: <Lineup />, ownData: true },
     ],
   },
+  { label: "Blitz", icon: Zap, screens: [{ path: BLITZ, label: "Blitz", element: <BlitzPage />, ownData: true }] },
 ];
 /** Linked from the foot of every page instead of the menu. */
-const STATUS: Screen = { path: "/status", label: "Data status", element: <Status /> };
-const SCREENS = [...SECTIONS.flatMap((s) => s.screens), STATUS];
+const FOOT: Screen[] = [
+  { path: "/status", label: "Data status", element: <Status /> },
+  { path: "/privacy", label: "Privacy", element: <Privacy />, ownData: true },
+  { path: "/terms", label: "Terms", element: <Terms />, ownData: true },
+];
+const SCREENS = [...SECTIONS.flatMap((s) => s.screens), ...FOOT];
 /** The entry that stands for all positions in the second row of the menu. */
 const PLAYERS = "Players";
 /** Where the site opens. */
@@ -133,22 +147,26 @@ function Site() {
     return <Navigate replace to={OLD_KEYS.some((key) => query.has(key)) ? `/receivers${search}` : FIRST} />;
   }
 
+  const game = Boolean(current?.game);
+
   return (
-    <>
+    <BlitzProvider off={game} page={path}>
       <PageTitle path={path} label={current?.label ?? "Not found"} season={season} />
       <header className="topbar">
         <ScreenLink path={FIRST} className="brand" aria-label="Apex-NGS home">Apex-NGS</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? (s.screens.some((screen) => screen.path === FIRST) ? FIRST : s.screens[0]!.path);
-            return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{s.label}</ScreenLink>;
+            const name = <><s.icon size={18} strokeWidth={1.75} aria-hidden="true" />{s.label}</>;
+            if (game && to === BLITZ) return <span key={s.label} className="off" role="link" aria-disabled="true" title="Blitz sits out while you play">{name}</span>;
+            return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{name}</ScreenLink>;
           })}
         </nav>
       </header>
       {/* The season sits with the screens it changes. A phone has no room for it beside the three sections. */}
-      {(section || picksSeason) && (
+      {((section && section.screens.length > 1) || picksSeason) && (
         <div className="subbar">
-          {section && (
+          {section && section.screens.length > 1 && (
             <nav className="subnav" aria-label="Screens" ref={nav}>
               {section.screens.some((s) => s.position) && <ScreenLink path={last[PLAYERS] ?? FIRST} extra={own[last[PLAYERS] ?? FIRST]}>{PLAYERS}</ScreenLink>}
               {section.screens.filter((s) => !s.position).map((s) => (
@@ -163,7 +181,7 @@ function Site() {
           )}
         </div>
       )}
-      <main>
+      <main data-page={path === BLITZ ? "chat" : undefined}>
         {current?.position && <PositionNav own={own} />}
         {replaced && (
           <p className="muted">{/^\d{4}$/.test(replaced.asked) ? `The ${replaced.asked}` : "That"} season isn't available, so this shows {season}.</p>
@@ -197,10 +215,13 @@ function Site() {
           )}
         </Suspense>
       </main>
-      <footer className="foot">
-        <ScreenLink path={STATUS.path}>Data status</ScreenLink>
-        <a href="https://github.com/nflverse/nflverse-data">Data from nflverse, CC BY 4.0</a>
-      </footer>
-    </>
+      {path !== BLITZ && (
+        <footer className="foot">
+          {FOOT.map((s) => <ScreenLink key={s.path} path={s.path}>{s.label}</ScreenLink>)}
+          <a href="https://github.com/nflverse/nflverse-data">Data from nflverse, CC BY 4.0</a>
+        </footer>
+      )}
+      {!game && path !== BLITZ && <BlitzLauncher />}
+    </BlitzProvider>
   );
 }
