@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { memo } from "react";
+import { memo, useCallback, useState } from "react";
 import type { Player } from "../api";
 import { teamText } from "../teams";
 import css from "./Leaderboard.module.css";
@@ -69,6 +69,15 @@ const Row = memo(RowView) as typeof RowView;
 
 export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, caption, nameLabel = "Player", teamColumn = true, ...rest }: Props<T>) {
   const { selectedId, highlightId, onHighlight, onSelect } = rest;
+  const [fits, setFits] = useState(false);
+  const scroller = useCallback((box: HTMLDivElement | null) => {
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const table = box.querySelector("table")!;
+    const observer = new ResizeObserver(() => setFits(table.offsetWidth <= box.clientWidth));
+    observer.observe(box);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, []);
   const header = (key: string, label: string, title: string | undefined, first: Sort["dir"]) => {
     const active = sort.key === key;
     const Arrow = active && sort.dir === "asc" ? ArrowUp : ArrowDown;
@@ -84,7 +93,7 @@ export function Leaderboard<T extends Player>({ rows, columns, sort, onSort, cap
   };
 
   return (
-    <div className={css.scroller}>
+    <div ref={scroller} className={css.scroller} data-fits={fits || undefined}>
       <table className={css.table}>
         <caption className="sr-only">{caption}</caption>
         <thead>
