@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api";
 import {
@@ -11,7 +12,7 @@ import { PlayerPicker } from "../ui/PlayerPicker";
 import { StartSitAsk, type Exchange } from "./StartSitAsk";
 import { StartSitPick } from "./StartSitPick";
 import { StartSitRecord } from "./StartSitRecord";
-import { askedFor, Cross, DataFooter, isStatus, NotLoaded, Settings, useListed, WeekNotice } from "./StartSitShared";
+import { askedFor, DataFooter, isStatus, NotLoaded, Settings, useListed, WeekNotice } from "./StartSitShared";
 import css from "./StartSit.module.css";
 
 const MIN = 2;
@@ -156,7 +157,7 @@ export function StartSit() {
 
   return (
     <>
-      <header className={css.top}>
+      <header className="head">
         <div>
           <h1>Who should I start?</h1>
           {!ready && <p className="lede">Fantasy start or sit answers, your best lineup, and NFL player stats.</p>}
@@ -241,7 +242,7 @@ function Pickers({ players, slots, onChange }: PickersProps) {
                 aria-label={`Remove ${nameOf(id) ?? `player ${ORDINALS[i]}`}`}
                 onClick={() => resize(slots.filter((_, at) => at !== i), "add")}
               >
-                <Cross />
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
               </button>
             )}
           </div>

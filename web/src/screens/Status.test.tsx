@@ -21,7 +21,7 @@ beforeEach(() => {
     }
     if (url === "/api/system/status")
       return statusOk
-        ? json({ seasons: [2026, 2025], indexed_dossiers: { "2026": 10 }, gemini_configured: false, primary_model: "model-a", fallback_model: "model-b" })
+        ? json({ seasons: [2026, 2025], indexed_dossiers: { "2026": 10 }, ai_configured: false, ai_model: "model-a" })
         : json({}, 500);
     if (url === "/api/fantasy/status") return json({ loaded: true, updated_at: "2026-12-26T12:00:00Z" });
     if (url.startsWith("/api/analytics/receivers")) return json({ data: [{}, {}, {}] });
@@ -63,13 +63,13 @@ it("makes nothing up when the API doesn't say how current the stats are", async 
 
 it("keeps models and keys in a closed section", async () => {
   open();
-  await waitFor(() => expect(value("Writing model")).toBe("model-a"));
+  await waitFor(() => expect(value("AI model")).toBe("model-a"));
   const technical = screen.getByText("Technical details").closest("details")!;
   expect(technical.open).toBe(false);
-  for (const label of ["API", "Gemini key", "Searchable reports", "Writing model", "Fallback writing model", "Embedding model"])
+  for (const label of ["API", "AI Gateway key", "Searchable reports", "AI model"])
     expect(within(technical).getByText(label, { selector: "dt" })).toBeTruthy();
   expect(value("Searchable reports")).toBe("10 from 20260 from 2025");
-  expect(value("Gemini key")).toContain("Not set");
+  expect(value("AI Gateway key")).toContain("Not set");
 });
 
 it("notices on Check again that the API went away, and came back", async () => {

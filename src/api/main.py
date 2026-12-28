@@ -1,15 +1,17 @@
 import logging
+import os
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from src.agents.gemini import FALLBACK_MODEL, PRIMARY_MODEL
-from src.agents.scouting_writer import ScoutingAgent, is_built_in, is_qb_template, is_receiver_template, without_archetype
+from src.agents import gateway
+from src.agents.scouting_writer import ScoutingAgent, is_built_in
 from src.analytics.leaders import select_index_leaders
 from src.analytics.matchups import simulate_coverage_matchups
 from src.analytics.metrics import (
@@ -18,17 +20,17 @@ from src.analytics.metrics import (
     available_seasons,
     calculate_qb_pressure_profile,
     calculate_receiver_efficiency,
-    find_player_record,
     find_position_stats,
     find_position_trend,
     find_season_history,
     find_weekly_trend,
     latest_season,
-    route_separation_index,
     teams_now,
 )
+from src.analytics.reports import find_reports, is_searchable, qb_numbers, receiver_numbers, report_to_show
 from src.analytics.teams import find_team_stats
-from src.api import fantasy, limits, refresh
+from src.api import blitz, fantasy, limits, refresh
+from src.api.headers import SecurityHeaders, headers_for
 from src.api.web import mount_web
 from src.db.models import FantasyGame, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
 from src.db.session import get_db
@@ -42,7 +44,31 @@ app = FastAPI(
     title="Apex-NGS Analytics Core",
     description="NFL Next Gen Stats Spatial Tracking & AI Scouting Intelligence Gateway",
     version="1.3.0",
+    # The docs load a script from another site, so they are for local use. Without the schema there are none.
+    openapi_url=None if os.getenv("VERCEL") else "/openapi.json",
 )
+app.add_middleware(SecurityHeaders)
+
+
+@app.exception_handler(Exception)
+def broke(request: Request, error: Exception):
+    """Starlette logs the error and sends this from outside SecurityHeaders, so the headers are added here."""
+    return JSONResponse({"detail": "Something went wrong on our side. Try again in a moment."}, 500, headers_for(request.url.path))
+
+
+class SmallBodies(APIRoute):
+    """Refuses a large body before it is parsed. What these routes take is far smaller."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def handler(request: Request):
+            return await handle(fantasy._at_most(request, 10_000, "That request is too large."))
+
+        return handler
+
+
+app.router.route_class = SmallBodies
 
 OWN_PAGES_ONLY = [Depends(limits.own_pages_only)]
 MAX_QUERY = 300
@@ -55,15 +81,14 @@ def get_agent() -> ScoutingAgent:
 
 
 def has_key(agent: ScoutingAgent) -> bool:
-    # .env.example ships a placeholder, which is not a key.
-    return agent.api_key not in (None, "", "your_gemini_api_key_here")
+    return bool(agent.api_key)
 
 
 @contextmanager
 def paid(agent: ScoutingAgent, db: Session, request: Request, amount: int = 1):
-    """Put anything Gemini charges for inside. Raises 503 when too many are running and 429 at the daily limit.
+    """Put anything the AI charges for inside. Raises 503 when too many are running and 429 at the daily limit.
 
-    The visitor and the site both get it back if Gemini can't have charged for anything. A failure it may have charged
+    The visitor and the site both get it back if the AI can't have charged for anything. A failure it may have charged
     for counts for both. Otherwise one visitor could repeat such failures until the site's limit is used up.
     """
     if not has_key(agent):
@@ -100,22 +125,6 @@ def saved_report(db: Session, player_id: str, season: Optional[int]) -> Optional
         .filter(ScoutingDossier.player_id == str(player_id), ScoutingDossier.season == season)
         .first()
     )
-
-
-def report_to_show(db: Session, saved: ScoutingDossier) -> str:
-    """The saved text, except that a built-in report is made again from today's numbers and rules.
-
-    Older ones could contradict the coverage table or claim what nobody measured. What is saved stays as it is.
-    """
-    if is_receiver_template(saved.dossier_text):
-        matched = receiver_numbers(db, saved.player_id, saved.season)
-        if matched:
-            return ScoutingAgent()._synthesize_analytical_receiver_dossier(matched["player_name"], matched)
-    if is_qb_template(saved.dossier_text):
-        matched = qb_numbers(db, saved.player_id, saved.season)
-        if matched:
-            return ScoutingAgent()._synthesize_analytical_qb_dossier(matched["player_name"], matched)
-    return without_archetype(saved.dossier_text)
 
 
 def can_rewrite(saved: Optional[ScoutingDossier], agent: ScoutingAgent, request: Request) -> bool:
@@ -172,54 +181,6 @@ def write_report(
     )
 
 
-def receiver_numbers(db: Session, player_id: str, season: Optional[int]) -> Optional[Dict[str, Any]]:
-    """What a receiver's report and PDF are made from, also for a player with too few targets for the leaderboard."""
-    receivers = calculate_receiver_efficiency(db=db, min_targets=5, season=season)
-    matched = next((r for r in receivers if str(r["player_id"]) == str(player_id)), None)
-    if matched:
-        return matched
-    record = find_player_record(db, NGSRecipientMetric, player_id, season)
-    if not record:
-        return None
-    cushion, separation = float(record.avg_cushion or 0.0), float(record.avg_separation or 0.0)
-    air_yards = float(record.avg_intended_air_yards or 0.0)
-    return {
-        "player_id": record.player_id,
-        "season": record.season,
-        "player_name": record.player_name,
-        "team": record.team,
-        "cushion": cushion,
-        "separation": separation,
-        "route_separation_index": route_separation_index(separation, cushion, air_yards),
-        "cushion_delta": round(separation - cushion, 2),
-        "catch_pct": float(record.catch_percentage or 0.0),
-        "air_yards": air_yards,
-        "targets": int(record.targets or 0),
-    }
-
-
-def qb_numbers(db: Session, player_id: str, season: Optional[int]) -> Optional[Dict[str, Any]]:
-    """What a quarterback's report is made from, also for a player with too few attempts for the leaderboard."""
-    quarterbacks = calculate_qb_pressure_profile(db=db, min_attempts=5, season=season)
-    matched = next((q for q in quarterbacks if str(q["player_id"]) == str(player_id)), None)
-    if matched:
-        return matched
-    record = find_player_record(db, NGSPassingMetric, player_id, season)
-    if not record:
-        return None
-    time_to_throw, aggressiveness = float(record.avg_time_to_throw or 0.0), float(record.aggressiveness_pct or 0.0)
-    return {
-        "player_id": record.player_id,
-        "season": record.season,
-        "player_name": record.player_name,
-        "time_to_throw": time_to_throw,
-        "aggressiveness": aggressiveness,
-        "cpoe": float(record.completion_pct_over_expected or 0.0),
-        "passer_rating": float(record.passer_rating or 0.0),
-        "pressure_risk_index": round(time_to_throw * (aggressiveness / 10.0), 2),
-    }
-
-
 def receiver_report(matched: Dict[str, Any]) -> Callable[[ScoutingAgent], str]:
     return lambda agent: agent.generate_receiver_dossier(player_name=matched["player_name"], metrics=matched)
 
@@ -234,7 +195,7 @@ def system_status(request: Request, db: Session = Depends(get_db)):
     """What is loaded and configured, so the web app can explain a missing feature."""
     indexed = (
         db.query(ScoutingDossier.season, func.count(ScoutingDossier.id))
-        .filter(ScoutingDossier.embedding.is_not(None))
+        .filter(is_searchable())
         .group_by(ScoutingDossier.season)
         .all()
     )
@@ -242,10 +203,9 @@ def system_status(request: Request, db: Session = Depends(get_db)):
     return {
         "seasons": available_seasons(db),
         "indexed_dossiers": {str(season): count for season, count in indexed},
-        "gemini_configured": configured,
+        "ai_configured": configured,
+        "ai_model": gateway.model(),
         "can_index": configured and limits.is_owner(request),  # the web app hides the index button from others
-        "primary_model": PRIMARY_MODEL,
-        "fallback_model": FALLBACK_MODEL,
     }
 
 
@@ -563,31 +523,14 @@ def semantic_search(payload: SearchQuery, request: Request, db: Session = Depend
         raise HTTPException(status_code=422, detail=f"Ask for 1 to {MAX_RESULTS} results.")
     agent = get_agent()
     query_vector = []
-    if payload.query.strip():  # a blank query never reaches Gemini
+    if payload.query.strip():  # a blank query never reaches the AI
         with paid(agent, db, request):
             query_vector = agent.embed_text(payload.query)
 
     if not query_vector:
         raise HTTPException(status_code=400, detail="Failed to compute embedding for query.")
 
-    filters = [ScoutingDossier.embedding.is_not(None)]
-    if payload.season is not None:
-        filters.append(ScoutingDossier.season == payload.season)
-
-    total_indexed = db.query(ScoutingDossier).filter(*filters).count()
-    if total_indexed == 0:
-        return {"results": [], "total_indexed": 0}
-
-    dist_expr = ScoutingDossier.embedding.cosine_distance(query_vector)
-
-    matches = (
-        db.query(ScoutingDossier, dist_expr.label("distance"))
-        .filter(*filters)
-        .order_by(dist_expr.asc())
-        .limit(payload.limit)
-        .all()
-    )
-
+    matches, total_indexed = find_reports(db, query_vector, payload.limit, payload.season)
     results = []
     for dossier, distance in matches:
         dist_val = float(distance) if distance is not None else 1.0
@@ -605,6 +548,7 @@ def semantic_search(payload: SearchQuery, request: Request, db: Session = Depend
 
 app.include_router(fantasy.router)
 app.include_router(refresh.router)
+app.include_router(blitz.router)
 
 # Last, because it adds a catch-all route.
 mount_web(app)

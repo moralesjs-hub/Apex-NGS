@@ -1,6 +1,6 @@
 /* Which play. The lists stand beside the switch at the top on a laptop. On anything narrower they are behind a button. */
 .pick { flex: 1 1 360px; display: flex; flex-wrap: wrap; gap: 8px; }
-.pick select { cursor: pointer; font-weight: 560; text-overflow: ellipsis; }
+.pick select { font-weight: 560; }
 .lists { flex: 1; display: grid; grid-template-columns: 96px 88px minmax(0, 1fr); gap: 8px; }
 .pick > .picked { display: none; }
 
@@ -12,9 +12,9 @@
 .left { display: grid; gap: 12px; }
 .right { display: grid; gap: 16px; }
 /* Stays in view while the settings beside it are used, if all of it fits. */
-@media (min-width: 961px) and (min-height: 600px) { .left { position: sticky; top: 76px; } }
+@media (min-width: 961px) and (min-height: 600px) { .left { position: sticky; top: calc(var(--top) + 16px); } }
 .watch:focus, .numbers:focus { outline: none; }
-.watch:focus-visible, .numbers:focus-visible { outline: 2px solid var(--offense-bright); outline-offset: 4px; border-radius: var(--radius-small); }
+.watch:focus-visible, .numbers:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 4px; border-radius: var(--radius-small); }
 .story { display: grid; gap: 2px; max-width: 80ch; }
 
 .numbers { display: grid; gap: 10px; }
@@ -22,7 +22,7 @@
 .big { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; }
 .big p { display: flex; align-items: center; gap: 14px; }
 /* The answer. Nothing else on the page is set this large. */
-.big strong { flex: none; font-size: 60px; font-weight: 700; font-stretch: 118%; line-height: 56px; letter-spacing: -0.03em; }
+.big strong { flex: none; font-size: 60px; font-family: var(--display); font-weight: 700; line-height: 56px; letter-spacing: -0.03em; }
 .big span { font-weight: 560; line-height: 1.35; }
 .big small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
 .big button { flex: none; }
@@ -37,7 +37,7 @@
 .notes[data-one] p { display: block; grid-area: 1 / 1; min-height: 18px; }
 .notes[data-one] p[hidden] { visibility: hidden; }
 .settings :global(.segmented) { display: flex; }
-.settings :global(.segmented) button { flex: 1 1 0; min-height: 34px; padding: 0 4px; }
+.settings :global(.segmented) button { flex: 1 1 0; display: block; padding: 0 4px; }
 .settings :global(.segmented) small { font-size: 13px; font-weight: 400; }
 /* The value has a width of its own, or the slider would move under the finger. */
 .slider { display: grid; grid-template-columns: minmax(0, 1fr) 52px; align-items: center; gap: 10px; }
@@ -47,8 +47,6 @@
 .slider small { position: absolute; top: 100%; right: 0; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.1; }
 .more { display: none; }
 
-.why summary, .about summary { width: fit-content; padding: 6px 0; color: var(--muted); cursor: pointer; }
-.why summary:hover, .about summary:hover { color: var(--chalk); }
 .why p { font-size: 13px; line-height: 1.45; }
 .drivers { display: grid; gap: 8px; margin: 10px 0 12px; padding: 0; list-style: none; }
 .drivers li { display: grid; grid-template-columns: 116px minmax(0, 1fr) 30px; align-items: center; gap: 12px; line-height: 1.25; }
@@ -61,22 +59,22 @@
 .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 520; cursor: pointer; }
 .switch input {
   appearance: none; position: relative; flex: none; width: 36px; height: 20px; margin: 0; border-radius: 10px;
-  background: var(--line); cursor: pointer; transition: background 0.15s;
+  background: var(--edge); cursor: pointer; transition: background 0.15s;
 }
 .switch input::before {
   content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%;
-  background: var(--muted); transition: translate 0.15s var(--ease), background 0.15s;
+  background: var(--chalk); transition: translate 0.15s var(--ease), background 0.15s;
 }
-.switch input:checked { background: var(--chalk); }
-.switch input:checked::before { translate: 16px 0; background: var(--turf); }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::before { translate: 16px 0; background: var(--on-accent); }
 
 .similar { display: grid; gap: 12px; }
-.similar > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .similar button {
-  display: grid; gap: 2px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-small);
-  background: none; color: var(--muted); font: 400 14px/1.4 var(--font); text-align: left; cursor: pointer; transition: background 0.15s, border-color 0.15s;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.4fr); gap: 2px 24px; align-items: baseline; width: 100%; padding: 12px 0; border: 0; border-top: 1px solid var(--line);
+  background: none; color: var(--muted); font: 400 14px/1.4 var(--font); text-align: left; cursor: pointer;
 }
-.similar button:hover { background: var(--panel); border-color: var(--muted); }
+.similar button:hover { color: var(--chalk); }
+.similar button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .similar button strong { color: var(--chalk); font-size: 15px; font-weight: 620; }
 
 .about ul { display: grid; gap: 8px; max-width: 72ch; margin: 6px 0 0; padding-left: 18px; }
@@ -93,14 +91,12 @@
   .lists { flex: 1 1 100%; order: 1; }
   .lists:not([data-open]) { display: none; }
 
-  .main { --field: clamp(200px, calc(100svh - 410px), 440px); --numbers: 100px; display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .main { --field: clamp(200px, calc(100svh - 410px - var(--menu)), 440px); --numbers: 100px; display: flex; flex-direction: column; align-items: stretch; gap: 0; }
   /* Where a similar play leads to: right under the top bar, as when the settings scroll. */
   .main { scroll-margin-top: -16px; }
   .left, .right { display: contents; }
   .numbers { order: 1; align-content: center; gap: 6px; min-height: var(--numbers); }
   .settings { order: 2; padding-top: 6px; }
-  /* Narrower letters, so that nearly all of them take one line. */
-  .notes { font-stretch: 90%; }
   .settings :global(.segmented) small { display: block; font-size: 12px; line-height: 1.2; }
   .why { order: 3; margin-top: 8px; }
   .story { order: 4; margin-top: 16px; }
@@ -117,10 +113,8 @@
 }
 /* What is changed and what it does are seen together: the field and the chance stay, and the settings scroll below them. */
 @media (max-width: 960px) and (min-height: 600px) {
-  .watch, .numbers { position: sticky; top: 60px; z-index: 2; background: var(--turf); }
-  .numbers { top: calc(60px + var(--field)); }
-  /* What scrolls away below them fades out rather than being cut. */
-  .numbers::after { content: ""; position: absolute; inset: 100% 0 auto; height: 8px; background: linear-gradient(var(--turf), transparent); pointer-events: none; }
+  .watch, .numbers { position: sticky; top: var(--top); z-index: 2; background: var(--turf); }
+  .numbers { top: calc(var(--top) + var(--field)); border-bottom: 1px solid var(--line); }
   /* So what gets the keyboard focus is below them, too. */
   :is(.settings, .why) :is(button, select, input, summary) { scroll-margin-top: calc(var(--field) + var(--numbers)); }
 }
@@ -129,8 +123,7 @@
   .lists { grid-template-columns: 1fr 1fr; }
   .lists select:last-child { grid-column: 1 / -1; }
   .board { margin-top: -8px; }
-  .main { --field: clamp(200px, calc(100svh - 410px), 400px); }
-  .settings :global(.segmented) button { min-height: 40px; }
+  .main { --field: clamp(200px, calc(100svh - 410px - var(--menu)), 400px); }
   .big button { padding: 0 12px; }
   .slider input { height: 44px; }
   .more { display: flex; align-items: center; gap: 6px; width: fit-content; min-height: 44px; padding: 0; border: 0; background: none; color: var(--muted); font: 400 15px/1.5 var(--font); cursor: pointer; }
@@ -138,12 +131,11 @@
   .more svg { margin-left: -2px; }
   .more[aria-expanded="true"] svg { rotate: 90deg; }
   .behind:not([data-open]) { display: none; }
-  .similar > div { grid-template-columns: minmax(0, 1fr); }
-  .why summary, .about summary { padding: 11px 0; }
+  .similar button { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* A phone on its side: as much of the field as there is room for. */
-@media (max-width: 960px) and (max-height: 599px) and (orientation: landscape) { .main { --field: clamp(200px, calc(100svh - 84px), 400px); } }
+@media (max-width: 960px) and (max-height: 599px) and (orientation: landscape) { .main { --field: clamp(200px, calc(100svh - 84px - var(--menu)), 400px); } }
 
 @media (max-width: 345px) {
   .big { min-height: 56px; }

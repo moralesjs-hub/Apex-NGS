@@ -51,15 +51,15 @@ it("groups every position, and reopens Players on the last one", async () => {
   expect(groups).toEqual([["Offense", 4], ["Defense", 5], ["Special teams", 2]]);
   expect(new Set(POSITIONS.map((p) => p.path)).size).toBe(11);
 
-  await pick("Cornerbacks");
+  await pick("CB, cornerbacks");
   await heading("Cornerbacks");
   await userEvent.click(await screen.findByRole("button", { name: "Clark Phillips" }));
   expect(address()).toBe("/cornerbacks?player=2");
   await waitFor(() => expect(document.title).toBe("Clark Phillips | Apex-NGS"));
-  await pick("Kickers");
+  await pick("K, kickers");
   expect(address()).toBe("/kickers"); // one position's player means nothing to another
   expect(await screen.findByText(/one of the next updates/)).toBeTruthy();
-  await pick("Cornerbacks");
+  await pick("CB, cornerbacks");
   expect(address()).toBe("/cornerbacks?player=2");
 
   const menu = screen.getByRole("navigation", { name: "Screens" });
@@ -91,7 +91,7 @@ it("keeps tight ends apart from wide receivers, and sends older links to one to 
   // Coverage leaves him in the address, which must not make Wide receivers impossible to open.
   open("/tight-ends?wr=t");
   await heading("Tight ends");
-  await pick("Wide receivers");
+  await pick("WR, wide receivers");
   await heading("Wide receivers");
   await waitFor(() => expect(address()).toBe("/receivers"));
 });

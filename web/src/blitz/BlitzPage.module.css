@@ -1,0 +1,19 @@
+/* The page itself doesn't scroll here, only the chat in it does. */
+:global(body:has(main[data-page="chat"]) #root) { min-height: calc(100dvh - var(--menu)); }
+.page {
+  position: fixed; inset: max(60px, var(--top)) 0 max(var(--menu), var(--keyboard));
+  display: grid; grid-template-columns: 300px minmax(0, 1fr); background: var(--turf);
+  /* What is in here keeps at least 12px from the sides itself, so only what a notch takes beyond that is added. */
+  padding: 0 max(0px, env(safe-area-inset-right) - 12px) 0 max(0px, env(safe-area-inset-left) - 12px);
+}
+.page h1 { font-size: 22px; }
+.beside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); padding: 0 12px 12px; }
+.beside h2 { display: flex; align-items: center; flex: none; height: 60px; padding: 0 12px; font-size: 16px; }
+
+@media (max-width: 1000px) {
+  .page { grid-template-columns: minmax(0, 1fr); }
+  .beside { display: none; }
+}
+@media (max-width: 760px) {
+  .page { top: max(52px, var(--top)); }
+}

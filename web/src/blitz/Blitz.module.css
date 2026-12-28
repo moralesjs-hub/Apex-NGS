@@ -1,0 +1,26 @@
+/* The part of the window the button can be in: clear of the menu, the phone's menu and the edges of the screen. */
+.area {
+  position: fixed; z-index: 9; pointer-events: none;
+  inset: 120px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left));
+}
+.launcher {
+  position: absolute; left: calc(var(--x) * 100%); top: calc(var(--y) * 100%);
+  translate: calc(var(--x) * -100%) calc(var(--y) * -100%);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 48px; height: 48px; padding: 0 16px 0 14px;
+  border: 1px solid var(--edge); border-radius: var(--radius); background: var(--raised); color: var(--chalk);
+  font: 560 15px/1 var(--font); white-space: nowrap; cursor: pointer; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none;
+  transition: left 0.18s var(--ease), top 0.18s var(--ease), translate 0.18s var(--ease), background 0.15s;
+}
+.launcher[hidden] { display: none; }
+.launcher svg { color: var(--accent); }
+.launcher:hover { background: var(--line); }
+.launcher[data-dragging] { cursor: grabbing; transition: none; }
+
+.waiting { position: fixed; z-index: 20; right: 20px; bottom: calc(var(--menu) + 20px); width: min(360px, 100% - 40px); border: 1px solid var(--line); border-radius: var(--radius); }
+
+@media (max-width: 760px) {
+  .area { inset: 64px max(12px, env(safe-area-inset-right)) calc(var(--menu) + 12px) max(12px, env(safe-area-inset-left)); }
+  /* Only the icon, so it covers as little as it can. */
+  .launcher { padding: 0; }
+  .launcher span:not(:global(.sr-only)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

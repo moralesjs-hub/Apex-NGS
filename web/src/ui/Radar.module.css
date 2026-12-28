@@ -13,7 +13,7 @@
 .axis text { fill: var(--muted); font-size: 13px; }
 .axis[data-active] text { fill: var(--chalk); font-weight: 620; }
 .hit { fill: transparent; }
-.axis:focus-visible .hit { stroke: var(--offense-bright); stroke-width: 2; stroke-linejoin: round; }
+.axis:focus-visible .hit { stroke: var(--accent-bright); stroke-width: 2; stroke-linejoin: round; }
 
 .legend { list-style: none; padding: 0; display: grid; justify-content: center; gap: 4px; font-size: 14px; }
 .legend li { display: flex; align-items: center; gap: 8px; }

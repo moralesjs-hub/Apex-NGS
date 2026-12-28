@@ -1,15 +1,20 @@
-.table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
-.table th, .table td { padding: 0 12px; text-align: right; white-space: nowrap; font-weight: 400; border-bottom: 1px solid var(--line); }
-.table th:first-child, .table .team { text-align: left; }
+/* A table that fits lets its header stick to the page. One that is too wide scrolls sideways in its box, and there the header can only stick to the box, so the names stay in view instead. */
+.scroller { overflow-x: auto; }
+.scroller[data-fits] { overflow-x: clip; }
+.table { border-collapse: separate; border-spacing: 0; }
+.table :is(th, td) { padding: 0 12px; white-space: nowrap; border-top: 1px solid var(--line); }
+.table .team { text-align: left; }
 .table th:first-child { padding-left: 8px; }
 .table button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; min-height: 40px; cursor: pointer; }
-.table button:focus-visible { outline: 2px solid var(--offense-bright); outline-offset: -2px; border-radius: 4px; }
+.table button:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: -2px; border-radius: 4px; }
 
-.table thead th { position: sticky; top: 60px; z-index: 2; background: var(--panel); color: var(--muted); }
-.table thead button { flex-direction: row-reverse; gap: 6px; min-height: 44px; font-weight: 560; }
+.table thead th { background: var(--panel); border-top: 0; }
+.scroller:not([data-fits]) th:first-child { position: sticky; left: 0; z-index: 1; }
+.scroller[data-fits] thead th { position: sticky; top: var(--top); z-index: 2; }
+.table thead button { flex-direction: row-reverse; gap: 4px; min-height: 44px; font-weight: 560; }
 .table thead th:first-child button, .table thead .team button { flex-direction: row; }
 .table thead button:hover, .table thead th[aria-sort] { color: var(--chalk); }
-.arrow { flex: none; fill: currentColor; visibility: hidden; }
+.arrow { flex: none; visibility: hidden; }
 .table th[aria-sort] .arrow { visibility: visible; }
 .table thead button:hover .arrow { visibility: visible; }
 
@@ -18,14 +23,12 @@
 .table tbody tr[data-highlighted] > * { background: var(--raised); }
 .table tbody th button { font-weight: 560; width: 100%; }
 .table tbody tr[data-selected] > * { background: var(--raised); }
-.table tbody tr[data-selected] th { box-shadow: inset 3px 0 0 var(--offense-bright); }
+.table tbody tr[data-selected] th { color: var(--accent-bright); }
 
 @media (max-width: 900px) {
-  /* The scroller takes over sideways overflow, so the header can no longer stick to the page. */
-  .scroller { overflow-x: auto; margin: 0 -16px; }
-  .table thead th { position: static; top: auto; }
+  .scroller { margin: 0 -16px; }
   .table button { min-height: 44px; }
-  .table th:first-child { position: sticky; left: 0; z-index: 1; padding-left: 16px; max-width: 170px; }
+  .table th:first-child { padding-left: 16px; max-width: 170px; }
   /* "IND, now KC" takes two lines, so it doesn't widen the column for everyone. */
   .table td.team { white-space: normal; line-height: 1.25; }
   .table tbody th button { white-space: normal; line-height: 1.25; }

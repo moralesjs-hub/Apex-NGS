@@ -1,3 +1,4 @@
+import { Check, ChevronRight } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { formatPoints, type PickPlayer } from "../fantasy";
 import type { Lineup } from "../lineup";
@@ -89,14 +90,14 @@ export function SleeperForm({ season, synced, first, onImport }: FormProps) {
       <p role="status" className="sr-only">
         {busy === "leagues" ? "Looking for your leagues." : busy ? "Loading your team." : leagues && leagues.length > 1 ? `${leagues.length} leagues found. Choose one.` : ""}
       </p>
-      {error && <p id={`${id}-error`} role="alert" className={css.error}>{error}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="error">{error}</p>}
       {leagues && user && (leagues.length > 1 || error) && (
         <div role="group" aria-labelledby={`${id}-pick`} className={css.leagues}>
           <p id={`${id}-pick`}><b>Which league?</b></p>
           {leagues.map((league) => (
             <button key={league.league_id} type="button" className={css.league} aria-disabled={busy !== null || undefined} onClick={() => void run(league.league_id, () => onImport(user, league, leagues))}>
               <span><b>{league.name}</b><span>{describeLeague(league)}</span></span>
-              <span className={css.go}>{busy === league.league_id ? "Loading" : <Arrow />}</span>
+              <span className={css.go}>{busy === league.league_id ? "Loading" : <ChevronRight size={18} strokeWidth={1.75} aria-hidden="true" />}</span>
             </button>
           ))}
         </div>
@@ -104,12 +105,6 @@ export function SleeperForm({ season, synced, first, onImport }: FormProps) {
     </div>
   );
 }
-
-const Arrow = () => (
-  <svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true">
-    <path d="M1.5 1.5 6.5 7l-5 5.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 interface BarProps {
   synced: Synced;
@@ -157,7 +152,7 @@ export function SleeperBar({ synced, leagues, inSync, checking, switching, error
         {!inSync && <button type="button" className="button" aria-disabled={checking || undefined} onClick={onCheck}>Use my Sleeper team</button>}
         {inSync && onEdit && <button type="button" className="button" onClick={onEdit}>Edit roster</button>}
       </div>
-      {error && <p role="alert" className={css.error}>{error}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
       {inSync && notes.length > 0 && (
         <details>
           <summary>{notes.length === 1 ? "1 thing to know" : `${notes.length} things to know`} about this team</summary>
@@ -175,11 +170,11 @@ export function SleeperChanges({ lineup, team, changes }: ChangesProps) {
   const everyone = [...lineup.starters.flatMap((s) => s.player ?? []), ...lineup.bench];
   const find = (id: string) => everyone.find((p) => p.player_id === id)!;
   const gain = Math.round(gainOver(lineup, team) * 10) / 10;
-  if (team.league.apart) return <p className={css.apart}>{team.league.apart}</p>;
+  if (team.league.apart) return <p className="callout">{team.league.apart}</p>;
   if (changes.length === 0) {
     return (
       <div className={css.changes} data-done>
-        <p><Tick /> <b>Your Sleeper lineup is already the best one.</b></p>
+        <p><Check size={18} strokeWidth={1.75} aria-hidden="true" /> <b>Your Sleeper lineup is already the best one.</b></p>
         {team.unseen > 0 && <p className="muted">That leaves out {unseen(team.unseen)}, who {team.unseen === 1 ? "isn't" : "aren't"} in our data.</p>}
       </div>
     );
@@ -218,9 +213,3 @@ function Side({ word, player }: { word: "Start" | "Bench"; player: PickPlayer })
     </p>
   );
 }
-
-const Tick = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M2.5 8.5 6.5 12.5 13.5 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);

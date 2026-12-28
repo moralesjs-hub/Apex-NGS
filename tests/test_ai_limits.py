@@ -192,7 +192,7 @@ def test_the_salt_is_never_a_fixed_value(monkeypatch):
     assert limits._visitor(visitor(), date(2026, 1, 1)) != first
 
 
-# The endpoints that already used Gemini
+# The endpoints that use the AI
 
 class CountingAgent(main.ScoutingAgent):
     def _call_resilient_llm(self, prompt):
@@ -315,9 +315,10 @@ def test_a_saved_report_as_pdf_and_a_missing_player_are_free(client, two_seasons
     assert counts(two_seasons) == before
 
 
-@pytest.mark.parametrize("key", [None, "your_gemini_api_key_here"])
+@pytest.mark.parametrize("key", [None, "your_ai_gateway_api_key_here"])
 def test_nothing_is_counted_without_a_key(client, two_seasons, monkeypatch, key):
-    monkeypatch.setattr(main, "get_agent", lambda: CountingAgent(api_key=key))
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", key or "")
+    monkeypatch.setattr(main, "get_agent", CountingAgent)
     assert client.post("/api/scout/receiver/wr1").status_code == 200
     assert counts(two_seasons) == {}
 
@@ -329,7 +330,7 @@ def test_a_charge_above_the_daily_limit_does_not_say_to_wait(db, monkeypatch):
     assert "more than this site allows in a day" in error.value.detail
 
 
-def test_a_question_gemini_may_have_charged_for_still_counts_for_the_site(db):
+def test_a_question_the_ai_may_have_charged_for_still_counts_for_the_site(db):
     request = visitor()
     limits.spend(db, request, "question")
     limits.refund(db, request, site=False)
@@ -399,14 +400,14 @@ def test_a_refund_gives_the_kind_its_place_back(db, monkeypatch):
     assert limits.spend(db, visitor(), "question") == 0
 
 
-# What a failure at Gemini costs
+# What a failure of the AI costs
 
 def scripted(monkeypatch, write, embed):
-    """The real writer with a stand-in for Gemini. Returns the requests it gets."""
+    """The real writer with a stand-in for the gateway. Returns the requests it gets."""
     requests = []
 
     def server(request):
-        embedding = request.url.path.endswith(":embedContent")
+        embedding = request.url.path.endswith("/embeddings")
         requests.append("embed" if embedding else "write")
         reply = embed if embedding else write
         if isinstance(reply, Exception):
@@ -418,9 +419,9 @@ def scripted(monkeypatch, write, embed):
     return requests
 
 
-VECTOR = {"embedding": {"values": [0.1] * 768}}
-REPORT = {"candidates": [{"content": {"parts": [{"text": "A report."}]}, "finishReason": "STOP"}]}
-CUT_OFF = {"candidates": [{"content": {"parts": [{"text": "A rep"}]}, "finishReason": "MAX_TOKENS"}]}
+VECTOR = {"data": [{"index": 0, "embedding": [0.1] * 768}]}
+REPORT = {"choices": [{"message": {"content": "A report."}, "finish_reason": "stop"}]}
+CUT_OFF = {"choices": [{"message": {"content": "A rep"}, "finish_reason": "length"}]}
 SLOW = httpx.ReadTimeout("slow")
 REPORT_PATHS = [("POST", "/api/scout/receiver/wr1"), ("POST", "/api/scout/qb/qb1"), ("GET", "/api/scout/export-pdf/wr1")]
 
@@ -430,7 +431,7 @@ REPORT_PATHS = [("POST", "/api/scout/receiver/wr1"), ("POST", "/api/scout/qb/qb1
     (503, 503, 0),
     (httpx.ConnectError("down"), httpx.ConnectError("down"), 0),
     (503, VECTOR, 0),  # nothing is paid to make a template searchable
-    (SLOW, VECTOR, 1),  # Gemini may have charged for it
+    (SLOW, VECTOR, 1),  # the AI may have charged for it
     (CUT_OFF, VECTOR, 1),
     (REPORT, 503, 1),
     (REPORT, SLOW, 1),
@@ -443,7 +444,7 @@ def test_what_a_failed_report_costs(client, two_seasons, monkeypatch, method, pa
 
 
 @pytest.mark.parametrize("embed, cost", [
-    (503, 0), (403, 0), (httpx.ConnectTimeout("slow"), 0), (SLOW, 1), ({"embedding": {}}, 1),
+    (503, 0), (403, 0), (httpx.ConnectTimeout("slow"), 0), (SLOW, 1), ({"data": []}, 1),
 ])
 def test_what_a_failed_search_costs(client, two_seasons, monkeypatch, embed, cost):
     scripted(monkeypatch, 503, embed)
@@ -457,7 +458,7 @@ def test_an_index_build_that_indexed_nobody_is_given_back(client, two_seasons, m
     assert set(counts(two_seasons).values()) == {0}
 
 
-def test_failures_gemini_may_charge_for_end_at_the_visitors_limit(client, two_seasons, monkeypatch):
+def test_failures_the_ai_may_charge_for_end_at_the_visitors_limit(client, two_seasons, monkeypatch):
     monkeypatch.setenv("AI_REPORTS_PER_VISITOR", "2")
     requests = scripted(monkeypatch, 503, SLOW)
     codes = [client.post("/api/analytics/semantic-search", json={"query": "deep"}).status_code for _ in range(5)]

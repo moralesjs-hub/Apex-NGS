@@ -182,7 +182,7 @@ function HistoryChart({ weeks: played, totals }: { weeks: HistoryWeek[]; totals:
       </div>
       <details className={css.numbers}>
         <summary>Show the numbers</summary>
-        <div className={css.scroll}>
+        <div className="scroll">
           <table>
             <caption className="sr-only">Points each lineup would have scored, by week</caption>
             <thead>

@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Message } from "../ui/Message";
 import css from "./GoLong.module.css";
 import {
-  type Answer, DATA_THROUGH, isFinished, type Listed, loadPlayers, loadSet, makeSearch, marks, number, PERFECT, practiceDay, type Question,
+  type Answer, DATA_THROUGH, isFinished, type Listed, loadPlayers, loadSet, makeSearch, number, PERFECT, practiceDay, type Question,
   QUESTIONS, saveAnswers, savedAnswers, SECONDS, streak, THROWS, today, total, yards,
 } from "./goLong";
 
@@ -33,7 +33,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   const [game, retry] = useGame(day);
   useEffect(() => { document.title = "Go Long | Apex-NGS"; }, []);
 
-  const enter = <button type="button" className={css.main} onClick={onEnter}>Open Apex-NGS</button>;
+  const enter = <button type="button" className={`button primary ${css.main}`} onClick={onEnter}>Open Apex-NGS</button>;
   let body: ReactNode;
   if (game === null) {
     body = <><Message title="Today's game didn't load" onRetry={retry}>You can go on without it.</Message>{enter}</>;
@@ -54,7 +54,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
       />
     );
   }
-  return <main className={css.gate}><p className={css.brand}>Apex-NGS</p>{body}</main>;
+  return <main className={css.gate}><p className="brand"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</p>{body}</main>;
 }
 
 /** The page in the menu: today's result, and other sets for practice. Nothing here changes the day's score. */
@@ -70,7 +70,7 @@ export function GoLong() {
   if (game === null) body = <Message title="The game didn't load" onRetry={retry} />;
   else if (playing) body = game ? <Game key={game.day} game={game} from={[]} onAnswer={setAnswers} onDone={() => setPlaying(false)} /> : <Message title="Loading" busy />;
   else {
-    const again = <button type="button" className={css.main} onClick={start}>Practice with another set</button>;
+    const again = <button type="button" className={`button primary ${css.main}`} onClick={start}>Practice with another set</button>;
     if (practice) body = <Result answers={answers} questions={game?.questions}>{again}</Result>;
     else if (isFinished(day)) body = <Result answers={savedAnswers(day)} questions={game?.questions} day={day}>{again}</Result>;
     else body = <Intro started={0} ready onStart={start}><p className="muted">This is a practice set.</p></Intro>;
@@ -102,7 +102,7 @@ function Intro({ started, ready, onStart, children }: { started: number; ready: 
         <li>Only players out of the league can be a 100-yard Hail Mary.</li>
         <li>A perfect game is a 1,000-yard season.</li>
       </ul>
-      <button type="button" className={css.main} disabled={!ready} onClick={onStart}>
+      <button type="button" className={`button primary ${css.main}`} disabled={!ready} onClick={onStart}>
         {!ready ? "Loading" : started ? `Go on with question ${started + 1}` : "Start"}
       </button>
     </>
@@ -188,7 +188,7 @@ function Ask({ question, players, search, at, sum, onAnswer }: AskProps) {
         ))}
         {!found.length && typed.trim().length > 3 && <p className="muted">No player by that name since 2016.</p>}
       </div>
-      <button type="button" className={css.quiet} onClick={() => onAnswer(null)}>Skip</button>
+      <button type="button" className={`button ${css.quiet}`} onClick={() => onAnswer(null)}>Skip</button>
       <p className="muted">{question.ngs && "This one uses Next Gen Stats, measured by chips in the pads and the ball. "}{DATA_THROUGH}</p>
     </>
   );
@@ -210,7 +210,7 @@ function Reveal({ question, players, player, answer, at, sum, onNext }: RevealPr
       <Throw far={yards(answer)} />
       <p><span className="muted">Deepest answers:</span> {names(right.slice(0, 3))}</p>
       <p><span className="muted">Too easy:</span> {names(right.slice(-3).reverse())}</p>
-      <button type="button" ref={next} className={css.main} onClick={onNext}>{at + 1 < QUESTIONS ? "Next question" : "See your score"}</button>
+      <button type="button" ref={next} className={`button primary ${css.main}`} onClick={onNext}>{at + 1 < QUESTIONS ? "Next question" : "See your score"}</button>
       <details className={css.all}>
         <summary>All {right.length} right answers</summary>
         <ul>{right.map((i) => <li key={i}><span><strong>{players[i]![0]}</strong><br /><span className="muted">{number(question, i)}</span></span><b>{THROWS[question.tiers[i]!]!.yards}</b></li>)}</ul>
@@ -259,7 +259,7 @@ function Result({ answers, questions, day, children }: { answers: Answer[]; ques
   const score = sum.toLocaleString("en-US");
   const days = day === undefined ? 0 : streak(day);
   const copy = () => {
-    const text = `Go Long #${day}: ${score} of 1,000 yards\n${marks(answers)}\n${window.location.origin}`;
+    const text = `Go Long #${day}: ${score} of 1,000 yards\n${answers.map(yards).join(", ")}\n${window.location.origin}`;
     // The clipboard is missing on pages without https.
     Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => setCopied("Copied"), () => setCopied("Your browser blocked copying"));
   };
@@ -269,9 +269,10 @@ function Result({ answers, questions, day, children }: { answers: Answer[]; ques
       <h1 className={css.throw}>{score} yards</h1>
       <Bar part={sum / PERFECT} />
       <p className="muted">{sum >= PERFECT ? "A perfect 1,000-yard season." : `${(PERFECT - sum).toLocaleString("en-US")} short of a 1,000-yard season.`}{days > 1 && ` ${days} days in a row.`}</p>
-      <p className={css.marks} aria-hidden="true">{marks(answers)}</p>
+      {/* The list below says the same in words. */}
+      <p className={css.throws} aria-hidden="true">{answers.map((a, i) => <i key={i} style={{ height: `${yards(a)}%` }} />)}</p>
       {children}
-      {day !== undefined && <button type="button" className={css.quiet} onClick={copy}><span role="status">{copied || "Copy score to share"}</span></button>}
+      {day !== undefined && <button type="button" className={`button ${css.quiet}`} onClick={copy}><span aria-live="polite">{copied || "Copy score to share"}</span></button>}
       <ul className={css.list}>
         {answers.map((a, i) => (
           <li key={i}><span>{a.name ? <strong>{a.name}</strong> : <span className="muted">No answer</span>}<br /><span className="muted">{questions?.[i]?.text}</span></span><b>{yards(a)}</b></li>

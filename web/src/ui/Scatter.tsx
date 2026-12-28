@@ -88,7 +88,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
 
   const narrow = width < 500;
   const height = Math.round(Math.min(Math.max(width * 0.6, narrow ? 340 : 480), 580));
-  const plot = { left: 34, right: width - 8, top: 46, bottom: height - 46 };
+  const plot = { left: 42, right: width - 8, top: 46, bottom: height - 46 };
 
   const geometry = useMemo(() => {
     const sx = scale(paddedExtent(all.map(x.value), 0.06), plot.left, plot.right);

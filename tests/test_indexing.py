@@ -96,10 +96,10 @@ def test_reindexing_replaces_instead_of_duplicating(db, add_receiver, reindex):
     assert indexed_ids(db) == ["a"]
 
 
-def test_failed_embedding_skips_only_that_player(db, add_receiver, reindex, gemini):
+def test_failed_embedding_skips_only_that_player(db, add_receiver, reindex, fake_ai):
     add_receiver("a", player_name="Broken Player", targets=90)
     add_receiver("b", targets=80)
-    gemini.fail_for = "Broken Player"
+    fake_ai.fail_for = "Broken Player"
 
     reindex()
 
@@ -119,8 +119,8 @@ def test_search_on_empty_index_returns_no_results(client):
     assert response.json() == {"results": [], "total_indexed": 0}
 
 
-def test_search_rejects_query_that_cannot_be_embedded(client, gemini):
-    gemini.fail_for = "vertical"
+def test_search_rejects_query_that_cannot_be_embedded(client, fake_ai):
+    fake_ai.fail_for = "vertical"
 
     response = client.post("/api/analytics/semantic-search", json={"query": "vertical burner"})
 

@@ -18,11 +18,11 @@ export interface Answer { name: string | null; tier: number | null }
 
 /** From the most obvious answers to the most forgotten. */
 export const THROWS = [
-  { name: "Checkdown", yards: 10, mark: "🟫" },
-  { name: "Slant", yards: 30, mark: "🟦" },
-  { name: "Seam route", yards: 50, mark: "🟩" },
-  { name: "Deep post", yards: 75, mark: "🟨" },
-  { name: "Hail Mary", yards: 100, mark: "🏈" },
+  { name: "Checkdown", yards: 10 },
+  { name: "Slant", yards: 30 },
+  { name: "Seam route", yards: 50 },
+  { name: "Deep post", yards: 75 },
+  { name: "Hail Mary", yards: 100 },
 ] as const;
 export const QUESTIONS = 10;
 export const SECONDS = 30;
@@ -31,7 +31,6 @@ export const DATA_THROUGH = `Stats through week ${about.week} of ${about.last}.`
 
 export const yards = (answer: Answer) => (answer.tier === null ? 0 : THROWS[answer.tier]!.yards);
 export const total = (answers: Answer[]) => answers.reduce((sum, answer) => sum + yards(answer), 0);
-export const marks = (answers: Answer[]) => answers.map((a) => (a.tier === null ? "⬛" : THROWS[a.tier]!.mark)).join("");
 
 const FIRST_DAY = Date.UTC(2026, 11, 26);
 const newYork = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });

@@ -1,14 +1,6 @@
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
-.modes { display: inline-flex; flex: none; align-self: flex-start; padding: 3px; border-radius: var(--radius-small); background: var(--panel); }
-.modes a {
-  display: grid; place-items: center; min-height: 36px; padding: 0 16px; border-radius: 4px;
-  color: var(--muted); font-weight: 600; text-decoration: none; transition: color 0.15s, background 0.15s;
-}
-.modes a:hover { color: var(--chalk); }
-.modes a[aria-current] { background: var(--raised); color: var(--chalk); }
 
 @media (max-width: 760px) {
   .modes { flex: 1 1 100%; }
-  .modes a { flex: 1 1 auto; min-height: 44px; padding: 0 8px; }
+  .modes a { flex: 1; }
 }
-@media (forced-colors: active) { .modes a[aria-current] { outline: 2px solid Highlight; outline-offset: -2px; } }

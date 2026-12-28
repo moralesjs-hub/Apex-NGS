@@ -1,0 +1,22 @@
+.answer { overflow-wrap: anywhere; line-height: 1.6; }
+.answer > * + * { margin-top: 12px; }
+.answer :is(h3, h4) { margin: 0; font: 600 16px/1.3 var(--display); text-wrap: balance; }
+.answer * + :is(h3, h4) { margin-top: 20px; }
+.answer :is(ul, ol) { padding-left: 20px; }
+.answer ul { list-style-type: disc; }
+.answer li + li { margin-top: 6px; }
+.answer li::marker { color: var(--muted); }
+.answer strong { font-weight: 640; }
+.answer a { color: var(--accent-bright); text-underline-offset: 3px; }
+.answer hr { border: 0; border-top: 1px solid var(--line); }
+.answer pre { overflow-x: auto; padding: 12px; border-radius: var(--radius-small); background: var(--raised); }
+.answer pre code { padding: 0; background: none; overflow-wrap: normal; }
+.answer blockquote { margin: 0; color: var(--muted); }
+
+.scroll { overflow-x: auto; overscroll-behavior-x: contain; border-block: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+.scroll table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.4; }
+.scroll :is(th, td) { padding: 9px 16px 9px 0; text-align: left; vertical-align: top; white-space: nowrap; overflow-wrap: normal; }
+.scroll :is(th, td):last-child { padding-right: 0; }
+.scroll th { color: var(--muted); font-size: 13px; font-weight: 560; }
+.scroll tbody tr { border-top: 1px solid var(--line); }
+.scroll td[data-long] { min-width: 200px; white-space: normal; }

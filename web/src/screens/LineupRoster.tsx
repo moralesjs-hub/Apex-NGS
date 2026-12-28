@@ -1,3 +1,4 @@
+import { ChevronDown, Minus, Plus, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { FantasyPlayer } from "../fantasy";
 import { countPlayers, describeSlots, MAX_ROSTER, SLOTS, USUAL_SLOTS, writeSlots, type Slot, type Slots } from "../lineup";
@@ -5,7 +6,7 @@ import { ReadingError } from "../readingError";
 import { readScreenshots, type ReadPictures } from "../rosterImage";
 import { readPasted, type PastedRoster, type Unclear } from "../rosterText";
 import { PlayerPicker } from "../ui/PlayerPicker";
-import { Cross, useListed } from "./StartSitShared";
+import { useListed } from "./StartSitShared";
 import css from "./Lineup.module.css";
 
 /** The longest pause within a double tap, in milliseconds. */
@@ -133,7 +134,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
               <span className={css.position}>{known.get(id)?.position ?? ""}</span>
               <span>{nameOf(id)} <span className="muted">{known.get(id)?.team}</span></span>
               <button type="button" data-remove className={`button ${css.icon}`} aria-label={`Remove ${nameOf(id)}`} onClick={() => remove(id)}>
-                <Cross />
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </li>
           ))}
@@ -157,10 +158,10 @@ interface UndoProps { undo: { text: string; run: () => void }; button?: RefObjec
 
 export function UndoLine({ undo, button, onDone }: UndoProps) {
   return (
-    <p className={css.undo}>
-      <span>{undo.text}</span>
+    <div className="callout">
+      <p>{undo.text}</p>
       <button ref={button} type="button" className="button" onClick={() => { undo.run(); onDone?.(); }}>Undo</button>
-    </p>
+    </div>
   );
 }
 
@@ -362,27 +363,26 @@ export function LineupSpots({ slots, onStep, onReset }: SpotsProps) {
     <div className={css.spots}>
       <button ref={toggle} type="button" className={`button ${css.spotsButton}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span><span className="muted">Lineup spots:</span> {describeSlots(slots)}</span>
-        <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true">
-          <path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDown size={18} strokeWidth={1.75} aria-hidden="true" />
       </button>
       <div id={id} hidden={!open} className={`panel ${css.steppers}`}>
         {SLOTS.map(({ slot, label, most, takes }) => {
           const count = slots[slot];
-          const step = (by: number, allowed: boolean) => (
-            // It keeps focus at the end of its range, which a disabled button would lose.
-            <button
-              type="button"
-              className={`button ${css.icon}`}
-              aria-label={`${by > 0 ? "More" : "Fewer"} ${label} spots`}
-              aria-disabled={!allowed || undefined}
-              onClick={() => { if (allowed) onStep(slot, by); }}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path d={by > 0 ? "M1 6h10M6 1v10" : "M1 6h10"} stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-              </svg>
-            </button>
-          );
+          const step = (by: number, allowed: boolean) => {
+            const Sign = by > 0 ? Plus : Minus;
+            return (
+              // It keeps focus at the end of its range, which a disabled button would lose.
+              <button
+                type="button"
+                className={`button ${css.icon}`}
+                aria-label={`${by > 0 ? "More" : "Fewer"} ${label} spots`}
+                aria-disabled={!allowed || undefined}
+                onClick={() => { if (allowed) onStep(slot, by); }}
+              >
+                <Sign size={16} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            );
+          };
           return (
             <div key={slot} className={css.stepper} role="group" aria-label={`${label} spots`}>
               <span>{label}{takes.length > 1 && <span className="muted">{listed(takes).replace("and", "or")}</span>}</span>

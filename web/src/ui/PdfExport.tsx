@@ -39,7 +39,7 @@ export function PdfExport({ playerId, season }: Props) {
         {exporting ? "Preparing PDF" : writing ? "Writing the report" : "Export PDF report"}
       </button>
       <span role="status" className="sr-only">{exporting && "Preparing the PDF. This can take up to 2 minutes."}</span>
-      {last?.status === "error" && <p role="alert" className={css.error}>The PDF was not made. {last.error?.message}</p>}
+      {last?.status === "error" && <p role="alert" className="error">The PDF was not made. {last.error?.message}</p>}
     </div>
   );
 }

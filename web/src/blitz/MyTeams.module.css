@@ -1,0 +1,17 @@
+.teams { display: grid; align-content: start; gap: 20px; padding: 4px 12px 20px; overflow-y: auto; overscroll-behavior: contain; font-size: 14px; }
+.label { display: block; margin-bottom: 6px; padding: 0; font-size: 14px; font-weight: 560; }
+.list { margin: 6px 0 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--raised); }
+.option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+.option[data-active] { background: var(--line); }
+.league { flex: none; color: var(--muted); font-size: 13px; }
+.option[data-active] .league { color: var(--chalk); }
+.note { margin-top: 6px; color: var(--muted); font-size: 13px; }
+.note:empty { display: none; }
+.chosen { margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.chosen li { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.chosen button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px;
+  border: 0; border-radius: var(--radius-small); background: transparent; color: var(--muted); cursor: pointer;
+}
+.chosen button:hover { color: var(--chalk); }
+.formats { margin: 0; padding: 0; border: 0; }

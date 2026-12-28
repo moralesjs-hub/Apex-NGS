@@ -74,13 +74,13 @@ function Technical() {
         </Row>
         {s ? (
           <>
-            <Row label="Gemini key">
-              {s.gemini_configured ? "Set" : (
+            <Row label="AI Gateway key">
+              {s.ai_configured ? "Set" : (
                 <>
                   Not set
                   <p className="muted">
                     Reports are written by built-in rules, and search is off.
-                    <DevHint>Add <code>GEMINI_API_KEY</code> to <code>.env</code> and restart the API.</DevHint>
+                    <DevHint>Add <code>AI_GATEWAY_API_KEY</code> to <code>.env</code> and restart the API.</DevHint>
                   </p>
                 </>
               )}
@@ -90,9 +90,7 @@ function Technical() {
                 {s.seasons.map((year) => <li key={year}>{s.indexed_dossiers[String(year)] ?? 0} from {year}</li>)}
               </ul>
             </Row>
-            <Row label="Writing model">{s.primary_model}</Row>
-            <Row label="Fallback writing model">{s.fallback_model}</Row>
-            <Row label="Embedding model">gemini-embedding-001, 768 dimensions</Row>
+            <Row label="AI model">{s.ai_model}</Row>
           </>
         ) : (
           <Row label="AI features">{status.isError ? `Couldn't be loaded. ${status.error.message}` : "Checking"}</Row>

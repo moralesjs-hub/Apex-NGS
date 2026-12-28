@@ -1,6 +1,6 @@
 # Apex-NGS
 
-NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tracking metrics, computes custom efficiency scores, and generates automated scouting dossiers powered by Gemini fallback inference.
+NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tracking metrics, computes custom efficiency scores, and generates automated scouting dossiers with AI. Its chat assistant, Blitz, answers sports questions from live scores and the site's own figures.
 
 ## Tech Stack
 - **Language:** Python 3.11
@@ -14,7 +14,7 @@ NFL Next Gen Stats (NGS) Scouting & Efficiency Intelligence Engine. Analyzes tra
 ### Prerequisites
 - Docker & Docker Compose
 - Python 3.11 (only for [running without the app container](#local-development))
-- A [Gemini API key](https://aistudio.google.com/apikey) (optional: needed for AI-written dossiers and semantic search)
+- A [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) key (optional: needed for Blitz, AI-written dossiers, fantasy questions and semantic search)
 
 ### 1. Environment Setup
 Copy the example environment file and fill in your keys:
@@ -38,7 +38,7 @@ docker compose exec apex-ngs python -m src.ingestion.ngs_loader
 
 Pass specific seasons to refresh only those, for example `python -m src.ingestion.ngs_loader 2026`. The default is 2024, 2025 and 2026.
 
-Then, if you set `GEMINI_API_KEY`, build the semantic search index for the latest loaded season:
+Then, if you set `AI_GATEWAY_API_KEY`, build the semantic search index for the latest loaded season:
 ```bash
 docker compose exec apex-ngs python seed_index.py
 ```
@@ -60,7 +60,7 @@ docker compose exec apex-ngs python -m src.fantasy.ingest
 
 ### 4. Open the App
 - Web app: http://localhost:8000 (it opens on the player stats)
-- API docs: http://localhost:8000/docs
+- API docs: http://localhost:8000/docs (off on Vercel)
 
 Stop everything with `docker compose down`. Add `-v` to also delete the loaded data.
 
@@ -79,7 +79,7 @@ python -m src.ingestion.ngs_loader
 python -m src.ingestion.player_stats
 python -m src.ingestion.team_stats
 python -m src.fantasy.ingest
-python seed_index.py             # needs GEMINI_API_KEY
+python seed_index.py             # needs AI_GATEWAY_API_KEY
 ```
 
 Run the API with the virtual environment active:
@@ -167,7 +167,7 @@ Data: FTN Data via [nflverse](https://github.com/nflverse/nflverse-data), CC BY-
 
 ## Fantasy Start/Sit
 
-Pick two to four quarterbacks, running backs, receivers or tight ends, and the page says who to start and why. A formula makes the pick. With a Gemini key, visitors can also ask questions; the AI chooses from ten fixed lookups, and its numbers are checked against the results before an answer is shown.
+Pick two to four quarterbacks, running backs, receivers or tight ends, and the page says who to start and why. A formula makes the pick. With an AI key, visitors can also ask questions; the AI chooses from ten fixed lookups, and its numbers are checked against the results before an answer is shown.
 
 **How accurate it is.** Tested on every pair of relevant same-position players in 2024 to 2026, with each season predicted only from earlier ones. A close call is a pair whose season averages are within 3 points.
 
@@ -200,6 +200,14 @@ Enter a roster of up to 25 players and the slots of your league, and the page fi
 
 **Report card.** For every finished week of the season it shows what three lineups from that roster would have scored: this builder's, one by season average, and the best one possible, which leaves a slot empty rather than start someone who lost points. The first two only use what was known before the week. Players listed as Out or Doubtful are left out of all three. Anyone else who sat out can still be chosen, and then counts zero, because that wasn't known in advance. The data doesn't say when a player went on the reserve list, so that counts as a surprise too. Projections are only stored for past weeks a player took part in; for other weeks his latest earlier projection stands in. Like the accuracy tests, it uses final betting lines.
 
+## Blitz, the Chat Assistant
+
+Blitz answers questions about scores, schedules, standings, injuries, rosters and news, and about this site's own figures, reports and projections. It opens from the button in the corner or at `/blitz`, and is off during Go Long and the simulator so that it can't give answers away. Visitors can add up to two pictures to a message.
+
+The model chooses from fourteen fixed lookups (`src/blitz/tools.py`). Eleven ask ESPN's public endpoints, which are not documented and can change without notice. Three read this site's database. When a lookup fails, Blitz says so. Chats are kept in the visitor's browser only, and the server stores none of their text.
+
+To try it without a key or cost, `tests/fake_gateway.py` plays the model. The [spec](docs/specs/blitz-integration.md) shows how to run it and describes the API.
+
 ## Before Going Public
 
 Set these in `.env` or your host's settings. `.env.example` explains each one.
@@ -208,16 +216,18 @@ Set these in `.env` or your host's settings. `.env.example` explains each one.
 - `ADMIN_TOKEN`: stops visitors from rebuilding the search index and replacing saved scouting reports. In the web app the index buttons and "Write again" are then hidden; [use the token instead](#replacing-a-saved-report).
 - `TRUSTED_PROXIES`: not needed on Vercel. Elsewhere, 1 if a load balancer or proxy sits in front, and only if the app can't be reached around it. Otherwise visitors can fake their address and dodge the limits.
 - `ALLOWED_ORIGINS`: your site's address, such as `https://stats.example.com`, so that shared links show a preview picture. On Vercel that works without it. Also needed if a proxy changes the `Host` header without sending `X-Forwarded-Host`. Otherwise visitors' AI requests are refused.
-- `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One question can take several Gemini calls, so also set a spending limit in your Google account.
-  - Questions can use at most two thirds of `AI_REQUESTS_PER_DAY`, and so can reports and searches together: 200 each of the default 300. If one runs out, the other still works. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use up either part, or both.
-  - A request that Gemini refused or never got isn't counted. Failed reports and searches that Gemini may have charged for count in full. A question that Gemini was too slow to answer counts for the site, but not for the visitor.
-- A paid Gemini key. The free tier allowed only 20 requests a day for each model in December 2026, and one question takes about two. The log names the model that replied and the tokens it used.
+- `AI_CHATS_PER_VISITOR`, `AI_QUESTIONS_PER_VISITOR`, `AI_REPORTS_PER_VISITOR`, `AI_REQUESTS_PER_DAY`: daily limits. One message to Blitz can take up to six calls to the model, and one fantasy question several, so also set a [budget](https://vercel.com/docs/ai-gateway) for the key in Vercel's AI Gateway settings. Only the budget limits what you pay.
+  - Blitz, fantasy questions, and reports with searches can each use at most two thirds of `AI_REQUESTS_PER_DAY`: 200 of the default 300. So no single one can use up everything. This softens abuse but doesn't prevent it: a visitor is an address, so someone with enough addresses can still use it all up.
+  - Blitz also takes at most 15 messages a minute from one visitor, and at most 3 of them at the same time in each server process. The database counts them, or Upstash Redis if `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are set.
+  - A request that the AI service refused or never got isn't counted. Failed reports and searches that may have been charged for count in full. A question or message that got no answer in time counts for the site, but not for the visitor.
+- `AI_MODEL`: the model for Blitz, fantasy answers and reports, `openai/gpt-4o-mini` unless you set another from the gateway's list. It has to support tools, and pictures for Blitz. The log names the tokens each reply used.
+- `AI_EMBEDDING_MODEL`: leave it alone once reports are saved. Search compares vectors, and those of two models can't be compared. After a change, run `python seed_index.py` and write the other reports again.
 
 Without Docker, start `uvicorn` with `--no-access-log --no-proxy-headers`, as the Docker image does: the first keeps visitor addresses out of the logs, the second stops visitors from faking theirs.
 
 ### Replacing a saved report
 
-The first report written for a player and season is kept, also when it was written for a PDF. Later visitors get that one, and it doesn't count toward their limit. Two texts that no AI wrote are the exception: the short profile made for the search index, and the template used when Gemini fails. Any visitor can have those replaced by an AI report, with the button or by downloading the PDF. So the first PDF of a player who only has such a text costs one AI report, and later ones are free. If the AI fails or a limit is reached, the PDF uses the saved text.
+The first report written for a player and season is kept, also when it was written for a PDF. Later visitors get that one, and it doesn't count toward their limit. Two texts that no AI wrote are the exception: the short profile made for the search index, and the template used when the AI fails. Any visitor can have those replaced by an AI report, with the button or by downloading the PDF. So the first PDF of a player who only has such a text costs one AI report, and later ones are free. If the AI fails or a limit is reached, the PDF uses the saved text.
 
 You can replace any report, for example when new games have made its numbers old:
 ```bash
@@ -234,10 +244,10 @@ Vercel builds the web app, runs the API as one function (`index.py`) and refresh
 | Name | Value |
 | --- | --- |
 | `DATABASE_URL` | A PostgreSQL database with `pgvector`. On Neon, use the *pooled* connection string. |
-| `GEMINI_API_KEY` | Optional, for the AI features. Use a paid key with a spending limit. |
+| `AI_GATEWAY_API_KEY` | Optional, for the AI features. Set a budget for it in the AI Gateway settings. |
 | `CRON_SECRET` | Long random text. The data refresh refuses to run without it. |
 | `VISITOR_SALT`, `ADMIN_TOKEN` | See [Before Going Public](#before-going-public). |
 
 **Data refresh.** Vercel calls `/api/cron/refresh` at about 6 AM, noon and 6 PM New York time. Each run replaces the fantasy data and the current season of the player and team stats. It also creates missing tables and loads missing seasons, so an empty database fills itself. To fill it right after the first deployment, open the project's Observability tab, then Schedules, and run `refresh-data`. Failed runs show there and leave the old data in place; the next run tries again.
 
-The refresh doesn't build the search index. Run `python seed_index.py` with the same `DATABASE_URL` and a Gemini key.
+The refresh doesn't build the search index. Run `python seed_index.py` with the same `DATABASE_URL` and an AI Gateway key. It does replace search vectors saved before the move to AI Gateway, up to 200 in a run, and leaves the reports' text alone. Until then search leaves those reports out.

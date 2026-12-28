@@ -1,9 +1,5 @@
 .dossier { display: grid; gap: 12px; }
 /* It already sits in a panel, so messages need no box of their own. */
-.dossier :global(.message) { padding: 0; background: none; }
+.dossier :global(.message) { padding: 0; border: 0; background: none; }
 .note { color: var(--muted); font-size: 13px; }
-.error { color: var(--chalk); border-left: 3px solid var(--bad); padding-left: 10px; }
-.progress { animation: breathe 1.6s ease-in-out infinite alternate; }
-@keyframes breathe { to { opacity: 0.55; } }
 .dossier [role="status"]:empty { display: none; }
-@media (prefers-reduced-motion: reduce) { .progress { animation: none; } }

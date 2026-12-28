@@ -9,12 +9,12 @@ const B = { player_id: "b", player_name: "Emeka Egbuka", team: "TB" };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 let saved: Record<string, string>;
-let gemini: boolean;
+let ai: boolean;
 let mayRewrite: boolean;
 let write: (url: string) => Promise<Response>;
 const fetchMock = vi.fn((url: string, init: RequestInit = {}) => {
   if (init.method === "POST") return write(url);
-  if (url === "/api/system/status") return Promise.resolve(json({ gemini_configured: gemini }));
+  if (url === "/api/system/status") return Promise.resolve(json({ ai_configured: ai }));
   const id = /dossier\/(\w+)/.exec(url)![1]!;
   return Promise.resolve(json({ player_id: id, season: 2026, dossier: saved[id] ?? null, indexed: false, can_rewrite: !saved[id] || mayRewrite }));
 });
@@ -22,7 +22,7 @@ const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "
 
 beforeEach(() => {
   saved = {};
-  gemini = false;
+  ai = false;
   mayRewrite = true;
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -61,12 +61,12 @@ it("writes a report, then explains why it is not searchable", async () => {
   expect(posts()).toEqual(["/api/scout/qb/a?season=2026"]);
   await act(async () => finish(written("a", "New text")));
   expect(await screen.findByText("New text")).toBeTruthy();
-  expect(await screen.findByText(/GEMINI_API_KEY is not set.*built-in rules/)).toBeTruthy();
+  expect(await screen.findByText(/AI is off on this site.*built-in rules/)).toBeTruthy();
 });
 
 it("offers no rewrite of a saved report to a visitor", async () => {
   mayRewrite = false;
-  gemini = true;
+  ai = true;
   write = async () => written("a", "New text");
   show({ player: A, kind: "receiver", season: 2026 });
   await userEvent.click(await screen.findByRole("button", { name: "Write scouting report" }));
@@ -77,7 +77,7 @@ it("offers no rewrite of a saved report to a visitor", async () => {
 });
 
 it("says nothing about search when the report was indexed", async () => {
-  gemini = true;
+  ai = true;
   write = async () => written("a", "New text", true);
   show({ player: A, kind: "receiver", season: 2026 });
   await userEvent.click(await screen.findByRole("button", { name: "Write scouting report" }));

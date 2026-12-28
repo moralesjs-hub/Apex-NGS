@@ -9,7 +9,7 @@ from src.db.session import get_db
 
 
 class OfflineAgent(main.ScoutingAgent):
-    """Real heuristic dossiers, no Gemini calls."""
+    """Real heuristic dossiers, no AI calls."""
 
     def _call_resilient_llm(self, prompt):
         return None
@@ -130,11 +130,11 @@ def test_pdf_uses_the_selected_seasons_metrics_and_dossier(client, two_seasons, 
 
 
 @pytest.mark.parametrize("key, owner, can_index", [
-    ("a key", True, True), ("a key", False, False), (None, True, False), ("your_gemini_api_key_here", True, False),
+    ("a key", True, True), ("a key", False, False), (None, True, False), ("your_ai_gateway_api_key_here", True, False),
 ])
 def test_status_says_who_can_build_the_index(client, monkeypatch, key, owner, can_index):
     monkeypatch.setenv("ADMIN_TOKEN", "secret")
-    monkeypatch.setattr(main, "get_agent", lambda: OfflineAgent(api_key=key))
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", key or "")
     headers = {"X-Admin-Token": "secret" if owner else "guess"}
     assert client.get("/api/system/status", headers=headers).json()["can_index"] is can_index
 

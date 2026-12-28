@@ -1,0 +1,23 @@
+.history { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.note { padding: 8px 12px; color: var(--muted); font-size: 14px; }
+.list { flex: 0 1 auto; margin: 0; padding: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+.row { display: flex; align-items: center; border-radius: var(--radius-small); }
+.row:hover, .row[data-current] { background: var(--raised); }
+.open {
+  display: grid; flex: 1; gap: 2px; min-height: 52px; align-content: center; padding: 6px 0 6px 12px;
+  border: 0; border-radius: var(--radius-small); background: transparent; color: var(--chalk); font: 520 14px/1.4 var(--font); text-align: left; cursor: pointer;
+}
+.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.when { color: var(--muted); font-size: 13px; font-weight: 400; }
+.delete {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px;
+  border: 0; border-radius: var(--radius-small); background: transparent; color: var(--muted); cursor: pointer;
+}
+.delete:hover { color: var(--bad); }
+.open:focus-visible, .delete:focus-visible { outline-offset: -2px; }
+.foot { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding: 12px 0 0 12px; }
+.all {
+  min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); font: 520 14px/1 var(--font);
+  text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
+}
+.all:hover { color: var(--chalk); }

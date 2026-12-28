@@ -118,7 +118,7 @@ export function StartSitAsk({ pick, thread, questions, limitMessage, onAsk }: Pr
           </form>
           {room <= 60 && <p className={`muted ${css.fine}`} role="status">{room} characters left</p>}
           <p id="ask-privacy" className={`muted ${css.fine}`}>
-            Questions are sent to Google's Gemini, so leave out personal details. If we can't answer one, we keep its
+            Questions go to an AI model through Vercel AI Gateway, so leave out personal details. If we can't answer one, we keep its
             text for 90 days so we can add what's missing.
           </p>
         </>
@@ -146,7 +146,7 @@ function Reply({ exchange: { answer, error }, onRepeat }: { exchange: Exchange; 
             {answer.kind === "numbers" && answer.sources.map((table, i) => <Source key={i} table={table} />)}
           </>
         ) : error ? (
-          <p className={css.failed}>{failure(error)}</p>
+          <p className="error">{failure(error)}</p>
         ) : (
           <p className="muted">Looking up the numbers. This can take up to a minute.</p>
         )}
@@ -166,7 +166,7 @@ function Source({ table }: { table: SourceTable }) {
   return (
     <figure className={css.source}>
       <figcaption>{table.title}</figcaption>
-      <div className={css.scroll} role="region" aria-label={table.title} tabIndex={0}>
+      <div className="scroll" role="region" aria-label={table.title} tabIndex={0}>
         <table>
           <thead><tr>{table.columns.map((c, i) => <th key={i} scope="col">{c}</th>)}</tr></thead>
           <tbody>

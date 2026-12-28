@@ -1,6 +1,4 @@
 import logging
-import os
-import time
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -8,18 +6,19 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from src.agents import gemini  # noqa: E402  (it reads the model names from .env)
+from src.agents import gateway  # noqa: E402
 from src.analytics.matchups import estimate_coverages, target_depth, target_distance  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
 # Together less than the 90 seconds the web app waits for a report.
 REPORT_TIME = 65.0
-MODEL_TIME = 25.0  # for one model, unless it is the last one left
 EMBEDDING_TIME = 8.0
+MANY_TIME = 60.0  # for the vectors of many texts at once
+MOST_EMBEDDED = 24_000  # characters of one text. The model takes 8,192 tokens, and a report is far shorter
 
 NO_COMPARISON = """These are all the numbers there are. No league averages, rankings or results against single coverages are
-given, so don't claim any, and don't compare him with the league. Give each number the meaning stated above."""
+given, so don't claim any, and don't compare him with the league. Give each number the meaning stated above. Never use emoji."""
 
 # How the texts that no AI wrote begin: the ones made for the search index, and the templates below.
 INDEX_TEXT = "Tactical Scouting Profile:"
@@ -29,7 +28,7 @@ QB_HEADING = "**1. Pocket Timing & Release Mechanics:**"
 
 
 def is_built_in(report: str) -> bool:
-    """True for a text made by this site's own rules, false for one that Gemini wrote."""
+    """True for a text made by this site's own rules, false for one that the AI wrote."""
     return report.startswith(INDEX_TEXT) or TEMPLATE_NOTE in report
 
 
@@ -88,72 +87,52 @@ def completion_finding(cpoe: float) -> str:
 
 class ScoutingAgent:
     def __init__(self, api_key: Optional[str] = None, transport: Optional[httpx.BaseTransport] = None):
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self.api_key = api_key or gateway.api_key()
         self._transport = transport
-        self.sent = False  # whether Gemini may have charged for anything this agent asked for
+        self.sent = False  # whether the AI may have charged for anything this agent asked for
 
-    def _post(self, client: httpx.Client, *args, **options) -> dict:
-        try:
-            reply = gemini.post(client, self.api_key, *args, **options)
-        except gemini.Failed as failure:
-            self.sent = self.sent or failure.sent
-            raise
+    def _ask(self, call, *args):
+        """One call of the gateway, remembering whether it may cost something."""
+        with httpx.Client(transport=self._transport) as client:
+            try:
+                reply = call(client, self.api_key, *args)
+            except gateway.Failed as failure:
+                self.sent = self.sent or failure.sent
+                raise
         self.sent = True
         return reply
 
     def _call_resilient_llm(self, prompt: str) -> Optional[str]:
         if not self.api_key:
             return None
-        deadline = time.monotonic() + REPORT_TIME
-        models = gemini.models()
-        with httpx.Client(transport=self._transport) as client:
-            for model in models:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                body = {
-                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": gemini.thinking(model),
-                }
-                seconds = remaining if model == models[-1] else min(remaining, MODEL_TIME)
-                try:
-                    text = gemini.text_of(self._post(client, model, body, seconds))
-                except gemini.Failed as failure:
-                    logger.warning("Gemini model %s failed: %s", model, failure)
-                    if failure.final:
-                        break
-                    continue
-                if text:
-                    return text
-                logger.warning("Gemini model %s gave no report", model)
-
-        logger.warning("No Gemini model wrote the report, so it comes from the built-in template")
-        return None
+        try:
+            text = gateway.text_of(self._ask(gateway.complete, {"messages": [{"role": "user", "content": prompt}]}, REPORT_TIME))
+        except gateway.Failed as failure:
+            logger.warning("The AI model failed: %s", failure)
+            text = None
+        if not text:
+            logger.warning("The AI wrote no report, so it comes from the built-in template")
+        return text
 
     def embed_text(self, text: str) -> List[float]:
-        """A vector of 768 numbers for pgvector, or an empty list if Gemini can't make one."""
+        """A vector of 768 numbers for pgvector, or an empty list if the AI can't make one."""
         if not text or not text.strip() or not self.api_key:
             return []
-        body = {
-            "model": f"models/{gemini.EMBEDDING_MODEL}",
-            "content": {"parts": [{"text": text.strip()}]},
-            "outputDimensionality": 768,
-        }
-        with httpx.Client(transport=self._transport) as client:
-            for _ in range(2):
-                try:
-                    reply = self._post(client, gemini.EMBEDDING_MODEL, body, EMBEDDING_TIME, method="embedContent")
-                    return [float(x) for x in reply["embedding"]["values"]][:768]
-                except gemini.Failed as failure:
-                    logger.warning("Embedding failed: %s", failure)
-                    if failure.final:
-                        break
-                except (KeyError, TypeError, ValueError):
-                    logger.warning("Embedding failed: unreadable response")
+        for _ in range(2):
+            try:
+                return self._ask(gateway.embed, [text.strip()[:MOST_EMBEDDED]], EMBEDDING_TIME)[0]
+            except gateway.Failed as failure:
+                logger.warning("Embedding failed: %s", failure)
+                if failure.final:
+                    break
         return []
 
+    def embed_texts(self, texts: List[str]) -> List[List[float]]:
+        """One vector for each text, all in one request. Raises gateway.Failed."""
+        return self._ask(gateway.embed, [text.strip()[:MOST_EMBEDDED] or "-" for text in texts], MANY_TIME)
+
     def _synthesize_analytical_receiver_dossier(self, player_name: str, metrics: Dict[str, Any]) -> str:
-        """The report for when Gemini can't write one. Its coverage advice comes from the same estimates as the coverage table."""
+        """The report for when the AI can't write one. Its coverage advice comes from the same estimates as the coverage table."""
         cushion = metrics.get("cushion", 0.0)
         separation = metrics.get("separation", 0.0)
         rsi = metrics.get("route_separation_index", 0.0)
@@ -180,7 +159,7 @@ class ScoutingAgent:
 """
 
     def _synthesize_analytical_qb_dossier(self, player_name: str, metrics: Dict[str, Any]) -> str:
-        """The report for when Gemini can't write one. It only says what the numbers say: they hold nothing on pressures or sacks."""
+        """The report for when the AI can't write one. It only says what the numbers say: they hold nothing on pressures or sacks."""
         ttt = metrics.get("time_to_throw", 0.0)
         agg = metrics.get("aggressiveness", 0.0)
         cpoe = round(metrics.get("cpoe", 0.0), 1) + 0.0  # adding zero turns -0.0 into 0.0

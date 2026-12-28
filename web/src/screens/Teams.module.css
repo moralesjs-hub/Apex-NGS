@@ -1,9 +1,8 @@
-.ranks { width: 100%; border-collapse: collapse; font-size: 14px; }
-.ranks th, .ranks td { padding: 6px 0 6px 12px; text-align: right; white-space: nowrap; font-weight: 400; border-bottom: 1px solid var(--line); }
+.ranks :is(th, td) { white-space: nowrap; }
 .ranks thead th { font-weight: 560; }
-.ranks th:first-child { padding-left: 0; text-align: left; color: var(--muted); }
+.ranks tbody th { color: var(--muted); }
 /* The rank sits in its own column of space, so that the figures line up. */
 .ranks small { display: inline-block; min-width: 34px; color: var(--muted); font-size: 12px; }
-.offense { color: var(--offense-bright); }
-.defense { color: var(--defense-bright); }
+.ranks .offense, .offense { color: var(--offense-bright); }
+.ranks .defense, .defense { color: var(--defense-bright); }
 .week { display: grid; gap: 6px; }

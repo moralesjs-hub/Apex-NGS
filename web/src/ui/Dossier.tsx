@@ -58,17 +58,17 @@ function Report({ player, kind, season }: DossierProps) {
       ) : text ? (
         <>
           <Prose text={text} level={4} lines={12} about="the scouting report" />
-          {!saved.data.indexed && !writing && <p className={css.note}>{notSearchable(status.data?.gemini_configured, saved.data.can_rewrite)}</p>}
+          {!saved.data.indexed && !writing && <p className={css.note}>{notSearchable(status.data?.ai_configured, saved.data.can_rewrite)}</p>}
         </>
       ) : (
         !writing && <p className="muted">No report has been written for {season} yet.</p>
       )}
 
       <div role="status">
-        {writing && <p className={css.progress}>Writing the report. This can take up to 90 seconds.</p>}
+        {writing && <p className="muted">Writing the report. This can take up to 90 seconds.</p>}
       </div>
       {write?.status === "error" && (
-        <p role="alert" className={css.error}>
+        <p role="alert" className="error">
           The report was not received. {write.error?.message}
           {write.error instanceof ApiError && write.error.status === 0 && " If the API finishes it later, it will be saved."}
         </p>
@@ -86,10 +86,10 @@ function Report({ player, kind, season }: DossierProps) {
   );
 }
 
-function notSearchable(geminiConfigured: boolean | undefined, canRewrite: boolean) {
-  if (geminiConfigured === false)
-    return "Saved, but not searchable, because GEMINI_API_KEY is not set. Without a key, reports are written by built-in rules rather than AI.";
-  if (geminiConfigured)
+function notSearchable(aiConfigured: boolean | undefined, canRewrite: boolean) {
+  if (aiConfigured === false)
+    return "Saved, but not searchable, because AI is off on this site. Reports are then written by built-in rules.";
+  if (aiConfigured)
     return `Saved, but not searchable, because it could not be added to the search index.${canRewrite ? " Write it again to retry." : ""}`;
   return "Saved, but not searchable.";
 }

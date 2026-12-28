@@ -73,7 +73,7 @@ export function Compare() {
   const position: Position = get("pos") === "qb" ? "qb" : "wr";
   return (
     <>
-      <div className={css.top}>
+      <header className="head">
         <div>
           <h1>Compare two players</h1>
           <p className="lede">See where each one ranks among everyone at the position.</p>
@@ -90,7 +90,7 @@ export function Compare() {
             </button>
           ))}
         </div>
-      </div>
+      </header>
       {position === "qb" ? <CompareQuarterbacks /> : <CompareReceivers />}
     </>
   );

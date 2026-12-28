@@ -12,7 +12,7 @@
   /* Until the scene puts them where they belong. */
   opacity: 0;
   position: absolute; left: 0; top: 0; padding: 3px 7px 4px; border-radius: 4px; white-space: nowrap; will-change: transform; transition: opacity 0.2s;
-  background: rgb(10 19 15 / 0.84); font-size: 13px; font-weight: 640; line-height: 1.2;
+  background: #0a130f; font-size: 13px; font-weight: 640; line-height: 1.2;
 }
 .picture .offense { box-shadow: inset 0 -2px var(--offense-bright); }
 .picture .defense { box-shadow: inset 0 -2px var(--defense-bright); }

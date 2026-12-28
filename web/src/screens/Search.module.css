@@ -4,7 +4,7 @@
 .form { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; }
 .form label { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
 .presets { display: flex; flex-wrap: wrap; gap: 8px; }
-.presets button[aria-pressed="true"] { background: var(--raised); border-color: var(--muted); }
+.presets button[aria-pressed="true"] { background: var(--raised); border-color: var(--chalk); }
 
 .index { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding-top: 16px; border-top: 1px solid var(--line); }
 .index p { font-size: 13px; max-width: 68ch; }
@@ -12,7 +12,6 @@
 /* Unavailable is not the same as busy. */
 .controls button:disabled:not([data-busy]) { cursor: not-allowed; }
 .outcome:empty { display: none; }
-.error { border-left: 3px solid var(--bad); padding-left: 10px; }
 
 .results { display: grid; gap: 12px; }
 .list { list-style: none; padding-block: 0; transition: opacity 0.15s; }

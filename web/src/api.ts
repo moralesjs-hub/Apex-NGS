@@ -93,11 +93,10 @@ export interface SystemStatus {
   seasons: number[];
   /** Searchable dossiers by season, keyed by the year as a string. */
   indexed_dossiers: Record<string, number>;
-  gemini_configured: boolean;
+  ai_configured: boolean;
   /** Whether this visitor may rebuild the search index. Older versions of the API leave it out. */
   can_index?: boolean;
-  primary_model: string;
-  fallback_model: string;
+  ai_model: string;
 }
 
 export class ApiError extends Error {

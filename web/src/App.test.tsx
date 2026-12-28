@@ -75,11 +75,11 @@ it("keeps a menu click while the next screen downloads, whatever the old screen 
   expect(address()).toBe("/compare?season=2025");
 });
 
-it("groups the screens under three sections and reopens each where it was left", async () => {
+it("groups the screens under four sections and reopens each where it was left", async () => {
   open("/start-sit?week=5");
   const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
   const tabs = () => within(screen.getByRole("navigation", { name: "Screens" })).getAllByRole("link").map((a) => a.textContent);
-  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent)).toEqual(["Stats", "Play", "Fantasy helper"]);
+  expect(within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("link").map((a) => a.textContent)).toEqual(["Stats", "Play", "Fantasy helper", "Blitz"]);
   expect(section("Fantasy helper").getAttribute("aria-current")).toBe("true");
   expect(section("Stats").getAttribute("aria-current")).toBeNull();
   expect(tabs()).toEqual(["Start/Sit", "Lineup"]);
@@ -116,6 +116,18 @@ it("opens the simulator without the stats, and brings its play back from another
   await waitFor(() => expect(menu("Players").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Play"));
   expect(address()).toBe(`/simulator?season=2025&${play}`);
+});
+
+it("keeps Blitz out of a game whose address is written with percent codes, and survives a broken code", async () => {
+  for (const [address, title] of [["/%73imulator", "Simulator"], ["/go%2Dlong/", "Go Long"]] as const) {
+    open(address);
+    await waitFor(() => expect(document.title).toBe(`${title} | Apex-NGS`));
+    expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Blitz" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("button", { name: /Blitz/ })).toBeNull();
+    cleanup();
+  }
+  open("/%zz");
+  expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
 });
 
 it("names the round of the guessing game in the title", async () => {
