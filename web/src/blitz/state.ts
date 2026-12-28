@@ -9,8 +9,6 @@ export interface Blitz {
   /** Where the button is. The popup opens beside it. */
   place: Place;
   setPlace: (place: Place) => void;
-  /** Opens the full page with this question. */
-  ask: (question: string) => void;
 }
 
 export const BlitzContext = createContext<Blitz | null>(null);

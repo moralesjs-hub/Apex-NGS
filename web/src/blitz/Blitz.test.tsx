@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { BLITZ_URL, BlitzLauncher, BlitzProvider } from "./Blitz";
-import { useBlitz } from "./state";
 
 beforeAll(() => {
   // jsdom has no way to open a dialog.
@@ -17,10 +16,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const Ask = () => <button type="button" onClick={useBlitz().ask.bind(null, " Who won? ")}>Home</button>;
 const Site = ({ page }: { page: string }) => (
   <BlitzProvider off={page === "/simulator"} page={page}>
-    <Ask />
     {page !== "/blitz" && <BlitzLauncher />}
   </BlitzProvider>
 );
@@ -78,16 +75,6 @@ it("closes at Escape, here or in Blitz, but not for another site", async () => {
   screen.getByRole("button", { name: "Close Blitz" }).focus();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
-});
-
-it("hands a question over once, when Blitz is ready for it", async () => {
-  const { user, go } = open("/");
-  await user.click(screen.getByRole("button", { name: "Home" }));
-  go("/blitz");
-  const post = vi.spyOn(frame()!.contentWindow!, "postMessage").mockImplementation(() => {});
-  await say("blitz:ready");
-  await say("blitz:ready");
-  expect(post.mock.calls).toEqual([[{ type: "blitz:ask", text: "Who won?" }, BLITZ_URL]]);
 });
 
 it("removes the chats that this site used to keep", () => {
