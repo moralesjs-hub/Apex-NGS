@@ -1,59 +1,41 @@
-import type { UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { Navigate, useLocation } from "react-router";
 import { useReceivers, useTrend, type Receiver, type ReceiverWeek } from "../api";
-import { wordsFor } from "../measures";
+import { AskBlitz } from "../blitz/AskBlitz";
+import { isTightEnd, useList } from "../lists";
+import { measureOf } from "../measures";
+import { RECEIVING, type SpacedReceiver } from "../perspective";
 import { useSeason, useUrlState } from "../state";
 import { Dossier } from "../ui/Dossier";
-import { Explorer, type ExplorerConfig } from "../ui/Explorer";
+import { aboutPlayer, Explorer, type ExplorerConfig } from "../ui/Explorer";
 import { Field } from "../ui/Field";
-import { Figures, Seasons, Weekly } from "../ui/PlayerDetail";
+import { Figures, ReportFold, Seasons, Weekly } from "../ui/PlayerDetail";
 import { ScreenLink } from "../ui/ScreenLink";
 import type { Measure } from "../ui/Scatter";
 
-const fixed = (digits: number) => (value: number) => value.toFixed(digits);
+const separation: Measure<Receiver> = measureOf("separation");
+const main = (["yards", "separation", "cushion", "air_yards", "catch_pct", "tds"] as const).map((key): Measure<Receiver> => measureOf(key));
 
-const separation: Measure<Receiver> = { ...wordsFor("separation"), value: (r) => r.separation, format: fixed(2), unit: "yards" };
-const cushion: Measure<Receiver> = { ...wordsFor("cushion"), value: (r) => r.cushion, format: fixed(2), unit: "yards" };
-const rsi: Measure<Receiver> = { ...wordsFor("route_separation_index"), value: (r) => r.route_separation_index, format: fixed(2) };
-const targets: Measure<Receiver> = { ...wordsFor("targets"), value: (r) => r.targets, format: String };
-const receptions: Measure<Receiver> = { ...wordsFor("receptions"), value: (r) => r.receptions, format: String };
-const catchRate: Measure<Receiver> = { ...wordsFor("catch_pct"), value: (r) => r.catch_pct, format: (v) => `${v.toFixed(1)}%` };
-const airYards: Measure<Receiver> = { ...wordsFor("air_yards"), value: (r) => r.air_yards, format: fixed(1), unit: "yards" };
-
-const main = [separation, cushion, rsi, catchRate, targets, airYards];
-
-const config: ExplorerConfig<Receiver> = {
+export const WIDE_RECEIVERS: ExplorerConfig<SpacedReceiver> = {
   title: "Wide receivers",
-  lede: "The room defenders give at the snap, and the room left when the ball arrives.",
+  lede: "Yards say what came of the throws. Room says who was open, whether the ball came or not.",
   urlKey: "wr",
   noun: "wide receivers",
-  x: cushion,
-  y: separation,
-  size: targets,
-  color: rsi,
-  xTitle: "Cushion at the snap (yards)",
-  yTitle: "Separation at the target (yards)",
-  columns: [rsi, separation, cushion, airYards, targets, receptions, catchRate],
-  leaders: [{ label: "Highest RSI", measure: rsi }, { label: "Most separation", measure: separation }],
-  notes: ["RSI, the route separation index, is separation divided by cushion, weighted up for deeper targets. Higher means more open from less room."],
+  lens: RECEIVING,
+  x: measureOf("yards"),
+  y: measureOf("space"),
+  volume: measureOf("targets"),
+  xTitle: "Receiving yards",
+  yTitle: "Yards of room, against others thrown to as deep",
+  columns: (["yards", "space", "separation", "cushion", "air_yards", "targets", "receptions", "catch_pct", "tds"] as const).map((key) => measureOf(key)),
+  notes: ["Defenders stay closer on deep throws, so the ranking goes by the room a receiver gets for the depth he is thrown to."],
 };
-
-const tightEnds: ExplorerConfig<Receiver> = { ...config, title: "Tight ends", urlKey: "player", noun: "tight ends" };
-
-/** Next Gen Stats lists both together. Someone whose position isn't known counts as a wide receiver. */
-const isTightEnd = (player: Receiver) => player.position === "TE";
-const isOther = (player: Receiver) => !isTightEnd(player);
-function useOnly(query: UseQueryResult<Receiver[]>, keep: (player: Receiver) => boolean) {
-  const { data } = query;
-  // The same list for as long as the data is the same, so the chart isn't laid out again on every move of the pointer.
-  const kept = useMemo(() => data?.filter(keep), [data, keep]);
-  return { ...query, data: kept } as UseQueryResult<Receiver[]>;
-}
+export const TIGHT_ENDS: ExplorerConfig<SpacedReceiver> = { ...WIDE_RECEIVERS, title: "Tight ends", urlKey: "player", noun: "tight ends" };
 
 export function Receivers() {
-  const query = useReceivers(useSeason());
-  const shown = useOnly(query, isOther);
+  const season = useSeason();
+  const query = useReceivers(season);
+  const shown = useList<SpacedReceiver>("wr", season);
   const { get, set } = useUrlState();
   const { search, state } = useLocation();
   const id = get("wr");
@@ -70,13 +52,12 @@ export function Receivers() {
     rest.set("player", id!);
     return <Navigate replace to={`/tight-ends?${rest}`} />;
   }
-  return <Explorer config={config} query={shown}>{(player) => <Detail player={player} />}</Explorer>;
+  return <Explorer config={WIDE_RECEIVERS} query={shown}>{(player) => <Detail player={player} />}</Explorer>;
 }
 
 export function TightEnds() {
-  const query = useReceivers(useSeason());
-  const shown = useOnly(query, isTightEnd);
-  return <Explorer config={tightEnds} query={shown}>{(player) => <Detail player={player} />}</Explorer>;
+  const query = useList<SpacedReceiver>("te", useSeason());
+  return <Explorer config={TIGHT_ENDS} query={query}>{(player) => <Detail player={player} />}</Explorer>;
 }
 
 function Detail({ player }: { player: Receiver }) {
@@ -84,18 +65,19 @@ function Detail({ player }: { player: Receiver }) {
   const trend = useTrend<ReceiverWeek, Receiver>(id, season);
   return (
     <>
-      <Figures row={player} measures={main} />
-      <Seasons query={trend} measures={main} />
-      <Field cushion={player.cushion} separation={player.separation} airYards={player.air_yards} playerName={player.player_name} />
-      <Weekly
-        title="Separation by week" query={trend} measure={separation} row={player} volume="targets"
-        toPoint={(w) => ({ week: w.week, value: w.separation, note: `${w.targets} targets` })}
-      />
-      <Dossier key={`${id} ${season}`} player={player} kind="receiver" season={season} />
       <nav className="row" aria-label="More on this player">
-        <ScreenLink className="button" path="/compare" extra={{ a: id, pos: "wr" }}>Compare</ScreenLink>
+        <AskBlitz question={aboutPlayer(player)}>Ask Blitz about this</AskBlitz>
+        <ScreenLink className="button" path="/compare" extra={{ a: id, pos: isTightEnd(player) ? "te" : "wr" }}>Compare</ScreenLink>
         <ScreenLink className="button" path="/coverage" extra={{ wr: id }}>Coverage matchups</ScreenLink>
       </nav>
+      <Field cushion={player.cushion} separation={player.separation} airYards={player.air_yards} playerName={player.player_name} />
+      <Figures row={player} measures={main} />
+      <Seasons query={trend} measures={main} />
+      <Weekly
+        title="Room by week" query={trend} measure={separation} row={player} volume="targets"
+        toPoint={(w) => ({ week: w.week, value: w.separation, note: `${w.targets} targets` })}
+      />
+      <ReportFold><Dossier key={`${id} ${season}`} player={player} kind="receiver" season={season} /></ReportFold>
     </>
   );
 }

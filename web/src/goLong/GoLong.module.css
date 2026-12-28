@@ -9,6 +9,7 @@
 .example .bar { background: var(--turf); margin-top: 6px; }
 .thrown { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
 .thrown b { color: var(--accent-bright); font-size: 20px; white-space: nowrap; }
+.closer { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .rules { padding-left: 20px; display: grid; gap: 4px; }
 
 .bar { height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; }
@@ -40,3 +41,5 @@
 .throws i { flex: 1; min-height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .list, .all ul { list-style: none; padding: 0; }
 .list li, .all li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.list li > span { min-width: 0; }
+.list li > b { flex: none; min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }

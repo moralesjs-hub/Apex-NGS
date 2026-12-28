@@ -31,7 +31,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   const [answers, setAnswers] = useState(() => savedAnswers(day));
   const [playing, setPlaying] = useState(false);
   const [game, retry] = useGame(day);
-  useEffect(() => { document.title = "Go Long | Apex-NGS"; }, []);
+  useEffect(() => { document.title = "Go Long | Apex"; }, []);
 
   const enter = <button type="button" className={`button primary ${css.main}`} onClick={onEnter}>Enter Apex</button>;
   let body: ReactNode;
@@ -52,7 +52,15 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
       />
     );
   }
-  return <main className={css.gate}><p className="brand"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</p>{body}</main>;
+  return (
+    <main className={css.gate}>
+      <div>
+        <p className="brand"><img src="/favicon.svg" width="24" height="24" alt="" />Apex</p>
+        <p className="muted">See what the box score misses in the NFL</p>
+      </div>
+      {body}
+    </main>
+  );
 }
 
 /** The page in the menu: today's result, and other sets for practice. Nothing here changes the day's score. */
@@ -250,6 +258,26 @@ function Throw({ far }: { far: number }) {
   );
 }
 
+/** The best answer to one of the questions about Next Gen Stats, which no box score has. */
+function Closer({ questions }: { questions: Question[] }) {
+  const [players, setPlayers] = useState<Listed[]>();
+  useEffect(() => {
+    let wanted = true;
+    loadPlayers().then((list) => { if (wanted) setPlayers(list); }, () => {});
+    return () => { wanted = false; };
+  }, []);
+  // In the others, a small number is the feat.
+  const question = questions.find((q) => q.ngs && !q.text.includes(" under "));
+  const best = question && Object.keys(question.best).map(Number).sort((a, b) => question.best[b]![0] - question.best[a]![0])[0];
+  if (!players || !question || best === undefined) return null;
+  return (
+    <div className={css.closer}>
+      <p className="muted">What the box score missed</p>
+      <p><strong>{players[best]![0]}</strong>: {number(question, best)}. Nobody has had more since {question.since}.</p>
+    </div>
+  );
+}
+
 /** With a day, the score counts and can be shared. */
 function Result({ answers, questions, day, children }: { answers: Answer[]; questions: Question[] | undefined; day?: number; children: ReactNode }) {
   const [copied, setCopied] = useState("");
@@ -269,6 +297,7 @@ function Result({ answers, questions, day, children }: { answers: Answer[]; ques
       <p className="muted">{sum >= PERFECT ? "A perfect 1,000-yard season." : `${(PERFECT - sum).toLocaleString("en-US")} short of a 1,000-yard season.`}{days > 1 && ` ${days} days in a row.`}</p>
       {/* The list below says the same in words. */}
       <p className={css.throws} aria-hidden="true">{answers.map((a, i) => <i key={i} style={{ height: `${yards(a)}%` }} />)}</p>
+      {questions && <Closer questions={questions} />}
       {children}
       {day !== undefined && <button type="button" className={`button ${css.quiet}`} onClick={copy}><span aria-live="polite">{copied || "Copy score to share"}</span></button>}
       <ul className={css.list}>

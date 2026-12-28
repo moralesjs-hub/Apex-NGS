@@ -82,7 +82,7 @@ describe("Coverage", () => {
   it("falls back when the URL names an unknown receiver or coverage, and says so for the receiver", async () => {
     show("/coverage?wr=gone&cov=5&order=what");
     expect(await screen.findByRole("heading", { name: "Top Index against Cover 4" })).toBeTruthy();
-    expect(screen.getByText("The player you had selected has no 2025 figures, so this is Top Index, who has the highest separation index.")).toBeTruthy();
+    expect(screen.getByText("The player you had selected has no 2025 figures, so this is Top Index, who has the most room for the cushion given.")).toBeTruthy();
     expect(order()).toBe("12346");
   });
 

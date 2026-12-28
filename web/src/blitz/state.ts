@@ -6,6 +6,8 @@ export interface Blitz {
   off: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Opens the popup and sends it a question, as if the visitor had typed it. */
+  ask: (question: string) => void;
   /** Where the button is. The popup opens beside it. */
   place: Place;
   setPlace: (place: Place) => void;

@@ -8,7 +8,7 @@ import { finishToday } from "./goLong/testing";
 import { POSITIONS } from "./positions";
 
 const receiver = (player_id: string, player_name: string, position: string | null, rsi: number) => ({
-  player_id, player_name, position, team: "CIN", season: 2026, targets: 50, receptions: 30, cushion: 6, separation: 3, catch_pct: 60,
+  player_id, player_name, position, team: "CIN", season: 2026, targets: 50, receptions: 30, yards: 500, tds: 3, cushion: 6, separation: 3, catch_pct: 60,
   air_yards: 9, route_separation_index: rsi, cushion_delta: 0,
 });
 const RECEIVERS = [receiver("w", "Ja'Marr Chase", "WR", 1), receiver("t", "Trey McBride", "TE", 2), receiver("n", "New Guy", null, 0.5)];
@@ -55,7 +55,7 @@ it("groups every position, and reopens Players on the last one", async () => {
   await heading("Cornerbacks");
   await userEvent.click(await screen.findByRole("button", { name: "Clark Phillips" }));
   expect(address()).toBe("/cornerbacks?player=2");
-  await waitFor(() => expect(document.title).toBe("Clark Phillips | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Clark Phillips | Apex"));
   await pick("K, kickers");
   expect(address()).toBe("/kickers"); // one position's player means nothing to another
   expect(await screen.findByText(/one of the next updates/)).toBeTruthy();
@@ -63,16 +63,14 @@ it("groups every position, and reopens Players on the last one", async () => {
   expect(address()).toBe("/cornerbacks?player=2");
 
   const menu = screen.getByRole("navigation", { name: "Screens" });
-  await userEvent.click(within(menu).getByRole("link", { name: "Coverage" }));
+  await userEvent.click(within(menu).getByRole("link", { name: "Teams" }));
   await waitFor(() => expect(screen.queryByRole("navigation", { name: "Positions" })).toBeNull());
   await userEvent.click(within(menu).getByRole("link", { name: "Players" }));
   expect(address()).toBe("/cornerbacks?player=2");
 });
 
-it("shows a position's figures, with the lowest rating allowed as a lead", async () => {
+it("shows a position's figures week by week", async () => {
   open("/cornerbacks");
-  const leaders = within(await screen.findByRole("list", { name: /Leaders/ })).getAllByRole("button").map((b) => b.textContent);
-  expect(leaders).toEqual(["Most passes defended Denzel Ward 19", "Lowest rating allowed Clark Phillips 30.0"]);
   // A game that isn't charted yet is a gap.
   expect((await screen.findAllByRole("img", { name: /^Week/ })).map((p) => p.getAttribute("aria-label"))).toEqual(["Week 1: 40.0 yards, 1 target"]);
 });

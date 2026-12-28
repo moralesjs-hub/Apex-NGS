@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Maximize2, X, Zap } from "lucide-react";
 import { Link } from "react-router";
 import { Message } from "../ui/Message";
@@ -29,9 +29,14 @@ export function BlitzProvider({ off, page, children }: Props) {
   /** Whether the frame is there. It loads on first use and then stays, hidden while the popup is closed. */
   const [wanted, setWanted] = useState(false);
   const [place, setPlace] = useState(loadPlace);
+  /** Waits here until Blitz is there to take it. */
+  const [question, setQuestion] = useState<string | null>(null);
+  const ask = useCallback((text: string) => { setQuestion(text); setOpen(true); }, []);
+  const sent = useCallback(() => setQuestion(null), []);
 
   // The full page is the chat, and a game has none.
   if (open && (off || full)) setOpen(false);
+  if (off && question !== null) setQuestion(null);
   if (wanted ? off : !off && (open || full)) setWanted(!wanted);
 
   // Until December 2026 Blitz was part of this site and kept its chats here. Nothing can show or delete them any more.
@@ -44,15 +49,15 @@ export function BlitzProvider({ off, page, children }: Props) {
   }, []);
 
   return (
-    <BlitzContext value={{ off, open, setOpen, place, setPlace }}>
+    <BlitzContext value={{ off, open, setOpen, ask, place, setPlace }}>
       {children}
-      {wanted && <Frame full={full} />}
+      {wanted && <Frame full={full} question={question} onSent={sent} />}
     </BlitzContext>
   );
 }
 
 /** The Blitz site: beside the page on a computer, a sheet over it on a phone, or the whole page at /blitz. It is one element for all, because a frame that moves in the page starts over. */
-function Frame({ full }: { full: boolean }) {
+function Frame({ full, question, onSent }: { full: boolean; question: string | null; onSent: () => void }) {
   const { open, setOpen, place } = useBlitz();
   const phone = useSyncExternalStore(watchPhone, () => window.matchMedia?.(PHONE).matches ?? false);
   const keyboard = useKeyboard();
@@ -74,6 +79,12 @@ function Frame({ full }: { full: boolean }) {
   useEffect(() => {
     if (state === "ready" && shown) frame.current?.focus();
   }, [state, shown, full]);
+
+  useEffect(() => {
+    if (state !== "ready" || question === null) return;
+    frame.current?.contentWindow?.postMessage({ type: "blitz:ask", text: question }, ORIGIN);
+    onSent();
+  }, [state, question, onSent]);
 
   useEffect(() => {
     if (state !== "loading") return;
@@ -115,7 +126,7 @@ function Frame({ full }: { full: boolean }) {
         </div>
       )}
       <div className={css.site}>
-        {state === "loading" && <Message title="Opening Blitz" busy />}
+        {state === "loading" && <Message title="Opening Blitz" busy>Your sports chat. Ask it about any player, team or fantasy pick.</Message>}
         {state === "late" && (
           <Message title="Blitz didn't load" onRetry={() => { setState("loading"); setAttempt(attempt + 1); }}>
             Try again, or <a href={BLITZ_URL} target="_blank" rel="noopener noreferrer">open Blitz in a new tab</a>.

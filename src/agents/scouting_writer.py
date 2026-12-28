@@ -170,7 +170,7 @@ class ScoutingAgent:
 {TEMPLATE_NOTE} this site's own rules, not by AI)*
 
 {QB_HEADING}
-- **Tracking Profile:** Time to throw: {ttt:.2f}s | Tight-window throws: {agg:.1f}% | CPOE: {cpoe:+.1f} | Passer rating: {rating:.1f}
+- **Tracking Profile:** Time to throw: {ttt:.2f}s | Tight-window throws: {agg:.1f}% | Completions over expected: {cpoe:+.1f} | Passer rating: {rating:.1f}
 - **Timing:** He throws {ttt:.2f} seconds after the snap on average. That is how long a pass rush has to reach him.
 - **Accuracy:** {completion_finding(cpoe)}
 

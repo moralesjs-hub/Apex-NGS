@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { Trend } from "../api";
 import { MEASURES, signed } from "../measures";
 import { useSeason } from "../state";
@@ -126,5 +126,16 @@ export function Weekly<W, T>({ title, query, toPoint, measure, row, volume }: We
         </>
       )}
     </section>
+  );
+}
+
+/** The long report, for whoever wants to read on. It loads once it is opened. */
+export function ReportFold({ children }: { children: ReactNode }) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <details onToggle={(e) => { if (e.currentTarget.open) setOpened(true); }}>
+      <summary>Scouting report</summary>
+      {opened && children}
+    </details>
   );
 }

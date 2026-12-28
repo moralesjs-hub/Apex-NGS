@@ -1,8 +1,10 @@
 import { CircleAlert } from "lucide-react";
 import type { Ref } from "react";
-import { formatPoints, formatResults, localTime, useWeather, zone, type Pick, type PickPlayer } from "../fantasy";
+import { formatPoints, formatResults, localTime, useFantasyStatus, useWeather, zone, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
 import { Kickoff } from "./Weather";
+import { Line } from "../ui/TwoDots";
+import dots from "../ui/TwoDots.module.css";
 import css from "./StartSit.module.css";
 
 /** Yellow is player one and blue is player two, as chosen. Players three and four share a neutral mark. */
@@ -56,14 +58,18 @@ interface Props {
   pick: Pick;
   slots: string[];
   seasons: number[] | undefined;
+  onWeek: (week: number) => void;
 }
 
-export function StartSitPick({ ref, pick, slots, seasons }: Props) {
+export function StartSitPick({ ref, pick, slots, seasons, onWeek }: Props) {
   const runnerUp = pick.players.find((p) => p.player_id === pick.runner_up);
   // The notice can already say this about a player, and once is enough.
   const said = pick.notice?.toLowerCase() ?? "";
   const warnings = pick.players.filter((p) => statusNote(p) && !said.includes(`${p.player_name} ${statusNote(p)}`.toLowerCase()));
-  const sure = verdict(pick);
+  // Late in a week everyone may have played, and then the question is about the next one.
+  const next = useFantasyStatus().data?.weeks.find((w) => w.upcoming && w.week > pick.week)?.week;
+  const over = !pick.pick && pick.players.some((p) => p.status === "started") && next !== undefined;
+  const sure = over ? null : verdict(pick);
   const misses = pick.chance === null ? null : Math.round((100 - pick.chance) / 10);
   const weather = useWeather(pick.week, pick.upcoming);
   const result = pick.upcoming ? null : outcome(pick);
@@ -72,6 +78,7 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
       <div ref={ref} className={css.said} aria-live="polite">
         <h2 id="pick-headline" className={css.headline} data-long={pick.headline.length > 40 || undefined}>{pick.headline}</h2>
         {sure && <p className={css.verdict}>{sure}</p>}
+        {over && <button type="button" className="button primary" onClick={() => onWeek(next)}>Try week {next}</button>}
         {misses !== null && (
           <p className={`muted ${css.fine}`}>
             Tested one player against one other on {seasons?.length ? `the ${span(seasons)}` : "past games"}.{" "}
@@ -92,6 +99,7 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
         </ul>
       )}
       <StartSitChains pick={pick} slots={slots} />
+      <Chances pick={pick} slots={slots} />
       <Points title="Why" items={pick.reasons} />
       <div className={css.sides}>
         <Points title={runnerUp ? `The case for ${runnerUp.player_name}` : "The other side"} items={pick.other_side} />
@@ -100,6 +108,30 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
       <PlayerTable pick={pick} slots={slots} weather={weather} />
       {pick.upcoming && <p className={`muted ${css.fine}`}>Injury news isn't live. Check who is inactive before kickoff.</p>}
     </section>
+  );
+}
+
+/** The box score against the chances behind it. It says what was, not what comes next. */
+function Chances({ pick, slots }: { pick: Pick; slots: string[] }) {
+  const shown = pick.players.flatMap((p) => (p.recent ? [{ ...p, recent: p.recent }] : []));
+  if (shown.length === 0) return null;
+  const most = Math.max(1, ...shown.flatMap((p) => [p.recent.points, p.recent.expected]));
+  const at = (points: number) => Math.max(0, points / most);
+  return (
+    <div className={css.points}>
+      <h3>What the points miss</h3>
+      {shown.map(({ player_id: id, player_name, recent: { games, points, expected } }) => {
+        const gap = points - expected;
+        const says = Math.abs(gap) < 2 ? "Scored about what the chances were worth" : gap > 0 ? "Scored more than the chances were worth" : "Scored less than the chances were worth";
+        return (
+          <div key={id} className={css.form}>
+            <p><strong>{player_name}</strong> <span className="muted">{says}</span></p>
+            <div className={dots.line} data-tone={toneOf(id, slots)}><Line known={at(points)} missed={at(expected)} /></div>
+            <p className={css.fine}>{formatPoints(points)} points a game over the last {games} games. Chances worth {formatPoints(expected)}.</p>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -116,7 +148,7 @@ function Points({ title, items }: { title: string; items: string[] }) {
 function PlayerTable({ pick, slots, weather }: { pick: Pick; slots: string[]; weather: ReturnType<typeof useWeather> }) {
   const scored = pick.players.some((p) => p.actual !== null);
   const kickoff = pick.players.find((p) => p.kickoff)?.kickoff;
-  const number = (value: number | null) => (value === null ? <span className="muted">None</span> : formatPoints(value));
+  const number = (value: number | null, none = "None") => (value === null ? <span className="muted">{none}</span> : formatPoints(value));
   return (
     <table className={css.players}>
       <caption>
@@ -152,7 +184,7 @@ function PlayerTable({ pick, slots, weather }: { pick: Pick; slots: string[]; we
             </th>
             <td>{number(p.points)}</td>
             <td>{number(p.season_average)}</td>
-            {scored && <td className={css.scored}>{number(p.actual)}</td>}
+            {scored && <td className={css.scored}>{number(p.actual, "Not in yet")}</td>}
           </tr>
         ))}
       </tbody>

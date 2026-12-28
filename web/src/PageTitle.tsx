@@ -1,7 +1,8 @@
 import { useEffect } from "react";
-import { usePosition, useQuarterbacks, useReceivers, type Player, type StatPosition } from "./api";
+import type { Player } from "./api";
 import { useFantasyPlayers } from "./fantasy";
-import { POSITIONS } from "./positions";
+import { useList } from "./lists";
+import { listKey, POSITIONS, type ListKey } from "./positions";
 import { useUrlState } from "./state";
 
 interface Props { path: string; label: string; season: number | null }
@@ -19,17 +20,12 @@ export function PageTitle({ path, label, season }: Props) {
   const round = get("round");
   if (path === "/simulator" && round !== null) return <Title text={`Caught or picked?${/^\d{1,2}$/.test(round) ? ` Round ${round}` : ""}`} />;
   if (season !== null) {
-    const quarterbacks = path === "/quarterbacks" || get("pos") === "qb";
-    const Stats = quarterbacks ? Quarterbacks : Receivers;
     const position = POSITIONS.find((p) => p.path === path);
     const [id] = position ? ids(position.urlKey) : [];
-    if (position && id) {
-      if (position.api) return <Specialists position={position.api} ids={[id]} season={season} label={label} say={([name]) => name!} />;
-      return <Stats ids={[id]} season={season} label={label} say={([name]) => name!} />;
-    }
+    if (position && id) return <Listed list={position.key} ids={[id]} season={season} label={label} say={([name]) => name!} />;
     if (path === "/compare") {
       const pair = [...new Set(ids("a", "b"))];
-      if (pair.length === 2) return <Stats ids={pair} season={season} label={label} say={([a, b]) => `${a} and ${b} compared`} />;
+      if (pair.length === 2) return <Listed list={listKey(get("pos"))} ids={pair} season={season} label={label} say={([a, b]) => `${a} and ${b} compared`} />;
     }
   }
   return <Title text={label} />;
@@ -39,10 +35,7 @@ interface NamedProps { ids: string[]; label: string; say: (names: string[]) => s
 
 /* Each asks for the list that its page needs anyway, so nothing extra is downloaded. */
 const Fantasy = (props: NamedProps) => <Named {...props} players={useFantasyPlayers().data} />;
-const Receivers = ({ season, ...props }: NamedProps & { season: number }) => <Named {...props} players={useReceivers(season).data} />;
-const Quarterbacks = ({ season, ...props }: NamedProps & { season: number }) => <Named {...props} players={useQuarterbacks(season).data} />;
-const Specialists = ({ season, position, ...props }: NamedProps & { season: number; position: StatPosition }) =>
-  <Named {...props} players={usePosition(position, season).data} />;
+const Listed = ({ list, season, ...props }: NamedProps & { list: ListKey; season: number }) => <Named {...props} players={useList<Player>(list, season).data} />;
 
 function Named({ ids, label, say, players }: NamedProps & { players: Player[] | undefined }) {
   const names = ids.flatMap((id) => players?.find((p) => p.player_id === id)?.player_name ?? []);
@@ -51,6 +44,6 @@ function Named({ ids, label, say, players }: NamedProps & { players: Player[] | 
 
 /** Without a text it is Home's, which is HOME in src/api/web.py. */
 function Title({ text }: { text?: string }) {
-  useEffect(() => { document.title = text ? `${text} | Apex-NGS` : "Apex-NGS: Next Gen Stats for everyday fans"; }, [text]);
+  useEffect(() => { document.title = text ? `${text} | Apex` : "Apex: See what the box score misses"; }, [text]);
   return null;
 }

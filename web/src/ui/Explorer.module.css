@@ -1,11 +1,11 @@
 .root { display: grid; gap: var(--gap); transition: opacity 0.2s; }
 .root[data-stale] { opacity: 0.6; }
 
-.leaders { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0 28px; margin: -8px 0; }
-.leaders button { all: unset; box-sizing: border-box; min-height: 40px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; cursor: pointer; }
-.leaders button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
-.leaders button:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; border-radius: 4px; }
-.leaders strong { font-weight: 620; }
+.misses { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px var(--gap); }
+.misses > div { display: grid; gap: 8px; align-content: start; }
+.misses h2 { color: var(--muted); font: 520 14px/1.4 var(--font); letter-spacing: 0; }
+.misses ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; }
+.misses [aria-pressed="true"] { background: var(--raised); border-color: var(--chalk); }
 
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .filters > input { flex: 0 1 260px; }
@@ -14,38 +14,28 @@
 .slider span { min-width: 136px; color: var(--muted); }
 .slider b { color: var(--chalk); font-weight: 600; }
 .slider input { width: 180px; height: 40px; margin: 0; cursor: pointer; }
-.count { display: flex; align-items: center; gap: 20px; color: var(--muted); margin-left: auto; }
-.toTable { display: none; }
-.table:focus { outline: none; }
-.table:focus-visible { outline: 2px solid var(--accent-bright); }
+.count { color: var(--muted); margin-left: auto; }
 
-.stage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: var(--gap); align-items: start; }
-.chart { display: grid; gap: 12px; }
+/* One player on the left, everyone on the right. A phone has them in that order. */
+.stage { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.all { display: grid; gap: var(--gap); }
+.chart, .table { display: grid; gap: 12px; }
 .notes { display: grid; gap: 4px; color: var(--muted); font-size: 13px; max-width: 90ch; }
 .player { display: grid; gap: 20px; }
-.team { color: var(--muted); font-weight: 400; font-size: 15px; }
+.team { margin-left: 4px; color: var(--muted); font-weight: 400; font-size: 15px; }
 .standing { color: var(--muted); font-size: 14px; margin-top: 2px; }
 
-@media (min-width: 901px) {
-  .chart { position: sticky; top: calc(var(--top) + 20px); }
-}
 @media (max-width: 1100px) {
-  .stage { grid-template-columns: minmax(0, 1fr) 340px; }
+  .stage { grid-template-columns: minmax(0, 350px) minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
-  /* The chart and the player are between the filters and the table here. */
-  .toTable { display: inline-flex; align-items: center; min-height: 44px; color: var(--chalk); text-underline-offset: 3px; }
   .stage { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  .leaders { display: grid; }
-  .leaders button, .slider, .slider input { min-height: 44px; }
-  /* The search and the team share the first row. */
+  .slider, .slider input { min-height: 44px; }
+  .slider input { flex: 1; width: auto; }
   .filters { gap: 8px 12px; }
   .filters > input { flex: 1 1 180px; }
-  .filters > select { order: -1; width: 116px; }
-  .filters > input { order: -1; }
-  .slider { flex: 1 1 100%; }
-  .slider input { flex: 1; width: auto; }
-  .count { margin-left: 0; }
+  .filters > select { width: 116px; }
+  .count { flex: 1 1 100%; margin-left: 0; font-size: 14px; }
 }

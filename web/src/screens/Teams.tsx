@@ -2,13 +2,15 @@ import { useMemo, useRef, useState } from "react";
 import { useTeams, type Player, type TeamSide, type TeamStats, type TeamWeek } from "../api";
 import { useSeason, useUrlState } from "../state";
 import { FULL_NAMES, NICKNAMES } from "../teams";
-import { ordinal } from "../ui/Explorer";
+import { AskBlitz } from "../blitz/AskBlitz";
+import { DEFENSE as ALLOWED, OFFENSE as SCORED, readAll } from "../perspective";
 import layout from "../ui/Explorer.module.css";
 import { Leaderboard, sortRows, type Sort } from "../ui/Leaderboard";
 import { Message } from "../ui/Message";
+import { ordinal } from "../ui/ordinal";
 import { Scatter, type Measure } from "../ui/Scatter";
-import { Stat } from "../ui/Stat";
 import { LAST_REGULAR_WEEK, TrendChart } from "../ui/TrendChart";
+import { TwoDots } from "../ui/TwoDots";
 import css from "./Teams.module.css";
 
 /** A team in the shape that the chart and table take: its code is the id, and its nickname the name. */
@@ -82,11 +84,9 @@ export function Teams() {
       <header>
         <h1>Teams</h1>
         <p className="lede">
-          Who is good on offense and on defense, judged on every pass and run.
+          The score shows who won. Every pass and run shows who is good.
           {data.length > 0 && week !== null && week < LAST_REGULAR_WEEK && ` Through week ${week}.`}
         </p>
-        {/* A phone has the chart and one team first, and the ranking far below. */}
-        {data.length > 0 && <a className={layout.toTable} href="#table">See the ranking</a>}
       </header>
       {query.isPending ? (
         <Message title="Loading teams" busy />
@@ -115,53 +115,55 @@ function Loaded({ teams, stale }: { teams: TeamStats[]; stale: boolean }) {
   const sortKey = asked === "player_name" || COLUMNS.some((c) => c.key === asked) ? asked! : OVERALL.key;
   const sort: Sort = { key: sortKey, dir: get("dir") === "asc" ? "asc" : "desc" };
 
-  const select = (id: string) => set({ team: id }, { push: id !== current.team });
-  function selectFromTable(id: string) {
-    // From far down the table, the panel that just changed is off screen. Back returns to the row.
+  function selectFromBelow(id: string) {
+    // From the chart on a phone, or far down the table, the panel that just changed is off screen. Back returns to the place.
     const top = panel.current?.getBoundingClientRect().top ?? 0;
     const far = top < 0 || top > window.innerHeight * 0.7;
     set({ team: id }, { push: far || id !== current.team });
     if (far) {
-      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      panel.current?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
+      panel.current?.scrollIntoView({ block: "start" });
     }
   }
 
   return (
     <div className={layout.root} data-stale={stale || undefined}>
       <div className={layout.stage}>
-        <section className={`panel ${layout.chart}`} aria-label="Chart">
-          <Scatter
-            rows={rows} all={rows} x={OFFENSE} y={DEFENSE} text={chartText} describe={chartNote} labelAll
-            xTitle="Offense: points added per play" yTitle="Defense: points taken away per play"
-            label="Teams by offense and defense: arrow keys move between teams, Enter selects"
-            selectedId={current.team} highlightId={highlightId} onHighlight={setHighlightId} onSelect={select}
-          />
-          <div className={layout.notes}>
-            <p>Top right is good at both, bottom left is struggling at both. Tap a team for more.</p>
-            <p>Points added per play: how much each pass or run changed the points a team could expect to score. For a defense it is the points taken away, so higher is better on both.</p>
-          </div>
-        </section>
-
         <section ref={panel} className={`panel ${layout.player}`} aria-label="Selected team">
           <TeamPanel team={current} all={rows} />
         </section>
-      </div>
 
-      <section id="table" tabIndex={-1} className={`panel ${layout.table}`} aria-label="All teams">
-        <Leaderboard
-          rows={sortRows(rows, COLUMNS, sort)} columns={COLUMNS} sort={sort}
-          onSort={(next: Sort) => set({ sort: next.key, dir: next.dir })}
-          caption="Teams, ranked" nameLabel="Team" teamColumn={false}
-          selectedId={current.team} highlightId={highlightId} onHighlight={setHighlightId} onSelect={selectFromTable}
-        />
-      </section>
+        <div className={layout.all}>
+          <section className={`panel ${layout.chart}`} aria-label="Chart">
+            <h2>All teams</h2>
+            <Scatter
+              rows={rows} all={rows} x={OFFENSE} y={DEFENSE} text={chartText} describe={chartNote} labelAll
+              xTitle="Offense: points added per play" yTitle="Defense: points taken away per play"
+              label="Teams by offense and defense: arrow keys move between teams, Enter selects"
+              selectedId={current.team} highlightId={highlightId} onHighlight={setHighlightId} onSelect={selectFromBelow}
+            />
+            <div className={layout.notes}>
+              <p>Top right is good at both, bottom left is struggling at both. Tap a team for more.</p>
+              <p>Every pass and run changes how many points a team can expect to score. This is the average change. A defense takes points away, so higher is better on both.</p>
+            </div>
+          </section>
+          <section id="table" className={`panel ${layout.table}`} aria-label="All teams">
+            <Leaderboard
+              rows={sortRows(rows, COLUMNS, sort)} columns={COLUMNS} sort={sort}
+              onSort={(next: Sort) => set({ sort: next.key, dir: next.dir })}
+              caption="Teams, ranked" nameLabel="Team" teamColumn={false}
+              selectedId={current.team} highlightId={highlightId} onHighlight={setHighlightId} onSelect={selectFromBelow}
+            />
+          </section>
+        </div>
+      </div>
     </div>
   );
 }
 
 function TeamPanel({ team, all }: { team: Row; all: Row[] }) {
   const { next, weeks } = team;
+  const scored = useMemo(() => readAll<Row>(SCORED, all), [all]);
+  const allowed = useMemo(() => readAll<Row>(ALLOWED, all), [all]);
   const points = (side: "offense" | "defense") => weeks.map((w) => ({ week: w.week, value: w[side], note: note(w) }));
   // One scale for both charts, so that they can be compared by eye.
   const both = weeks.flatMap((w) => [w.offense, w.defense]).filter((value) => value !== null);
@@ -174,10 +176,17 @@ function TeamPanel({ team, all }: { team: Row; all: Row[] }) {
         </p>
       </div>
 
-      <dl className="stats">
-        <Stat label="Scores a game" value={one(team.points)} />
-        <Stat label="Gives up a game" value={one(team.points_allowed)} />
-      </dl>
+      <div className={css.half}>
+        <h3 className={css.offense}>Offense</h3>
+        <TwoDots lens={SCORED} row={team} reading={scored.get(team)} />
+      </div>
+      <div className={css.half}>
+        <h3 className={css.defense}>Defense</h3>
+        <TwoDots lens={ALLOWED} row={team} reading={allowed.get(team)} tone="defense" />
+      </div>
+      <div className="row">
+        <AskBlitz question={`How good are the ${FULL_NAMES[team.team] ?? team.team} on offense and defense this season, and what does the box score miss about them?`}>Ask Blitz about this</AskBlitz>
+      </div>
       {next && (
         <p>
           <span className="muted">Next:</span> {next.home ? "vs" : "at"} the {nickname(next.opponent)}, {kickoff(next.kickoff)}

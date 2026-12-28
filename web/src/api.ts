@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { useSeason } from "./state";
 
 export interface Receiver {
@@ -10,6 +10,8 @@ export interface Receiver {
   season: number;
   targets: number;
   receptions: number;
+  yards: number;
+  tds: number;
   cushion: number;
   separation: number;
   catch_pct: number;
@@ -27,6 +29,7 @@ export interface Quarterback {
   now_team?: string | null;
   season: number;
   attempts: number;
+  completion_pct: number;
   time_to_throw: number;
   aggressiveness: number;
   cpoe: number;
@@ -42,16 +45,6 @@ export type Specialist<K extends string = string> = Player & { season: number } 
 export type SpecialistWeek<K extends string = string> = { week: number } & Record<K, number | null>;
 
 export type Player = Pick<Receiver, "player_id" | "player_name" | "team" | "now_team">;
-
-export interface Percentiles extends Player {
-  position: "WR/TE" | "QB";
-  /** Labels, in the same order as `keys`. */
-  categories: string[];
-  keys: string[];
-  /** 0 to 100, by key. */
-  percentiles: Record<string, number>;
-  raw: Record<string, number | string>;
-}
 
 export interface Scheme {
   scheme: string;
@@ -199,28 +192,32 @@ export function useStatsWeek(): number | null {
   return useSeasons().data?.last_week?.[season] ?? null;
 }
 
-export const useReceivers = (season: number) =>
-  useQuery({
+/** The three kinds of player lists, for useQuery. */
+export const receiversQuery = (season: number) =>
+  queryOptions({
     queryKey: ["receivers", season],
     queryFn: async () =>
       (await request<{ data: Receiver[] }>(`/api/analytics/receivers?min_targets=${WHOLE_COHORT}&season=${season}`)).data,
     placeholderData: keepPreviousData,
   });
 
-export const useQuarterbacks = (season: number) =>
-  useQuery({
+export const quarterbacksQuery = (season: number) =>
+  queryOptions({
     queryKey: ["qbs", season],
     queryFn: async () =>
       (await request<{ data: Quarterback[] }>(`/api/analytics/qbs?min_attempts=${WHOLE_COHORT}&season=${season}`)).data,
     placeholderData: keepPreviousData,
   });
 
-export const usePosition = <K extends string>(position: StatPosition, season: number) =>
-  useQuery({
+export const positionQuery = (position: StatPosition, season: number) =>
+  queryOptions({
     queryKey: ["position", position, season],
-    queryFn: async () => (await request<{ data: Specialist<K>[] }>(`/api/analytics/positions/${position}?season=${season}`)).data,
+    queryFn: async () => (await request<{ data: Specialist[] }>(`/api/analytics/positions/${position}?season=${season}`)).data,
     placeholderData: keepPreviousData,
   });
+
+export const useReceivers = (season: number) => useQuery(receiversQuery(season));
+export const useQuarterbacks = (season: number) => useQuery(quarterbacksQuery(season));
 
 /** Figures for one side of the ball. On both sides a higher `epa`, `pass` and `rush` is better; `yards` and `turnovers` are what happened. */
 export interface TeamSide { epa: number; pass: number; rush: number; yards: number; turnovers: number }
@@ -246,13 +243,6 @@ export const usePositionTrend = <K extends string, W extends string>(position: S
     queryKey: ["position-trend", position, playerId, season],
     queryFn: () =>
       request<Trend<SpecialistWeek<W>, Specialist<K>>>(`/api/analytics/positions/${position}/${encodeURIComponent(playerId)}?season=${season}`),
-  });
-
-export const usePercentiles = (playerId: string | undefined, season: number) =>
-  useQuery({
-    queryKey: ["percentiles", playerId, season],
-    queryFn: () => request<Percentiles>(`/api/analytics/player-percentiles/${encodeURIComponent(playerId!)}?season=${season}`),
-    enabled: !!playerId,
   });
 
 export const useMatchup = (playerId: string | undefined, season: number) =>

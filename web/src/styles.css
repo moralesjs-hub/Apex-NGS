@@ -101,6 +101,8 @@ tbody tr, tfoot tr { border-top: 1px solid var(--line); }
   color: var(--muted); text-decoration: none; font-weight: 520;
   box-shadow: inset 0 0 0 var(--accent); transition: color 0.15s, box-shadow 0.15s;
 }
+.why { position: fixed; z-index: 11; left: 50%; bottom: calc(var(--menu) + 16px); translate: -50% 0; padding: 10px 16px; border: 1px solid var(--edge); border-radius: var(--radius-small); background: var(--raised); white-space: nowrap; }
+.why:empty { display: none; }
 .topbar nav .off { opacity: 0.5; cursor: not-allowed; }
 .topbar nav a:hover { color: var(--chalk); }
 .topbar nav a.active { color: var(--chalk); box-shadow: inset 0 -2px 0 var(--accent); }

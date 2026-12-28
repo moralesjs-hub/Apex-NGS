@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { AskBlitz } from "./AskBlitz";
 import { BLITZ_URL, BlitzLauncher, BlitzProvider } from "./Blitz";
 
 beforeAll(() => {
@@ -19,6 +20,7 @@ afterEach(() => {
 const Site = ({ page }: { page: string }) => (
   <BlitzProvider off={page === "/simulator"} page={page}>
     {page !== "/blitz" && <BlitzLauncher />}
+    <AskBlitz question="What does the box score miss?">About this player</AskBlitz>
   </BlitzProvider>
 );
 function open(page = "/receivers") {
@@ -49,6 +51,23 @@ it("loads the Blitz site on first use, and keeps the same frame while the visito
   go("/teams");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(frame()).toBe(first);
+});
+
+it("hands over a question once Blitz is there to take it, and only once", async () => {
+  const { user, go } = open();
+  await user.click(screen.getByRole("button", { name: "About this player" }));
+  const send = vi.spyOn(frame()!.contentWindow!, "postMessage");
+  expect(send).not.toHaveBeenCalled();
+  await say("blitz:ready");
+  expect(send.mock.calls).toEqual([[{ type: "blitz:ask", text: "What does the box score miss?" }, BLITZ_URL]]);
+  await user.click(screen.getByRole("button", { name: "Close Blitz" }));
+  await user.click(launcher());
+  expect(send).toHaveBeenCalledTimes(1);
+  // The same question again is a new one.
+  await user.click(screen.getByRole("button", { name: "About this player" }));
+  expect(send).toHaveBeenCalledTimes(2);
+  go("/simulator");
+  expect(screen.queryByRole("button", { name: "About this player" })).toBeNull();
 });
 
 it("takes Blitz away when a game starts", async () => {
@@ -133,7 +152,7 @@ it("only takes the lower part of a phone for a keyboard while something is typed
 it("says when Blitz doesn't load, and tries again", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   open("/blitz");
-  expect(screen.getByRole("status").textContent).toBe("Opening Blitz");
+  expect(screen.getByRole("status").textContent).toContain("Opening Blitz");
   await act(async () => { vi.advanceTimersByTime(15_000); });
   expect(screen.getByRole("alert").textContent).toContain("Blitz didn't load");
   const first = frame();

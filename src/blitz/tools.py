@@ -21,6 +21,7 @@ from src.analytics.metrics import (
     find_position_stats,
 )
 from src.analytics.reports import find_reports, report_to_show
+from src.analytics.teams import find_team_stats
 from src.db.models import NGSRecipientMetric
 from src.db.session import SessionLocal
 from src.fantasy import lookups, picks
@@ -45,12 +46,15 @@ RECEIVING = {
     "catch_pct": "share of targets caught, in percent",
     "targets": "passes thrown his way",
     "receptions": "catches",
+    "yards": "receiving yards",
+    "tds": "touchdown catches",
 }
 PASSING = {
     "cpoe": "completion rate above or below what his throws should have earned, in percentage points (Next Gen Stats)",
     "time_to_throw": "seconds from the snap to the throw (Next Gen Stats)",
     "aggressiveness": "share of throws into tight coverage, a defender within a yard, in percent (Next Gen Stats)",
     "passer_rating": "the usual passer rating, at most 158.3",
+    "completion_pct": "share of passes completed, in percent",
     "attempts": "passes thrown",
 }
 RUSHING = {
@@ -76,6 +80,20 @@ LOWER_IS_BETTER = ("rush_efficiency", "missed_tackle_pct", *COVERS, "yards_allow
 # The site's own indexes, which mean nothing to a casual fan, and columns that aren't figures.
 LEFT_OUT = {"player_id", "player_name", "team", "season", "week", "position", "now_team",
             "route_separation_index", "cushion_delta", "pressure_risk_index"}
+
+# The box score's stat, and what it misses, as web/src/perspective.ts has them. The last ones say if less is better, and what makes a regular.
+TWO_DOTS = {
+    "QB": ("completion_pct", "cpoe", False), "RB": ("rush_yards", "over_expected_per_carry", False),
+    "WR": ("yards", "room_for_the_depth", False), "TE": ("yards", "room_for_the_depth", False),
+    "EDGE": ("sacks", "pressures", False), "DT": ("sacks", "pressures", False), "LB": ("tackles", "missed_tackle_pct", True),
+    "CB": ("def_interceptions", "yards_per_target_allowed", True), "S": ("def_interceptions", "yards_per_target_allowed", True),
+    "K": ("fg_pct", "fg_distance", False), "P": ("punt_average", "punt_net_average", False),
+}
+# Only players with this share of the most plays are ranked, as on the pages.
+ENOUGH = {"QB": ("attempts", 0.35), "WR": ("targets", 0.25), "TE": ("targets", 0.25), "CB": ("targets_allowed", 0.25),
+          "S": ("targets_allowed", 0.25), "K": ("fg_attempts", 0.4)}
+# Questions about one player or defense that the fantasy lookups already answer.
+FANTASY_DETAILS = ("recent_games", "role_trend", "opponent_allowed", "with_without_teammate")
 
 DECLARATIONS: List[dict] = [
     _declare(
@@ -111,6 +129,13 @@ DECLARATIONS: List[dict] = [
             "week": {"type": "integer", "description": "Week 1 to 18. Leave out for the current week."},
         }, ["players"],
     ),
+    _declare(
+        "get_team_figures",
+        "How good an NFL team's offense and defense are on every play this season, beside the points it scores and gives up.",
+        {"team": {"type": "string", "description": "Team name or code, such as Bears or CHI."}, "season": _SEASON},
+        ["team"],
+    ),
+    *(declared for declared in lookups.DECLARATIONS if declared["name"] in FANTASY_DETAILS),
 ]
 BY_NAME = {declaration["name"]: declaration for declaration in DECLARATIONS}
 
@@ -130,6 +155,36 @@ def _group(db, position: str, season: int) -> List[Dict[str, Any]]:
 def _figures(row: Dict[str, Any]) -> Dict[str, Any]:
     return {name: round(value, 2) if isinstance(value, float) else value
             for name, value in row.items() if name not in LEFT_OUT and value is not None}
+
+
+def _add_room(rows: List[Dict[str, Any]]) -> None:
+    """Adds the room each receiver gets above or below what others get on throws of the same depth."""
+    depth, room = (statistics.mean(row[name] for row in rows) for name in ("air_yards", "separation"))
+    spread = sum((row["air_yards"] - depth) ** 2 for row in rows)
+    slope = sum((row["air_yards"] - depth) * (row["separation"] - room) for row in rows) / spread if spread else 0
+    for row in rows:
+        row["room_for_the_depth"] = round(row["separation"] - room - slope * (row["air_yards"] - depth), 2)
+
+
+def _two_dots(position: str, player_id: str, rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Where he ranks on the stat everyone knows, and on what that stat misses. None with too few plays to judge."""
+    known, missed, less = TWO_DOTS[position]
+    if position in ("WR", "TE") and rows:
+        _add_room(rows)
+    if position in ENOUGH:
+        volume, share = ENOUGH[position]
+        most = max((row.get(volume) or 0 for row in rows), default=0)
+        rows = [row for row in rows if (row.get(volume) or 0) >= share * most]
+    rows = [row for row in rows if isinstance(row.get(known), (int, float)) and isinstance(row.get(missed), (int, float))]
+    mine = next((row for row in rows if row["player_id"] == player_id), None)
+    if mine is None or len(rows) < 3:
+        return None
+    better = sum(row[missed] < mine[missed] if less else row[missed] > mine[missed] for row in rows)
+    return {
+        "box_score": {"stat": known, "value": mine[known], "rank": 1 + sum(row[known] > mine[known] for row in rows)},
+        "what_it_misses": {"stat": missed, "value": mine[missed], "rank": 1 + better},
+        "players_ranked": len(rows), "rank_1_is": "the best on both",
+    }
 
 
 def _regulars(rows: List[Dict[str, Any]], weeks: int) -> List[Dict[str, Any]]:
@@ -167,7 +222,9 @@ def query_ngs_metrics(db, player: Optional[str] = None, position: Optional[str] 
         others = _regulars(groups[who.position], weeks)
         average = {name: round(statistics.mean(row[name] for row in others), 2) for name in figures
                    if others and all(isinstance(row.get(name), (int, float)) for row in others)}
-        return {**about, "player": who.player_name, "team": who.team, "position": who.position, "figures": figures,
+        dots = _two_dots(who.position, who.player_id, groups[who.position])
+        return {**about, "player": who.player_name, "team": who.team, "position": who.position,
+                **({"box_score_and_what_it_misses": dots} if dots else {}), "figures": figures,
                 "average_at_his_position": average, "meaning": MEANINGS[who.position]}
 
     if not position:
@@ -215,6 +272,41 @@ def get_fantasy_outlook(db, scoring: str, players: List[str], week: Optional[int
     return {"source": "This site's own projections", **_for_model(lookups.run(db, "compare_players", args, ctx))}
 
 
+def get_fantasy_detail(db, name: str, scoring: str, arguments: dict) -> dict:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        season, week = picks.current_week(db, now)
+    except picks.NotLoaded:
+        raise LookupFailed("Fantasy data hasn't been loaded on this site yet.") from None
+    ctx = lookups.Context(season=season, week=week, scoring=scoring, player_ids=(), now=now)
+    return {"source": "This site's fantasy figures", **_for_model(lookups.run(db, name, arguments, ctx))}
+
+
+def get_team_figures(db, team: str, season: Optional[int] = None) -> dict:
+    code = lookups._team(team)
+    season = season or next(iter(available_seasons(db)), None)
+    everyone = find_team_stats(db, season) if season else []
+    found = next((row for row in everyone if row["team"] == code), None)
+    if found is None:
+        raise LookupFailed(f"There are no team figures for {lookups.TEAMS[code]} in {season}.")
+
+    def side(name: str, points: str, less: bool) -> dict:
+        mine, others = found[name]["epa"], [row[name]["epa"] for row in everyone]
+        return {
+            "box_score": {"points_a_game": found[points],
+                          "rank": 1 + sum(row[points] < found[points] if less else row[points] > found[points] for row in everyone)},
+            "what_it_misses": {"points_per_60_plays_against_expected": round(60 * mine, 1), "rank": 1 + sum(other > mine for other in others)},
+        }
+
+    return {
+        "source": "This site's figures, regular season only", "season": season, "team": lookups.TEAMS[code],
+        "record": f"{found['wins']}-{found['losses']}" + (f"-{found['ties']}" if found["ties"] else ""),
+        "offense": side("offense", "points", False), "defense": side("defense", "points_allowed", True),
+        "teams_ranked": len(everyone),
+        "meaning": "Higher against expected is better on both sides: points added for the offense, points taken away for the defense. Rank 1 is the best.",
+    }
+
+
 def check(name: str, arguments: dict) -> dict:
     """The arguments as declared. Raises LookupFailed, whose text is safe for the model."""
     if name not in BY_NAME:
@@ -228,7 +320,9 @@ def run(name: str, arguments: dict, scoring: str) -> dict:
         with SessionLocal() as db:
             if name == "get_fantasy_outlook":
                 return get_fantasy_outlook(db, scoring, **arguments)
-            return {"query_ngs_metrics": query_ngs_metrics, "search_scouting_reports": search_scouting_reports}[name](db, **arguments)
+            if name in FANTASY_DETAILS:
+                return get_fantasy_detail(db, name, scoring, arguments)
+            return {"get_team_figures": get_team_figures, "query_ngs_metrics": query_ngs_metrics, "search_scouting_reports": search_scouting_reports}[name](db, **arguments)
     except LookupFailed:
         raise
     except Exception:

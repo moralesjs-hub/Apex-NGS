@@ -1,15 +1,15 @@
 import { X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { ApiError } from "../api";
 import {
-  askQuestion, readScoring, rememberScoring, useExamples, useFantasyPlayers, useFantasyStatus, usePick,
-  useQuestionsLeft, useTrackRecord,
-  type FantasyPlayer, type Pick,
+  readScoring, rememberScoring, useExamples, useFantasyPlayers, useFantasyStatus, usePick,
+  useTrackRecord,
+  type FantasyPlayer,
 } from "../fantasy";
 import { useUrlState } from "../state";
 import { Message } from "../ui/Message";
 import { PlayerPicker } from "../ui/PlayerPicker";
-import { StartSitAsk, type Exchange } from "./StartSitAsk";
+import { StartSitAsk } from "./StartSitAsk";
 import { StartSitPick } from "./StartSitPick";
 import { StartSitRecord } from "./StartSitRecord";
 import { askedFor, DataFooter, isStatus, NotLoaded, Settings, useListed, WeekNotice } from "./StartSitShared";
@@ -17,8 +17,6 @@ import css from "./StartSit.module.css";
 
 const MIN = 2;
 const MAX = 4;
-/** The API refuses longer earlier answers. */
-const HISTORY_LENGTH = 1500;
 const ORDINALS = ["one", "two", "three", "four"];
 
 /** Picker values in order, where "" is an empty picker. There are always two to four. */
@@ -45,7 +43,6 @@ export function StartSit() {
   const { get, set } = useUrlState();
   const status = useFantasyStatus();
   const players = useFantasyPlayers();
-  const questionsLeft = useQuestionsLeft();
 
   const slots = parseSlots(get("p"));
   const chosen = slots.filter(Boolean);
@@ -72,31 +69,6 @@ export function StartSit() {
       answer.current?.scrollIntoView?.({ block: "nearest" });
     }
   }, [fresh]);
-
-  // One thread for each set of players, week and scoring. An answer that arrives late still lands in its own.
-  const [threads, setThreads] = useState<Record<string, Exchange[]>>({});
-  const [limitMessage, setLimitMessage] = useState<string | null>(null);
-
-  async function ask(question: string, about: Pick, retried?: number) {
-    const key = threadKey(about);
-    const id = Date.now();
-    const answered = (threads[key] ?? []).flatMap((e) => (e.answer?.answer ? [{ question: e.question, answer: e.answer.answer.slice(0, HISTORY_LENGTH) }] : []));
-    const put = (exchange: Exchange) =>
-      setThreads((all) => ({ ...all, [key]: [...(all[key] ?? []).filter((e) => e.id !== id && e.id !== retried), exchange] }));
-    put({ id, question });
-    try {
-      const answer = await askQuestion({
-        question, player_ids: about.players.map((p) => p.player_id), week: about.week, scoring: about.scoring, history: answered.slice(-3),
-      });
-      put({ id, question, answer });
-      questionsLeft.set(answer.questions_left);
-    } catch (error) {
-      const failure = error instanceof ApiError ? error : new ApiError("The question didn't go through.", 0);
-      put({ id, question, error: failure });
-      if (failure.status === 429) setLimitMessage(failure.message);
-      questionsLeft.refresh();
-    }
-  }
 
   const queries = [status, players, pick, record];
   const retry = () => queries.filter((q) => q.isError).forEach((q) => void q.refetch());
@@ -125,17 +97,10 @@ export function StartSit() {
     const about = pick.data;
     result = (
       <div className={css.layout} aria-busy={pick.isPlaceholderData}>
-        <StartSitPick ref={answer} pick={about} slots={slots} seasons={seasons} />
+        <StartSitPick ref={answer} pick={about} slots={slots} seasons={seasons} onWeek={(next) => set({ week: next })} />
         {/* While another pick loads this is still about the last one, so it can't be used. */}
         <div className={css.beside} inert={pick.isPlaceholderData}>
-          <StartSitAsk
-            key={threadKey(about)}
-            pick={about}
-            thread={threads[threadKey(about)] ?? []}
-            questions={status.data?.questions}
-            limitMessage={limitMessage}
-            onAsk={(question, retried) => void ask(question, about, retried)}
-          />
+          <StartSitAsk pick={about} />
           {trackRecord}
         </div>
       </div>
@@ -160,7 +125,7 @@ export function StartSit() {
       <header className="head">
         <div>
           <h1>Who should I start?</h1>
-          {!ready && <p className="lede">Fantasy start or sit answers, your best lineup, and NFL player stats.</p>}
+          {!ready && <p className="lede">Last week's points say what happened. This looks at the chances behind them, and at who is next.</p>}
         </div>
         <Settings
           status={status.data}
@@ -195,8 +160,6 @@ export function StartSit() {
     </>
   );
 }
-
-const threadKey = (pick: Pick) => [...pick.players.map((p) => p.player_id).sort(), pick.season, pick.week, pick.scoring].join();
 
 interface PickersProps { players: FantasyPlayer[]; slots: string[]; onChange: (slots: string[]) => void }
 

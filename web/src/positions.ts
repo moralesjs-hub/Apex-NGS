@@ -1,7 +1,11 @@
 import type { StatPosition } from "./api";
 
+/** Every list of players, by a short name that addresses use too. */
+export type ListKey = "qb" | "wr" | "te" | StatPosition;
+
 export interface Position {
   path: string;
+  key: ListKey;
   label: string;
   /** What the position menu shows. */
   short: string;
@@ -16,28 +20,31 @@ export const POSITION_GROUPS: { label: string; positions: Position[] }[] = [
   {
     label: "Offense",
     positions: [
-      { path: "/quarterbacks", label: "Quarterbacks", short: "QB", urlKey: "qb" },
-      { path: "/running-backs", label: "Running backs", short: "RB", urlKey: "player", api: "rb" },
-      { path: "/receivers", label: "Wide receivers", short: "WR", urlKey: "wr" },
-      { path: "/tight-ends", label: "Tight ends", short: "TE", urlKey: "player" },
+      { path: "/quarterbacks", key: "qb", label: "Quarterbacks", short: "QB", urlKey: "qb" },
+      { path: "/running-backs", key: "rb", label: "Running backs", short: "RB", urlKey: "player", api: "rb" },
+      { path: "/receivers", key: "wr", label: "Wide receivers", short: "WR", urlKey: "wr" },
+      { path: "/tight-ends", key: "te", label: "Tight ends", short: "TE", urlKey: "player" },
     ],
   },
   {
     label: "Defense",
     positions: [
-      { path: "/edge-rushers", label: "Edge rushers", short: "Edge", urlKey: "player", api: "edge" },
-      { path: "/defensive-tackles", label: "Defensive tackles", short: "DT", urlKey: "player", api: "dt" },
-      { path: "/linebackers", label: "Linebackers", short: "LB", urlKey: "player", api: "lb" },
-      { path: "/cornerbacks", label: "Cornerbacks", short: "CB", urlKey: "player", api: "cb" },
-      { path: "/safeties", label: "Safeties", short: "S", urlKey: "player", api: "s" },
+      { path: "/edge-rushers", key: "edge", label: "Edge rushers", short: "Edge", urlKey: "player", api: "edge" },
+      { path: "/defensive-tackles", key: "dt", label: "Defensive tackles", short: "DT", urlKey: "player", api: "dt" },
+      { path: "/linebackers", key: "lb", label: "Linebackers", short: "LB", urlKey: "player", api: "lb" },
+      { path: "/cornerbacks", key: "cb", label: "Cornerbacks", short: "CB", urlKey: "player", api: "cb" },
+      { path: "/safeties", key: "s", label: "Safeties", short: "S", urlKey: "player", api: "s" },
     ],
   },
   {
     label: "Special teams",
     positions: [
-      { path: "/kickers", label: "Kickers", short: "K", urlKey: "player", api: "k" },
-      { path: "/punters", label: "Punters", short: "P", urlKey: "player", api: "p" },
+      { path: "/kickers", key: "k", label: "Kickers", short: "K", urlKey: "player", api: "k" },
+      { path: "/punters", key: "p", label: "Punters", short: "P", urlKey: "player", api: "p" },
     ],
   },
 ];
 export const POSITIONS = POSITION_GROUPS.flatMap((group) => group.positions);
+export const positionOf = (key: ListKey) => POSITIONS.find((p) => p.key === key)!;
+/** The position that an address asks for, or wide receivers, which it had to mean before there were others. */
+export const listKey = (asked: string | null): ListKey => POSITIONS.find((p) => p.key === asked)?.key ?? "wr";

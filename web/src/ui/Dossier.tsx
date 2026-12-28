@@ -49,15 +49,14 @@ function Report({ player, kind, season }: DossierProps) {
 
   return (
     <section className={css.dossier} aria-label={`Scouting report for ${player.player_name}`}>
-      <h3>Scouting report</h3>
-
       {saved.isPending ? (
         <Message title="Loading the saved report" busy />
       ) : saved.isError && !saved.data ? (
         <Message title={saved.error.message} onRetry={() => void saved.refetch()}>The saved report could not be loaded.</Message>
       ) : text ? (
         <>
-          <Prose text={text} level={4} lines={12} about="the scouting report" />
+          {/* The page has a title already. */}
+          <Prose text={text.replace(/^### Tactical Scouting Dossier:.*\n+/, "")} level={4} lines={12} about="the scouting report" />
           {!saved.data.indexed && !writing && <p className={css.note}>{notSearchable(status.data?.ai_configured, saved.data.can_rewrite)}</p>}
         </>
       ) : (

@@ -45,7 +45,8 @@ it("loads the saved report and does not write one by itself", async () => {
   saved.a = "### Tactical Scouting Dossier: Jakobi Meyers\n\nSaved text";
   show({ player: A, kind: "receiver", season: 2026 });
   expect(await screen.findByText("Saved text")).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 4 })).toBeTruthy();
+  // The page says what it is.
+  expect(screen.queryByText(/Tactical/)).toBeNull();
   expect(screen.getByRole("button", { name: "Write again" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Export PDF report" })).toBeTruthy();
   expect(posts()).toEqual([]);

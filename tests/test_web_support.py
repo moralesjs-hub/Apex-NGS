@@ -113,7 +113,7 @@ def test_api_runs_without_a_web_build(tmp_path):
 def site(tmp_path, session_factory, monkeypatch):
     """The built web app with two players in the database. Call it with an address to get the page."""
     (tmp_path / "assets").mkdir()
-    (tmp_path / "index.html").write_text("<head>\n    <title>Apex-NGS</title>\n  </head>")
+    (tmp_path / "index.html").write_text("<head>\n    <title>Apex</title>\n  </head>")
     (tmp_path / "share.png").write_bytes(b"png")
     for name in ("VERCEL", "VERCEL_ENV", "VERCEL_PROJECT_PRODUCTION_URL", "ALLOWED_ORIGINS"):
         monkeypatch.delenv(name, raising=False)
@@ -140,14 +140,14 @@ def title(page):
 
 def test_each_page_says_what_it_is(site):
     first, search = site("/"), site("/Search/")
-    assert title(first) == "Apex-NGS: Next Gen Stats for everyday fans" and title(search) == "Search | Apex-NGS"
-    assert "start or sit" in tag(first, "description")
+    assert title(first) == "Apex: See what the box score misses" and title(search) == "Search | Apex"
+    assert "what it leaves out" in tag(first, "description")
     assert tag(first, "og:description") == tag(first, "description") != tag(search, "description")
     assert tag(first, "og:image") == "http://localhost:8000/share.png"
     assert tag(first, "twitter:card") == "summary_large_image"
     for name in ("title", "description", "image", "image:alt"):
         assert tag(first, f"twitter:{name}") == tag(first, f"og:{name}")
-    assert title(site("/nothing")) == "Not found | Apex-NGS" and tag(site("/nothing"), "og:url") is None
+    assert title(site("/nothing")) == "Not found | Apex" and tag(site("/nothing"), "og:url") is None
 
 
 def test_the_simulator_names_both_of_its_parts(site):
@@ -174,7 +174,7 @@ def test_the_simulator_names_both_of_its_parts(site):
 ])
 def test_links_about_players_and_rounds_name_them(site, address, expected):
     page = site(address)
-    assert title(page) == tag(page, "og:title") == f"{expected} | Apex-NGS"
+    assert title(page) == tag(page, "og:title") == f"{expected} | Apex"
     assert "<b>" not in page.text
 
 
@@ -192,7 +192,7 @@ def test_an_address_cannot_add_markup(site, address):
 def test_a_shared_lineup_keeps_the_roster_out_of_the_preview(site):
     page = site("/lineup?roster=00-1,00-2")
     assert "00-1" not in page.text and "Gibbs" not in page.text
-    assert title(page) == "Lineup | Apex-NGS" and tag(page, "og:url") is None
+    assert title(page) == "Lineup | Apex" and tag(page, "og:url") is None
     assert tag(site("/lineup"), "og:url") == "http://localhost:8000/lineup"
 
 
@@ -213,14 +213,14 @@ def test_pages_load_without_names_when_the_database_is_down_or_slow(site, monkey
         raise OperationalError("select", {}, Exception("down"))
 
     monkeypatch.setattr(web, "SessionLocal", down)
-    assert title(site("/receivers?wr=00-1")) == "Wide receivers | Apex-NGS"
+    assert title(site("/receivers?wr=00-1")) == "Wide receivers | Apex"
 
     release = threading.Event()
     monkeypatch.setattr(web, "NAMES_TIMEOUT", 0.05)
     monkeypatch.setattr(web, "_read_names", lambda ids: release.wait(5))
     try:
         for _ in range(4):
-            assert title(site("/receivers?wr=00-1")) == "Wide receivers | Apex-NGS"
+            assert title(site("/receivers?wr=00-1")) == "Wide receivers | Apex"
     finally:
         release.set()
 

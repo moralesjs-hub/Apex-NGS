@@ -122,9 +122,20 @@ def test_the_higher_projection_is_picked_with_reasons_from_the_games(pair):
     assert pick["upcoming"] is True
     assert pick["players"][0] == {
         "player_id": "chase", "player_name": "Ja'Marr Chase", "position": "WR", "team": "CIN", "opponent": "BAL",
-        "home": True, "kickoff": "2026-10-11T17:00:00Z", "points": 18.0, "season_average": 19.0, "status": "ok",
+        "home": True, "kickoff": "2026-10-11T17:00:00Z", "points": 18.0, "season_average": 19.0, "recent": None, "status": "ok",
         "note": None, "actual": None,
     }
+
+
+def test_recent_points_stand_beside_what_the_chances_were_worth(league):
+    league.player("a", "Player Ann")
+    league.player("b", "Player Bob", weeks=(1,))
+    for game in league.db.query(FantasyWeek).filter_by(player_id="a"):
+        game.expected_base_points = 7.0
+    league.db.commit()
+    players = by_id(league.pick("a", "b"))
+    assert players["a"]["recent"] == {"games": 4, "points": 10.0, "expected": 7.0}
+    assert players["b"]["recent"] is None
 
 
 @pytest.mark.parametrize("gap, label, chance", [(0.9, "Toss-up", 52), (1.0, "Lean", 60), (4.0, "Good", 70), (6.0, "Strong", 80)])

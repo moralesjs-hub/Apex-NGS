@@ -1,0 +1,22 @@
+.root, .line[data-tone] { --mark: var(--offense-bright); }
+.root { display: grid; gap: 14px; }
+.root[data-tone="defense"], .line[data-tone="defense"] { --mark: var(--defense-bright); }
+.root[data-tone="neutral"], .line[data-tone="neutral"] { --mark: var(--accent-bright); }
+.verdict { font: 600 20px/1.25 var(--display); letter-spacing: -0.01em; text-wrap: balance; }
+
+/* The room at the sides keeps the dots at both ends whole. */
+.line { padding: 0 9px; }
+.svg { display: block; width: 100%; overflow: visible; }
+.line p { display: flex; justify-content: space-between; margin: 2px -9px 0; color: var(--muted); font-size: 13px; }
+.rail { stroke: var(--line); stroke-width: 4; stroke-linecap: round; }
+.join { stroke: var(--mark); stroke-width: 4; opacity: 0.55; }
+.known { fill: var(--turf); stroke: var(--chalk); stroke-width: 2.5; }
+.missed { fill: var(--mark); stroke: var(--panel); stroke-width: 2; }
+
+.facts { display: grid; }
+.facts > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.facts dt { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+.facts i { flex: none; width: 10px; height: 10px; border: 2px solid var(--chalk); border-radius: 50%; }
+.facts i[data-dot="missed"] { border-color: var(--mark); background: var(--mark); }
+.facts dd { font-weight: 560; text-wrap: pretty; }
+.facts .rank { color: var(--muted); font-weight: 400; }
