@@ -5,10 +5,11 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import type { Receiver } from "../api";
 import { Receivers } from "../screens/Receivers";
 import { SeasonContext } from "../state";
-import { ordinal, search as find } from "./Explorer";
+import { search as find } from "./Explorer";
+import { ordinal } from "./ordinal";
 
 const player = (id: string, name: string, team: string, targets: number, separation: number, rsi: number): Receiver => ({
-  player_id: id, player_name: name, team, season: 2025, targets, receptions: 30, cushion: 5 + separation / 10,
+  player_id: id, player_name: name, team, season: 2025, targets, receptions: 30, yards: targets * 8, tds: 3, cushion: 5 + separation / 10,
   separation, catch_pct: 60, air_yards: 9, route_separation_index: rsi, cushion_delta: 0,
 });
 const DATA = [
@@ -62,6 +63,7 @@ const panel = () => within(screen.getByRole("region", { name: "Selected player" 
 const names = () => screen.getAllByRole("rowheader").map((th) => th.textContent);
 // The team menu has options too.
 const chart = () => within(screen.getByRole("listbox"));
+const row = (name: string) => within(screen.getByRole("table")).getByRole("button", { name });
 const dots = () => chart().getAllByRole("option");
 
 test("search ignores punctuation, needs every word, and knows team codes", () => {
@@ -87,22 +89,31 @@ test("ordinals", () => {
   expect([1, 2, 3, 4, 11, 12, 13, 21, 111].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "111th"]);
 });
 
-test("starts on the RSI leader, and an unknown id falls back to that player with a reason", async () => {
+test("starts on the most used player the box score is wrong about, and an unknown id falls back to that player with a reason", async () => {
   await open("/?wr=nobody&sort=nonsense");
-  expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Puka Nacua");
+  expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Ja'Marr Chase");
+  expect(panel().getByText("Gets less open than the yards suggest")).toBeTruthy();
   expect(panel().getByText(/has no 2025 figures/)).toBeTruthy();
-  expect(names()[0]).toBe("Puka Nacua");
+  expect(names()[0]).toBe("Ja'Marr Chase");
+});
+
+test("names those the box score misses both ways, and each leads to the player", async () => {
+  await open();
+  const list = (name: string) => within(screen.getByRole("heading", { name }).parentElement!).getAllByRole("button").map((b) => b.textContent);
+  expect(list("Gets open more than the yards show")).toEqual(["Amon-Ra St. Brown"]);
+  expect(list("Gets less open than the yards suggest")).toEqual(["Ja'Marr Chase", "Tee Higgins"]);
+  await userEvent.click(within(screen.getByRole("region", { name: "What the box score misses" })).getByRole("button", { name: "Amon-Ra St. Brown" }));
+  expect(search).toBe("?wr=4");
+  expect(panel().getByText("Gets open more than the yards show")).toBeTruthy();
 });
 
 test("search filters chart and table at once, shows its best player, and keeps a picked player with a reason", async () => {
   await open();
   await userEvent.type(screen.getByRole("searchbox"), "cin");
   expect(dots()).toHaveLength(2);
-  expect(names()).toEqual(["Tee Higgins", "Ja'Marr Chase"]);
+  expect(names()).toEqual(["Ja'Marr Chase", "Tee Higgins"]);
   expect(screen.getByText("Showing 2 of 4 wide receivers")).toBeTruthy();
-  expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Tee Higgins");
-  // The average is of the two players left: (5.25 + 5.23) / 2.
-  expect(screen.getByText("Average 5.24")).toBeTruthy();
+  expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Ja'Marr Chase");
   await waitFor(() => expect(search).toBe("?q=cin"));
   cleanup();
   await open("/?q=cin&wr=3");
@@ -114,7 +125,7 @@ test("the slider spans the loaded volumes and writes `min`", async () => {
   const slider = screen.getByRole("slider");
   expect([slider.getAttribute("min"), slider.getAttribute("max")]).toEqual(["45", "150"]);
   fireEvent.change(slider, { target: { value: "100" } });
-  expect(names()).toEqual(["Puka Nacua", "Ja'Marr Chase"]);
+  expect(names()).toEqual(["Ja'Marr Chase", "Puka Nacua"]);
   await waitFor(() => expect(search).toBe("?min=100"));
 });
 
@@ -127,40 +138,29 @@ test("filters that match nobody say so and can be cleared", async () => {
   await waitFor(() => expect(search).toBe(""));
 });
 
-test("clicking a dot, a row or a leader selects that player", async () => {
+test("clicking a dot or a row selects that player", async () => {
   await open();
   await userEvent.click(chart().getByRole("option", { name: /Tee Higgins/ }));
   expect(search).toBe("?wr=2");
   expect(chart().getByRole("option", { selected: true }).getAttribute("data-id")).toBe("2");
-  await userEvent.click(screen.getByRole("button", { name: "Ja'Marr Chase" }));
+  await userEvent.click(row("Ja'Marr Chase"));
   expect(search).toBe("?wr=1");
-  await userEvent.click(screen.getByRole("button", { name: /Most separation/ }));
-  expect(search).toBe("?wr=4");
 });
 
 test("shows the only match, and the visitor's own player again when the search goes", async () => {
   await open("/?wr=2&q=nacua");
   expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Puka Nacua");
-  expect(panel().getByText("The only one of 4 wide receivers that matches the filters.")).toBeTruthy();
+  expect(screen.getByText("Showing 1 of 4 wide receivers")).toBeTruthy();
   await userEvent.clear(screen.getByRole("searchbox"));
   expect(panel().getByRole("heading", { level: 2 }).textContent).toContain("Tee Higgins");
   await waitFor(() => expect(search).toBe("?wr=2"));
-});
-
-test("the highlights go away during a search and name the filters otherwise", async () => {
-  await open("/?team=CIN");
-  expect(screen.getByRole("button", { name: "Highest RSI for CIN Tee Higgins 1.00" })).toBeTruthy();
-  fireEvent.change(screen.getByRole("slider"), { target: { value: "100" } });
-  expect(screen.getByRole("button", { name: "Highest RSI for CIN with at least 100 targets Ja'Marr Chase 0.90" })).toBeTruthy();
-  await userEvent.type(screen.getByRole("searchbox"), "c");
-  expect(screen.queryByRole("button", { name: /Highest RSI/ })).toBeNull();
 });
 
 test("Back undoes a pick and keeps a search typed just before it, and nothing else adds a step", async () => {
   await open("/?wr=1");
   await userEvent.click(within(screen.getByRole("columnheader", { name: "Targets" })).getByRole("button"));
   await userEvent.type(screen.getByRole("searchbox"), "cin");
-  await userEvent.click(screen.getByRole("button", { name: "Tee Higgins" }));
+  await userEvent.click(row("Tee Higgins"));
   expect(search).toBe("?wr=2&sort=targets&dir=desc&q=cin");
   await act(async () => navigate(-1));
   expect(search).toBe("?wr=1&sort=targets&dir=desc&q=cin");
@@ -171,13 +171,13 @@ test("Back undoes a pick and keeps a search typed just before it, and nothing el
 
 test("the chart is one tab stop, with arrow keys between dots", async () => {
   await open();
-  expect(dots().filter((d) => d.tabIndex === 0).map((d) => d.dataset.id)).toEqual(["3"]);
+  expect(dots().filter((d) => d.tabIndex === 0).map((d) => d.dataset.id)).toEqual(["1"]);
   chart().getByRole("option", { name: /Puka/ }).focus();
   await userEvent.keyboard("{ArrowRight}");
-  expect(document.activeElement?.getAttribute("data-id")).toBe("4");
+  expect(document.activeElement?.getAttribute("data-id")).toBe("1");
   expect(dots().filter((d) => d.tabIndex === 0)).toHaveLength(1);
   await userEvent.keyboard("{Enter}");
-  expect(search).toBe("?wr=4");
+  expect(search).toBe("?wr=1");
 });
 
 test("columns sort both ways and say so", async () => {
@@ -190,19 +190,6 @@ test("columns sort both ways and say so", async () => {
   expect(targets.getAttribute("aria-sort")).toBe("ascending");
   expect(names()[0]).toBe("Amon-Ra St. Brown");
   expect(search).toBe("?sort=targets&dir=asc");
-});
-
-test("the standing goes by the sorted column and its direction, and by RSI when that is a name or team", async () => {
-  await open("/?wr=1");
-  const standing = (text: string) => expect(panel().getByText(text)).toBeTruthy();
-  const sortBy = (name: string) => userEvent.click(within(screen.getByRole("columnheader", { name })).getByRole("button"));
-  standing("3rd of 4 shown by route separation index.");
-  await sortBy("Targets");
-  standing("1st of 4 shown by targets.");
-  await sortBy("Targets");
-  standing("4th of 4 shown by targets, lowest first.");
-  await sortBy("Team");
-  standing("3rd of 4 shown by route separation index.");
 });
 
 test("a traded player shows both teams, and search and the team filter find him by either", async () => {
@@ -229,28 +216,12 @@ test("the count says through which week, except once the season is over", async 
   expect(screen.getByText("4 wide receivers")).toBeTruthy();
 });
 
-test("a link by the count leads to the table, and only Back puts the focus on the link again", async () => {
-  await open("/?team=CIN");
-  const link = screen.getByRole("link", { name: "See all 2" });
-  const table = document.querySelector<HTMLElement>(link.getAttribute("href")!)!;
-  expect(within(table).getByRole("table")).toBeTruthy();
-  // The browser follows such a link itself, which this router doesn't see.
-  await act(async () => navigate("/?team=CIN#table"));
-  await userEvent.click(within(table).getByRole("button", { name: "Ja'Marr Chase" }));
-  expect(search).toBe("?team=CIN&wr=1");
-  expect(table.contains(document.activeElement)).toBe(true);
-  await act(async () => navigate(-1));
-  expect(table.contains(document.activeElement)).toBe(true);
-  await act(async () => navigate(-1));
-  expect(document.activeElement).toBe(link);
-});
-
 test("a figure's label says what it means, one at a time", async () => {
   await open();
-  await userEvent.click(panel().getByRole("button", { name: "RSI" }));
-  expect(panel().getByText(/separation won for the cushion given/).textContent).toMatch(/^Route separation index: separation won/);
+  await userEvent.click(panel().getByRole("button", { name: "Separation" }));
+  expect(panel().getByRole("status").textContent).toMatch(/^Separation: /);
   await userEvent.click(panel().getByRole("button", { name: "Cushion" }));
-  expect(panel().queryByText(/separation won/)).toBeNull();
+  expect(panel().getByRole("status").textContent).toMatch(/^Cushion: /);
   expect(panel().getByRole("button", { name: "Cushion" }).getAttribute("aria-expanded")).toBe("true");
   await userEvent.click(panel().getByRole("button", { name: "Cushion" }));
   expect(panel().queryByText(/gives up at the snap/)).toBeNull();
@@ -265,8 +236,7 @@ test("earlier seasons sit beside this one with the change and the teams, and a s
   const cells = (name: string) => within(within(table).getByRole("rowheader", { name }).closest("tr")!).getAllByRole("cell").map((td) => td.textContent);
   expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["2025LA", "2024SEA", "Since 2024"]);
   expect(cells("Separation")).toEqual(["3.50", "3.91", "\u22120.41"]);
-  expect(cells("RSI")).toEqual(["1.30", "1.30", "0.00"]);
-  expect(cells("Targets")).toEqual(["120", "90", ""]);
+  expect(cells("Yards")).toEqual(["960", "960", ""]);
   cleanup();
   // The season on screen counts, not the newest.
   seasons = [{ ...now, season: 2026 }, now, { ...now, season: 2024 }];
@@ -301,6 +271,7 @@ test("a season without players says so", async () => {
 test("keeps what is loaded when loading it again in the background fails", async () => {
   await open();
   await panel().findByText(/No single week/);
+  await userEvent.click(panel().getByText("Scouting report by Blitz"));
   await panel().findByText(/No report has been written/);
   vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
   await act(async () => {

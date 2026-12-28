@@ -6,3 +6,5 @@
 .ranks .offense, .offense { color: var(--offense-bright); }
 .ranks .defense, .defense { color: var(--defense-bright); }
 .week { display: grid; gap: 6px; }
+.half { display: grid; gap: 4px; }
+.half + .half { padding-top: 16px; border-top: 1px solid var(--line); }

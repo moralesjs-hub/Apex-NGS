@@ -36,8 +36,8 @@ const Terms = screen(async () => (await import("./blitz/Legal")).Terms);
 const Teams = screen(async () => (await import("./screens/Teams")).Teams);
 const TightEnds = screen(async () => (await import("./screens/Receivers")).TightEnds);
 
-/** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. On `game` screens Blitz is off, so nobody can ask it for the answers. */
-interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean; game?: boolean }
+/** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. On `game` screens Blitz is off, so nobody can ask it for the answers. `aside` screens are left out of the menu, because other pages lead to them. */
+interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean; game?: boolean; aside?: boolean }
 /** The keys start each page afresh. Without them, one position would open with the list of the one before it. */
 const HAND_MADE: Record<string, ReactNode> = {
   "/quarterbacks": <Quarterbacks />,
@@ -57,8 +57,8 @@ const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
       ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
       { path: "/teams", label: "Teams", element: <Teams /> },
       { path: "/compare", label: "Compare", element: <Compare /> },
-      { path: "/coverage", label: "Coverage", element: <Coverage /> },
-      { path: "/search", label: "Search", element: <Search /> },
+      { path: "/coverage", label: "Coverage", element: <Coverage />, aside: true },
+      { path: "/search", label: "Search", element: <Search />, aside: true },
     ],
   },
   {
@@ -110,7 +110,7 @@ function Site() {
   const [last, setLast] = useState<Record<string, string>>({});
   const tab = current?.position ? PLAYERS : section?.label;
   // The section reopens on this screen, and Players on this position.
-  if (section && tab && (last[section.label] !== path || last[tab] !== path)) setLast({ ...last, [section.label]: path, [tab]: path });
+  if (section && tab && !current?.aside && (last[section.label] !== path || last[tab] !== path)) setLast({ ...last, [section.label]: path, [tab]: path });
 
   // On a very narrow screen the second row scrolls sideways, so bring the current screen's tab into view.
   useEffect(() => {
@@ -156,7 +156,7 @@ function Site() {
     <BlitzProvider off={game} page={path}>
       <PageTitle path={path} label={current?.label ?? "Not found"} season={season} />
       <header className="topbar">
-        <ScreenLink path={HOME} className="brand" aria-label="Apex-NGS home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex-NGS</ScreenLink>
+        <ScreenLink path={HOME} className="brand" aria-label="Apex home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex</ScreenLink>
         <nav aria-label="Sections">
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? s.screens[0]!.path;
@@ -174,7 +174,7 @@ function Site() {
       {section && section.screens.length > 1 && (
         <nav className="subnav" aria-label="Screens" ref={nav}>
           {section.screens.some((s) => s.position) && <ScreenLink path={players} extra={own[players]}>{PLAYERS}</ScreenLink>}
-          {section.screens.filter((s) => !s.position).map((s) => (
+          {section.screens.filter((s) => !s.position && !s.aside).map((s) => (
             <ScreenLink key={s.path} path={s.path} extra={own[s.path]}>{s.label}</ScreenLink>
           ))}
         </nav>

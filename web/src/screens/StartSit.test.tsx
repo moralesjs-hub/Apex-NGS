@@ -2,12 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from "react-router";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { finishToday } from "../goLong/testing";
-import type { Answer, FantasyStatus, Pick, PickPlayer, Question, TrackRecord } from "../fantasy";
+import type { FantasyStatus, Pick, PickPlayer, TrackRecord } from "../fantasy";
 import { choose, parseSlots } from "./StartSit";
-import { suggestQuestions } from "./StartSitAsk";
+import { inFull, suggestQuestions } from "./StartSitAsk";
 import { outcome, verdict } from "./StartSitPick";
 import { firstGrade } from "./StartSitRecord";
 
@@ -20,16 +20,12 @@ const roster = [
 ];
 const player = (id: string, over: Partial<PickPlayer> = {}): PickPlayer => ({
   ...roster.find((p) => p.player_id === id)!,
-  opponent: "BAL", home: false, kickoff: "2026-12-27T18:00:00Z", points: 10, season_average: 9, status: "ok", note: null, actual: null, ...over,
+  opponent: "BAL", home: false, kickoff: "2026-12-27T18:00:00Z", points: 10, season_average: 9, recent: null, status: "ok", note: null, actual: null, ...over,
 });
 const makePick = (over: Partial<Pick> = {}): Pick => ({
   season: 2026, week: 16, scoring: "ppr", upcoming: true, pick: "c", runner_up: "j", label: "Lean", chance: 60.3,
   headline: "Start Ja'Marr Chase", notice: null, reasons: ["More targets."], other_side: ["Better matchup."], would_change: ["An injury."],
   players: [player("c", { points: 18.4 }), player("j", { points: 16.1 })], ...over,
-});
-const answer = (over: Partial<Answer> = {}): Answer => ({
-  kind: "answer", answer: "He scored 20 points.", message: null, questions_left: 6,
-  sources: [{ title: "Last 5 games", columns: ["Week", "Points"], rows: [[15, 20]], note: null }], ...over,
 });
 const record: TrackRecord = {
   scoring: "ppr", graded: 0, formula_right: 0, average_right: 0, waiting: 0, picks: [],
@@ -41,7 +37,6 @@ const record: TrackRecord = {
 
 let status: FantasyStatus;
 let pick: (body: { player_ids: string[]; week: number | null; scoring: string }) => Response;
-let ask: (body: Question) => Response | Promise<Response>;
 let seasons: () => Response;
 const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   const body = init.body ? JSON.parse(String(init.body)) : undefined;
@@ -49,20 +44,23 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url === "/api/fantasy/players") return json({ players: roster, examples: [["j", "k"], ["c", "gone"]] });
   if (url.startsWith("/api/fantasy/track-record")) return json(record);
   if (url === "/api/fantasy/pick") return pick(body);
-  if (url === "/api/fantasy/ask") return ask(body);
   if (url === "/api/system/status") return json({ seasons: [2025], indexed_dossiers: {}, ai_configured: false, ai_model: "a" });
   return seasons();
 });
 const sent = (path: string) =>
   fetchMock.mock.calls.filter(([url]) => url === `/api/fantasy/${path}`).map(([, init]) => JSON.parse(String(init?.body)));
 
+beforeAll(() => {
+  // jsdom has no way to open a dialog.
+  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 beforeEach(() => {
   status = {
-    loaded: true, season: 2026, week: 16, updated_at: "2026-12-26T02:00:00Z", questions: { enabled: true, left: 7, limit: 10 },
+    loaded: true, season: 2026, week: 16, updated_at: "2026-12-26T02:00:00Z",
     weeks: [{ week: 5, upcoming: false }, { week: 16, upcoming: true }],
   };
   pick = (body) => json(makePick({ week: body.week ?? 16, scoring: body.scoring as Pick["scoring"] }));
-  ask = () => json(answer());
   seasons = () => json({ seasons: [2025, 2026], default: 2026 });
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -218,96 +216,6 @@ it("shows what the API said about an unknown player, and retries only what can r
   await headline();
 });
 
-it("asks with the last three answers as history, and shows answers as text with their sources", async () => {
-  ask = (body) => (body.question === "b?" ? json(answer({ kind: "cannot", answer: null, message: "Not in the data." }))
-    : json(answer({ answer: `<b>${body.question}</b>`, questions_left: 3 })));
-  const user = open("?p=c,j");
-  await headline();
-  for (const q of ["a?", "b?", "c?", "d?", "e?"]) {
-    await user.type(screen.getByLabelText("Your question"), `${q}{Enter}`);
-    await screen.findByText(q === "b?" ? "Not in the data." : `<b>${q}</b>`);
-  }
-  const last = sent("ask").at(-1);
-  expect(last).toMatchObject({ question: "e?", player_ids: ["c", "j"], week: 16, scoring: "ppr" });
-  expect(last.history).toEqual(["a?", "c?", "d?"].map((q) => ({ question: q, answer: `<b>${q}</b>` })));
-  expect(screen.getByText("3 of 10 left today")).toBeTruthy();
-  const sources = screen.getAllByText("Where this comes from")[0]!.closest("details")!;
-  expect(sources.open).toBe(false);
-  expect(within(sources).getByRole("table", { hidden: true })).toBeTruthy();
-});
-
-it("keeps each group of players in its own thread", async () => {
-  const user = open("?p=c,j");
-  await headline();
-  await user.type(screen.getByLabelText("Your question"), "a?{Enter}");
-  await screen.findByText("He scored 20 points.");
-  pick = () => json(makePick({ headline: "Start someone", players: [player("c"), player("j"), player("k")] }));
-  await user.click(screen.getByRole("button", { name: "Add another player" }));
-  await user.type(await screen.findByRole("combobox", { name: "Player three" }), "kelce{Enter}");
-  await screen.findByRole("heading", { name: "Start someone" });
-  expect(screen.queryByText("He scored 20 points.")).toBeNull();
-  await user.type(screen.getByLabelText("Your question"), "b?{Enter}");
-  await waitFor(() => expect(sent("ask")).toHaveLength(2));
-  expect(sent("ask")[1].history).toEqual([]);
-});
-
-it("shows the numbers openly when the AI text was dropped", async () => {
-  ask = () => json(answer({ kind: "numbers", answer: null, message: "Here are the numbers." }));
-  const user = open("?p=c,j");
-  await headline();
-  await user.click(screen.getByRole("button", { name: /last 5 games/ }));
-  await screen.findByText("Here are the numbers.");
-  expect(screen.getByRole("region", { name: "Last 5 games" })).toBeTruthy();
-  expect(screen.queryByText("Where this comes from")).toBeNull();
-});
-
-it("never repeats a failed question by itself", async () => {
-  ask = () => json({ detail: "The AI isn't answering." }, 503);
-  const user = open("?p=c,j");
-  await headline();
-  await user.type(screen.getByLabelText("Your question"), "a?{Enter}");
-  await screen.findByText("The AI isn't answering.");
-  expect(sent("ask")).toHaveLength(1);
-  ask = () => json(answer());
-  await user.click(screen.getByRole("button", { name: "Ask again" }));
-  await screen.findByText("He scored 20 points.");
-  expect(sent("ask")).toHaveLength(2);
-});
-
-it("keeps a question the API was too busy for, and Ask again takes its place", async () => {
-  ask = () => json({ detail: "Too many questions at once. Try again in a moment." }, 503);
-  const user = open("?p=c,j");
-  await headline();
-  await user.type(screen.getByLabelText("Your question"), "Who has the better matchup?{Enter}");
-  await screen.findByText("Too many questions at once. Try again in a moment.");
-  expect(screen.getByRole("heading", { name: "Who has the better matchup?" })).toBeTruthy();
-  ask = () => json(answer());
-  await user.click(screen.getByRole("button", { name: "Ask again" }));
-  await screen.findByText("He scored 20 points.");
-  expect(sent("ask").map((q) => q.question)).toEqual(["Who has the better matchup?", "Who has the better matchup?"]);
-  expect(screen.getAllByRole("heading", { name: "Who has the better matchup?" })).toHaveLength(1);
-  expect(screen.queryByText(/Too many questions/)).toBeNull();
-});
-
-it("closes the question box when the limit is reached, and picks still work", async () => {
-  ask = () => json({ detail: "You've asked all your questions for today." }, 429);
-  const user = open("?p=c,j");
-  await headline();
-  await user.type(screen.getByLabelText("Your question"), "a?{Enter}");
-  expect(await screen.findByText("You've asked all your questions for today.")).toBeTruthy();
-  expect(screen.queryByLabelText("Your question")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
-  await headline();
-});
-
-it("hides the question box when the site has no key", async () => {
-  status = { ...status, questions: { enabled: false, left: 0, limit: 10 } };
-  open("?p=c,j");
-  await headline();
-  expect(await screen.findByText("AI questions aren't set up on this site. Picks still work.")).toBeTruthy();
-  expect(screen.queryByLabelText("Your question")).toBeNull();
-});
-
 it("reads slots from any URL, and trades places instead of repeating a player", () => {
   expect(parseSlots(null)).toEqual(["", ""]);
   expect(parseSlots("a,a,b,c,d")).toEqual(["a", "", "b", "c"]);
@@ -377,13 +285,6 @@ it("leaves out label rates that were never measured", async () => {
   record.accuracy.labels.Strong = 80;
 });
 
-it("says next to the question box where questions go and what is kept", async () => {
-  open("?p=c,j");
-  await headline();
-  const privacy = document.getElementById(screen.getByLabelText("Your question").getAttribute("aria-describedby")!)!;
-  expect(privacy.textContent).toMatch(/AI model through Vercel AI Gateway.*can't answer.*90 days/);
-});
-
 it("brings back the players, week and scoring after a visit to another screen, without giving them to it", async () => {
   const user = open("?p=c,j&week=5&scoring=half&season=2025");
   await headline();
@@ -394,6 +295,26 @@ it("brings back the players, week and scoring after a visit to another screen, w
   await user.click(screen.getByRole("link", { name: "Fantasy Helper" }));
   await headline();
   expect(Object.fromEntries(url)).toEqual({ season: "2025", p: "c,j", week: "5", scoring: "half" });
+});
+
+it("hands a question about the pick to Blitz, with the players, week and scoring it is about", async () => {
+  const user = open("?p=c,j&scoring=half");
+  await headline();
+  await user.type(screen.getByLabelText("Your question"), "Who has the better matchup?{Enter}");
+  expect(screen.getByRole("dialog", { name: "Blitz" })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("Your question").value).toBe("");
+  expect(sent("ask")).toEqual([]);
+  expect(inFull("Who has the better matchup?", makePick({ scoring: "half" }))).toBe("Who has the better matchup? (Start or sit: Ja'Marr Chase or Justin Jefferson, week 16, Half PPR)");
+});
+
+it("puts the points beside what the chances were worth, and says nothing about a player with too few games", async () => {
+  pick = () => json(makePick({ players: [player("c", { recent: { games: 4, points: 21.3, expected: 17 } }), player("j", { recent: null })] }));
+  open("?p=c,j");
+  await headline();
+  const box = within(screen.getByRole("heading", { name: "What the points miss" }).parentElement!);
+  expect(box.getByText("Scored more than the chances were worth")).toBeTruthy();
+  expect(box.getByText("21.3 points a game over the last 4 games. Chances worth 17.0.")).toBeTruthy();
+  expect(box.queryByText("Justin Jefferson")).toBeNull();
 });
 
 it("suggests three questions even when only one player can play", () => {

@@ -1,10 +1,12 @@
 """The lookups in this site's own data that the Blitz site asks for."""
+from datetime import datetime
+
 import pytest
 from fastapi.testclient import TestClient
 
 from src.api import blitz, limits, main
 from src.blitz import tools
-from src.db.models import AiUsage, FantasyPlayer, PlayerStat, ScoutingDossier
+from src.db.models import AiUsage, FantasyGame, FantasyPlayer, PlayerStat, ScoutingDossier, TeamGame
 from src.fantasy.lookups import LookupFailed
 from tests.conftest import passer, receiver
 
@@ -30,6 +32,33 @@ def test_a_players_figures_come_with_the_average_of_his_position(look_up):
     assert (found["player"], found["position"], found["season"]) == ("Ja'Marr Chase", "WR", 2025)
     assert found["figures"]["separation"] == 3.0 == found["average_at_his_position"]["separation"]
     assert look_up("query_ngs_metrics", player="Ja'Marr Chase", season=2024)["figures"]["separation"] == 1.0
+
+
+def test_a_player_gets_his_place_in_the_box_score_and_in_what_it_misses(look_up, db):
+    db.add_all([PlayerStat(player_id=f"c{n}", player_name=f"Corner {n}", position="cb", team="NYJ", season=2025, week=0,
+                           stats={"def_interceptions": n, "yards_per_target_allowed": 5.0 + n}) for n in range(3)])
+    db.commit()
+    dots = look_up("query_ngs_metrics", player="Corner 2")["box_score_and_what_it_misses"]
+    assert dots["box_score"] == {"stat": "def_interceptions", "value": 2, "rank": 1}
+    assert dots["what_it_misses"] == {"stat": "yards_per_target_allowed", "value": 7.0, "rank": 3}
+    assert dots["players_ranked"] == 3
+    assert "box_score_and_what_it_misses" not in look_up("query_ngs_metrics", player="Josh Allen")  # nobody to rank him against
+
+
+def test_a_team_gets_its_place_on_both_sides(look_up, db):
+    for team, opponent, epa in (("CHI", "DET", 6.0), ("DET", "CHI", -3.0)):
+        db.add(TeamGame(season=2025, game_id="g", team=team, week=1, opponent=opponent, plays=60, epa=epa, pass_plays=30, pass_epa=epa,
+                        rush_plays=30, rush_epa=0.0, yards=300, turnovers=1))
+    db.add(FantasyGame(game_id="g", season=2025, week=1, kickoff=datetime(2025, 9, 7, 17), home_team="CHI", away_team="DET", home_score=20, away_score=24))
+    db.commit()
+    bears = look_up("get_team_figures", team="Bears", season=2025)
+    assert bears["offense"] == {"box_score": {"points_a_game": 20.0, "rank": 2},
+                                "what_it_misses": {"points_per_60_plays_against_expected": 6.0, "rank": 1}}
+    assert bears["defense"] == {"box_score": {"points_a_game": 24.0, "rank": 2},
+                                "what_it_misses": {"points_per_60_plays_against_expected": 3.0, "rank": 1}}
+    with pytest.raises(LookupFailed) as error:
+        look_up("get_team_figures", team="Jets", season=2025)
+    assert "New York Jets" in str(error.value)
 
 
 def test_leaders_leave_out_who_hardly_played(look_up):

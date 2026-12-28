@@ -30,7 +30,7 @@ in the page. Styles turn it into the popup, the phone's sheet or the full page.
 |---|---|---|
 | Blitz | `{type: "blitz:ready"}` | It is there. Without this for 15 seconds, the visitor is told and can try again |
 | Blitz | `{type: "blitz:close"}` | Escape was pressed with nothing open in Blitz |
-| Apex | `{type: "blitz:ask", text}` | A question to send. Blitz still takes it, but nothing here sends one since Home lost its question field |
+| Apex | `{type: "blitz:ask", text}` | A question to send, once Blitz is ready. The Ask Blitz buttons on the stats pages and the question field on Start/Sit send it |
 
 - Browsers keep what a framed site saves apart from what it saves on its own address. So chats made here don't show on the Blitz
   site, or the other way round. Safari deletes them when it is closed. One parent domain for both sites would end that.

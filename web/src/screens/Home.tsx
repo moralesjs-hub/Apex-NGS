@@ -1,108 +1,129 @@
 import { ArrowRight } from "lucide-react";
-import { useQuarterbacks, useReceivers, useSeasons, useTeams } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSeasons, type Specialist } from "../api";
+import { listFor, questionFor, savedPick, savePick } from "../daily";
 import { savedAnswers, QUESTIONS, streak, today, total } from "../goLong/goLong";
-import { FULL_NAMES } from "../teams";
+import { useList } from "../lists";
+import { LENSES, readAll } from "../perspective";
+import { positionOf } from "../positions";
+import { teamText } from "../teams";
 import { Message } from "../ui/Message";
 import { ScreenLink } from "../ui/ScreenLink";
+import { Line, TwoDots } from "../ui/TwoDots";
 import css from "./Home.module.css";
-
-const PAGES = [
-  ["/quarterbacks", "Players"],
-  ["/teams", "Teams"],
-  ["/compare", "Compare"],
-  ["/start-sit", "Start/Sit"],
-  ["/lineup", "Lineup"],
-] as const;
 
 const ARROW = <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />;
 
-/** Where the site opens once the day's Go Long is done. */
+/** Where the site opens once the day's Go Long is done: one question that the box score gets wrong as often as not. */
 export function Home() {
   return (
     <>
       <header>
         <h1>See what the box score misses</h1>
       </header>
-      <div className={css.columns}>
-        <section aria-labelledby="leaders"><Leaders /></section>
-        <div className={`panel ${css.side}`}>
-          <Today />
-          <ScreenLink path="/simulator" className={css.play}><strong>Simulator</strong>{ARROW}</ScreenLink>
-        </div>
-      </div>
-      <nav aria-labelledby="explore">
-        <h2 id="explore">Explore</h2>
-        <ul className={css.pages}>
-          {PAGES.map(([path, label]) => <li key={path}><ScreenLink path={path}><strong>{label}</strong></ScreenLink></li>)}
-        </ul>
+      <Today />
+      <nav className={css.play} aria-label="Play">
+        <GoLongLink />
+        <ScreenLink path="/simulator"><strong>Simulator</strong>{ARROW}</ScreenLink>
       </nav>
     </>
   );
 }
 
-const most = <T,>(rows: T[] | undefined, value: (row: T) => number) =>
-  rows?.reduce<T | undefined>((best, row) => (best === undefined || value(row) > value(best) ? row : best), undefined);
-
-function Leaders() {
+function Today() {
   const seasons = useSeasons();
   const season = seasons.data?.default ?? null;
-  const week = season === null ? undefined : seasons.data?.last_week?.[season];
-  return (
-    <>
-      <h2 id="leaders">{season === null ? "Leaders" : `${season} leaders`}{week ? <span className={css.week}>Week {week}</span> : null}</h2>
-      {season !== null ? <Rows season={season} /> : seasons.isPending ? <Message title="Loading the leaders" busy /> : (
-        <Message title="The leaders didn't load" onRetry={() => void seasons.refetch()} />
-      )}
-    </>
-  );
-}
-
-/** Three figures, from the lists that their own pages use. Those pages explain them. */
-function Rows({ season }: { season: number }) {
-  const lists = [useReceivers(season), useQuarterbacks(season), useTeams(season)] as const;
-  const [receivers, quarterbacks, teams] = lists;
-  const open = most(receivers.data?.filter((r) => r.position !== "TE"), (r) => r.separation);
-  const accurate = most(quarterbacks.data, (q) => q.cpoe);
-  const offense = most(teams.data?.data, (t) => t.offense.epa);
-  if (!open && !accurate && !offense) {
-    if (lists.some((list) => list.isPending)) return <Message title="Loading the leaders" busy />;
-    return <Message title="The leaders didn't load" onRetry={() => lists.forEach((list) => void list.refetch())} />;
+  const [day] = useState(() => today());
+  /** 0 is the day's question. Every one after it is extra. */
+  const [extra, setExtra] = useState(0);
+  if (season === null) {
+    return seasons.isPending ? <Message title="Loading the question" busy /> : <Message title="The question didn't load" onRetry={() => void seasons.refetch()} />;
   }
-  return (
-    <ul className={css.leaders}>
-      {open && (
-        <Leader path="/receivers" extra={{ wr: open.player_id }} topic="Most open receiver" name={open.player_name} figure={open.separation.toFixed(1)} unit="yards of space" />
-      )}
-      {accurate && (
-        <Leader path="/quarterbacks" extra={{ qb: accurate.player_id }} topic="Most accurate quarterback" name={accurate.player_name} figure={`+${accurate.cpoe.toFixed(1)}%`} unit="above expected" />
-      )}
-      {offense && (
-        <Leader path="/teams" extra={{ team: offense.team }} topic="Best offense" name={FULL_NAMES[offense.team] ?? offense.team} figure={offense.points.toFixed(1)} unit="points a game" />
-      )}
-    </ul>
-  );
+  return <Asked key={extra} season={season} day={day} extra={extra} onNext={() => setExtra(extra + 1)} />;
 }
 
-interface LeaderProps { path: string; extra: Record<string, string>; topic: string; name: string; figure: string; unit: string }
+interface AskedProps { season: number; day: number; extra: number; onNext: () => void }
 
-const Leader = ({ path, extra, topic, name, figure, unit }: LeaderProps) => (
-  <li>
-    <ScreenLink path={path} extra={extra}>
-      <span className={css.topic}>{topic}</span>
-      <strong className={css.name}>{name}</strong>
-      <span className={css.figure}><b>{figure}</b> {unit}</span>
-    </ScreenLink>
-  </li>
-);
+function Asked({ season, day, extra, onNext }: AskedProps) {
+  const turn = day + extra;
+  const key = listFor(turn);
+  const lens = LENSES[key];
+  const query = useList<Specialist>(key, season);
+  const rows = query.data;
+  const [saved] = useState(() => (extra === 0 ? savedPick(day) : null));
+  const [pick, setPick] = useState<string | null>(saved?.pick ?? null);
+  const answer = useRef<HTMLParagraphElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    if (answered.current) answer.current?.focus({ preventScroll: true });
+  }, [pick]);
+
+  const readings = useMemo(() => readAll(lens, rows ?? []), [lens, rows]);
+  const question = useMemo(() => {
+    if (!rows) return null;
+    // The figures move during the day, but a question that was answered stays the same.
+    const before = saved?.pair.map((id) => rows.find((r) => r.player_id === id));
+    const [a, b] = before ?? [];
+    const [first, second] = [a && readings.get(a), b && readings.get(b)];
+    if (a && b && first && second) return { pair: [a, b] as const, right: first.missed.at > second.missed.at ? a : b };
+    return questionFor(lens, rows, turn);
+  }, [rows, readings, lens, saved, turn]);
+
+  if (!rows) {
+    return query.isPending ? <Message title="Loading the question" busy /> : <Message title="The question didn't load" onRetry={() => void query.refetch()} />;
+  }
+  if (!question) return <Message title="No question yet">There are too few games to judge by.</Message>;
+  const { pair, right } = question;
+  const { path, urlKey } = positionOf(key);
+  const choose = (id: string) => {
+    answered.current = true;
+    setPick(id);
+    if (extra === 0) savePick({ day, pair: [pair[0].player_id, pair[1].player_id], pick: id });
+  };
+
+  return (
+    <section className={css.question} aria-labelledby="question">
+      <h2 id="question">{lens.question}</h2>
+      {pick === null ? (
+        <div className={css.two}>
+          {pair.map((p) => (
+            <button key={p.player_id} type="button" className={css.choice} onClick={() => choose(p.player_id)}>
+              <span><strong>{p.player_name}</strong> <span className="muted">{teamText(p)}</span></span>
+              <span className={css.line}><Line known={readings.get(p)!.known.at} /></span>
+              <span className={css.known}><i aria-hidden="true" />{lens.known.say(p)}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          <p ref={answer} tabIndex={-1} className={css.result}>
+            <strong>{pick === right.player_id ? "Right." : "Not quite."}</strong> It's {right.player_name}.
+          </p>
+          <div className={css.two}>
+            {pair.map((p) => (
+              <div key={p.player_id} className={`panel ${css.shown}`} data-right={p === right || undefined}>
+                <h3>
+                  <ScreenLink path={path} extra={{ [urlKey]: p.player_id }}>{p.player_name}{ARROW}</ScreenLink>
+                </h3>
+                <TwoDots lens={lens} row={p} reading={readings.get(p)} tone={key === "cb" || key === "edge" ? "defense" : "offense"} reveal={answered.current} />
+              </div>
+            ))}
+          </div>
+          <button type="button" className={`button primary ${css.next}`} onClick={onNext}>Another one</button>
+        </>
+      )}
+    </section>
+  );
+}
 
 /** The day's Go Long. It can be unfinished here when it didn't load, or when the day changed. */
-function Today() {
+function GoLongLink() {
   const day = today();
   const answers = savedAnswers(day);
   const days = streak(day);
   const done = answers.length >= QUESTIONS;
   return (
-    <ScreenLink path="/go-long" className={css.play}>
+    <ScreenLink path="/go-long">
       <span>
         <strong>{done ? `Go Long: ${total(answers).toLocaleString("en-US")} yards` : "Play today's Go Long"}</strong>
         {done && days > 1 && <span className="muted">{days} days in a row</span>}

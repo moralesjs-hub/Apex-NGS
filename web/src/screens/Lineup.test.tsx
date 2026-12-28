@@ -21,7 +21,7 @@ const all = ([
 const FULL = "10001.10002.10003.10004.10005.10006.10007.10008";
 const player = (n: number, over: Partial<PickPlayer> = {}): PickPlayer => ({
   ...all.find((p) => p.player_id === id(n))!,
-  opponent: "DET", home: true, kickoff: "2026-12-27T18:00:00Z", points: 10, season_average: 9, status: "ok", note: null, actual: null, ...over,
+  opponent: "DET", home: true, kickoff: "2026-12-27T18:00:00Z", points: 10, season_average: 9, recent: null, status: "ok", note: null, actual: null, ...over,
 });
 const makeLineup = (over: Partial<Lineup> = {}): Lineup => ({
   season: 2026, week: 16, scoring: "ppr", upcoming: true, total: 40.5, notice: null,

@@ -19,32 +19,32 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
-NAME = "Apex-NGS"
-HOME = f"{NAME}: Next Gen Stats for everyday fans"
-ABOUT = "NFL Next Gen Stats for everyday fans, with Blitz to ask. Player and team stats, fantasy start or sit answers and a daily game."
+NAME = "Apex"
+HOME = f"{NAME}: See what the box score misses"
+ABOUT = "The NFL stat you know, beside what it leaves out. Players, teams, fantasy and a daily game, in plain words."
 # What web/index.html has, and what the title and tags of each page take the place of.
 PLAIN_TITLE = f"<title>{NAME}</title>"
 IMAGE = "share.png"
-IMAGE_SAYS = "Apex-NGS. NFL Next Gen Stats for everyday fans, with Blitz to ask."
+IMAGE_SAYS = "Apex. See what the box score misses. Two dots on a line, apart: what everyone sees, and what it misses."
 
 # Title and description of each page, by its address. The titles are also in web/src/App.tsx.
 PAGES = {
     "/": (None, ABOUT),
-    "/start-sit": ("Start/Sit", ABOUT),
+    "/start-sit": ("Start/Sit", "Who to start in fantasy: what the points say, and the chances behind them."),
     "/lineup": ("Lineup", "Enter your fantasy roster once and get your best lineup every week."),
-    "/teams": ("Teams", "How good every NFL team's offense and defense are, play by play."),
-    "/quarterbacks": ("Quarterbacks", "How fast every NFL quarterback throws, how risky his throws are, and how well they turn out."),
-    "/running-backs": ("Running backs", "The yards NFL running backs gain, and how many more than expected."),
-    "/receivers": ("Wide receivers", "How open every NFL wide receiver gets, and how deep his targets are."),
-    "/tight-ends": ("Tight ends", "How open every NFL tight end gets, and how deep his targets are."),
-    "/edge-rushers": ("Edge rushers", "Sacks, pressures and tackles of every NFL edge rusher."),
-    "/defensive-tackles": ("Defensive tackles", "Sacks, pressures and tackles of every NFL defensive tackle."),
-    "/linebackers": ("Linebackers", "Tackles, pressures and missed tackles of every NFL linebacker."),
-    "/cornerbacks": ("Cornerbacks", "What NFL cornerbacks allow when quarterbacks throw at them."),
-    "/safeties": ("Safeties", "Tackles of every NFL safety, and what he allows in coverage."),
-    "/kickers": ("Kickers", "How far NFL kickers try from, and how often they make it."),
-    "/punters": ("Punters", "How far NFL punters kick, and how much of it counts."),
-    "/compare": ("Compare", "Two NFL players side by side, ranked against everyone at the position."),
+    "/teams": ("Teams", "The points every NFL team scores and allows, beside how good it is on every play."),
+    "/quarterbacks": ("Quarterbacks", "Every NFL quarterback's completion rate, beside how hard his throws were."),
+    "/running-backs": ("Running backs", "Every NFL running back's yards, beside how many he gained on his own."),
+    "/receivers": ("Wide receivers", "Every NFL wide receiver's yards, beside how open he gets."),
+    "/tight-ends": ("Tight ends", "Every NFL tight end's yards, beside how open he gets."),
+    "/edge-rushers": ("Edge rushers", "Every NFL edge rusher's sacks, beside how often he bothers the quarterback."),
+    "/defensive-tackles": ("Defensive tackles", "Every NFL defensive tackle's sacks, beside how often he bothers the quarterback."),
+    "/linebackers": ("Linebackers", "Every NFL linebacker's tackles, beside the ones he misses."),
+    "/cornerbacks": ("Cornerbacks", "Every NFL cornerback's interceptions, beside the yards he allows."),
+    "/safeties": ("Safeties", "Every NFL safety's interceptions, beside the yards he allows."),
+    "/kickers": ("Kickers", "How often every NFL kicker makes it, beside how far he tries from."),
+    "/punters": ("Punters", "How far every NFL punter kicks, beside how much of it counts."),
+    "/compare": ("Compare", "Two NFL players side by side: what the box score says, and what it misses."),
     "/coverage": ("Coverage", "Which coverages suit an NFL receiver, and which slow him down."),
     "/simulator": ("Simulator", "Change a real NFL pass on a simulated 3D field and see the chance of a catch move. Or watch a pass stop at the throw and guess: caught or picked?"),
     "/search": ("Search", "Find NFL players by describing how they play."),

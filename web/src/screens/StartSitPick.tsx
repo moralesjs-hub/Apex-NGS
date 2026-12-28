@@ -3,6 +3,8 @@ import type { Ref } from "react";
 import { formatPoints, formatResults, localTime, useWeather, zone, type Pick, type PickPlayer } from "../fantasy";
 import { StartSitChains } from "./StartSitChains";
 import { Kickoff } from "./Weather";
+import { Line } from "../ui/TwoDots";
+import dots from "../ui/TwoDots.module.css";
 import css from "./StartSit.module.css";
 
 /** Yellow is player one and blue is player two, as chosen. Players three and four share a neutral mark. */
@@ -92,6 +94,7 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
         </ul>
       )}
       <StartSitChains pick={pick} slots={slots} />
+      <Chances pick={pick} slots={slots} />
       <Points title="Why" items={pick.reasons} />
       <div className={css.sides}>
         <Points title={runnerUp ? `The case for ${runnerUp.player_name}` : "The other side"} items={pick.other_side} />
@@ -100,6 +103,30 @@ export function StartSitPick({ ref, pick, slots, seasons }: Props) {
       <PlayerTable pick={pick} slots={slots} weather={weather} />
       {pick.upcoming && <p className={`muted ${css.fine}`}>Injury news isn't live. Check who is inactive before kickoff.</p>}
     </section>
+  );
+}
+
+/** The box score against the chances behind it. It says what was, not what comes next. */
+function Chances({ pick, slots }: { pick: Pick; slots: string[] }) {
+  const shown = pick.players.flatMap((p) => (p.recent ? [{ ...p, recent: p.recent }] : []));
+  if (shown.length === 0) return null;
+  const most = Math.max(1, ...shown.flatMap((p) => [p.recent.points, p.recent.expected]));
+  const at = (points: number) => Math.max(0, points / most);
+  return (
+    <div className={css.points}>
+      <h3>What the points miss</h3>
+      {shown.map(({ player_id: id, player_name, recent: { games, points, expected } }) => {
+        const gap = points - expected;
+        const says = Math.abs(gap) < 2 ? "Scored about what the chances were worth" : gap > 0 ? "Scored more than the chances were worth" : "Scored less than the chances were worth";
+        return (
+          <div key={id} className={css.form}>
+            <p><strong>{player_name}</strong> <span className="muted">{says}</span></p>
+            <div className={dots.line} data-tone={toneOf(id, slots)}><Line known={at(points)} missed={at(expected)} /></div>
+            <p className={css.fine}>{formatPoints(points)} points a game over the last {games} games. Chances worth {formatPoints(expected)}.</p>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

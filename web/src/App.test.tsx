@@ -28,7 +28,7 @@ beforeEach(() => {
     if (broken) return new Response("Internal Server Error", { status: 500 });
     if (url.endsWith("/seasons")) return Response.json({ seasons: [2026, 2025], default: 2026 });
     if (url.includes("/analytics/receivers"))
-      return Response.json({ data: PLAYERS.map((p) => ({ ...p, season: 2026, targets: 50, receptions: 30, cushion: 6, separation: 3, catch_pct: 60, air_yards: 9, route_separation_index: 1, cushion_delta: 0 })) });
+      return Response.json({ data: PLAYERS.map((p) => ({ ...p, season: 2026, targets: 50, receptions: 30, yards: 500, tds: 3, cushion: 6, separation: 3, catch_pct: 60, air_yards: 9, route_separation_index: 1, cushion_delta: 0 })) });
     if (url.endsWith("/fantasy/players")) return Response.json({ players: PLAYERS.map((p) => ({ ...p, position: "WR" })) });
     if (url.includes("/player-trend/")) return Response.json({ weeks: [] });
     return Response.json({ detail: "Not in this test" }, { status: 404 });
@@ -87,16 +87,16 @@ it("groups the screens into sections and reopens each where it was left", async 
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/quarterbacks");
   // The menu follows once the screen has downloaded.
-  await waitFor(() => expect(tabs()).toEqual(["Players", "Teams", "Compare", "Coverage", "Search"]));
-  await userEvent.click(menu("Coverage"));
-  await waitFor(() => expect(menu("Coverage").getAttribute("aria-current")).toBe("page"));
+  await waitFor(() => expect(tabs()).toEqual(["Players", "Teams", "Compare"]));
+  await userEvent.click(menu("Teams"));
+  await waitFor(() => expect(menu("Teams").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Fantasy Helper"));
   expect(address()).toBe("/start-sit?week=5");
   await userEvent.click(section("Play"));
   expect(address()).toBe("/go-long");
   expect(tabs()).toEqual(["Go Long", "Simulator"]);
   await userEvent.click(section("Stats"));
-  expect(address()).toBe("/coverage");
+  expect(address()).toBe("/teams");
 
   await userEvent.click(screen.getByRole("link", { name: "Data status" }));
   expect(address()).toBe("/status");
@@ -110,7 +110,7 @@ it("opens the simulator without the stats, and brings its play back from another
   open(`/simulator?season=2025&${play}`);
   expect(await screen.findByRole("heading", { name: "Play simulator: Change a play" })).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Reset" })).toBeTruthy();
-  await waitFor(() => expect(document.title).toBe("Simulator | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Simulator | Apex"));
   const section = (name: string) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name });
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/quarterbacks?season=2025");
@@ -122,7 +122,7 @@ it("opens the simulator without the stats, and brings its play back from another
 it("keeps Blitz out of a game whose address is written with percent codes, and survives a broken code", async () => {
   for (const [address, title] of [["/%73imulator", "Simulator"], ["/go%2Dlong/", "Go Long"]] as const) {
     open(address);
-    await waitFor(() => expect(document.title).toBe(`${title} | Apex-NGS`));
+    await waitFor(() => expect(document.title).toBe(`${title} | Apex`));
     expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Blitz" }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.queryByRole("button", { name: /Blitz/ })).toBeNull();
     cleanup();
@@ -133,9 +133,9 @@ it("keeps Blitz out of a game whose address is written with percent codes, and s
 
 it("names the round of the guessing game in the title", async () => {
   open("/simulator?round=7");
-  await waitFor(() => expect(document.title).toBe("Caught or picked? Round 7 | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Caught or picked? Round 7 | Apex"));
   await userEvent.click(await screen.findByRole("link", { name: "Change a play" }));
-  await waitFor(() => expect(document.title).toBe("Simulator | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Simulator | Apex"));
 });
 
 it("leaves the address of the play before alone when Back comes right after a change", async () => {
@@ -195,11 +195,8 @@ it("opens on Home, and sends older links to Receivers there, without another ste
   // Facebook adds this to every link.
   open("/?fbclid=abc");
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("See what the box score misses");
-  expect(document.title).toBe("Apex-NGS: Next Gen Stats for everyday fans");
+  expect(document.title).toBe("Apex: See what the box score misses");
   expect(screen.queryByRole("combobox", { name: "Season" })).toBeNull();
-  // What didn't load is left out, and a name leads to its page.
-  expect((await screen.findByRole("link", { name: /Most open receiver/ })).getAttribute("href")).toBe("/receivers?wr=1");
-  expect(screen.queryByText("Best offense")).toBeNull();
   expect(screen.getByRole("link", { name: "Simulator" }).getAttribute("href")).toBe("/simulator");
   cleanup();
 
@@ -207,25 +204,25 @@ it("opens on Home, and sends older links to Receivers there, without another ste
   expect(await screen.findByRole("heading", { name: "Wide receivers" })).toBeTruthy();
   expect(address()).toBe("/receivers?season=2025&wr=2&q=jeff");
   // With the season, the way back to Home would be such a link too.
-  expect(screen.getByRole("link", { name: "Apex-NGS home" }).getAttribute("href")).toBe("/");
+  expect(screen.getByRole("link", { name: "Apex home" }).getAttribute("href")).toBe("/");
   expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Home" }).getAttribute("href")).toBe("/");
   expect(window.history.length).toBe(steps);
 });
 
 it("names the players of the page in the browser's title", async () => {
   open("/start-sit?p=1,2");
-  await waitFor(() => expect(document.title).toBe("Ja'Marr Chase or Justin Jefferson | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Ja'Marr Chase or Justin Jefferson | Apex"));
   cleanup();
   open("/start-sit?p=1,nobody");
   await screen.findByRole("heading", { name: "Who should I start?" });
   await pause(50);
-  expect(document.title).toBe("Start/Sit | Apex-NGS");
+  expect(document.title).toBe("Start/Sit | Apex");
   cleanup();
   open("/receivers?wr=2");
-  await waitFor(() => expect(document.title).toBe("Justin Jefferson | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Justin Jefferson | Apex"));
   await userEvent.click(menu("Compare"));
-  await waitFor(() => expect(document.title).toBe("Compare | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Compare | Apex"));
   cleanup();
   open("/compare?a=2&b=1");
-  await waitFor(() => expect(document.title).toBe("Justin Jefferson and Ja'Marr Chase compared | Apex-NGS"));
+  await waitFor(() => expect(document.title).toBe("Justin Jefferson and Ja'Marr Chase compared | Apex"));
 });

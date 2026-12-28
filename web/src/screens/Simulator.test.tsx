@@ -677,6 +677,8 @@ it("says how a play ended", () => {
   expect(ended({ ...stolen, interceptor: 4, returned: true })).toBe("intercepted by Jevon Holland, returned for a touchdown");
 });
 
+const missedOf = (play: Play) => `The box score leaves out that this pass had a ${percent(play)}% chance of being caught. ${winningText(play)}.`;
+
 it("tells the moment, who intercepted the ball and what it was worth, but only what became of the throw in the list", async () => {
   const play = PLAYS.find((p) => p.result.returned)!;
   await show(`?play=${play.id}`);
@@ -685,7 +687,7 @@ it("tells the moment, who intercepted the ball and what it was worth, but only w
   expect(screen.getByText(new RegExp(`, score ${offense} ${score[0]}, ${defense} ${score[1]}\\.$`))).toBeTruthy();
   expect(select("Play").selectedOptions[0]!.textContent).toMatch(/, intercepted$/);
   const { picked } = oddsText(odds(play.setup, play.situation));
-  expect(screen.getByText(`${picked} of throws like this are picked. ${winningText(play)}.`)).toBeTruthy();
+  expect(screen.getByText(`${picked} of throws like this are picked. ${missedOf(play)}`)).toBeTruthy();
   // As the bar has it.
   expect(screen.getByText(`${picked} picked`)).toBeTruthy();
   expect(screen.getByText(new RegExp(`^${play.season}, ${gameText(play)}\\. `))).toBeTruthy();
@@ -697,17 +699,17 @@ it("says how hard a catch was, but nothing like it of a ball that fell incomplet
   const hard = harderThan(FIRST.setup, FIRST.situation);
   expect(hard).toBeGreaterThan(75);
   expect(hard).not.toBe(harderThan({ ...FIRST.setup, airYards: 30, pressure: true }, FIRST.situation));
-  expect(screen.getByText(`Harder than ${hard} of 100 catches. ${winningText(FIRST)}.`)).toBeTruthy();
+  expect(screen.getByText(`Harder than ${hard} of 100 catches. ${missedOf(FIRST)}`)).toBeTruthy();
   cleanup();
   const missed = PLAYS.find((p) => !p.result.complete && !p.result.intercepted)!;
   await show(`?play=${missed.id}`);
   expect(screen.getByText("What really happened: incomplete.")).toBeTruthy();
-  expect(screen.getByText(`${winningText(missed)}.`)).toBeTruthy();
+  expect(screen.getByText(missedOf(missed))).toBeTruthy();
   cleanup();
   // An easy one was nothing special.
   const easy = PLAYS.find((p) => p.result.complete && harderThan(p.setup, p.situation) < 75)!;
   await show(`?play=${easy.id}`);
-  expect(screen.getByText(`${winningText(easy)}.`)).toBeTruthy();
+  expect(screen.getByText(missedOf(easy))).toBeTruthy();
 });
 
 it("goes to the other part and back without losing anything", async () => {

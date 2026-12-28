@@ -9,6 +9,7 @@
 .example .bar { background: var(--turf); margin-top: 6px; }
 .thrown { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
 .thrown b { color: var(--accent-bright); font-size: 20px; white-space: nowrap; }
+.closer { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .rules { padding-left: 20px; display: grid; gap: 4px; }
 
 .bar { height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; }

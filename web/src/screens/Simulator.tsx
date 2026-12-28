@@ -398,7 +398,7 @@ function Story({ play }: { play: Play }) {
   return (
     <div className={css.story}>
       <p><strong>What really happened: {resultText(play)}.</strong></p>
-      <p className="muted">{rare}{winningText(play)}.</p>
+      <p className="muted">{rare}The box score leaves out that this pass had a {percent(setup, play)}% chance of being caught. {winningText(play)}.</p>
       <p className="muted">{play.season}, {gameText(play)}. {momentText(play)}.</p>
     </div>
   );

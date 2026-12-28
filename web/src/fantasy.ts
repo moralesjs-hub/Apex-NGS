@@ -32,7 +32,6 @@ export interface FantasyStatus {
   week: number | null;
   weeks: { week: number; upcoming: boolean }[];
   updated_at: string | null;
-  questions: { enabled: boolean; left: number; limit: number };
 }
 
 export interface FantasyPlayer extends Player { position: string }
@@ -47,6 +46,8 @@ export interface PickPlayer {
   kickoff: string | null;
   points: number | null;
   season_average: number | null;
+  /** Points a game over the last few, beside what the same chances were worth. Null with too few games. */
+  recent: { games: number; points: number; expected: number } | null;
   status: "ok" | "bye" | "out" | "started" | "no_data";
   note: string | null;
   /** Fantasy points scored, once played. */
@@ -74,18 +75,6 @@ export interface Pick {
   players: PickPlayer[];
 }
 
-export interface SourceTable { title: string; columns: string[]; rows: (string | number | null)[][]; note: string | null }
-
-export interface Answer {
-  kind: "answer" | "numbers" | "cannot";
-  /** Set for "answer". Plain text. */
-  answer: string | null;
-  /** Set for "numbers" and "cannot". */
-  message: string | null;
-  sources: SourceTable[];
-  questions_left: number;
-}
-
 export interface GradedPick {
   season: number;
   week: number;
@@ -107,15 +96,6 @@ export interface TrackRecord {
   picks: GradedPick[];
 }
 
-export interface Question {
-  question: string;
-  player_ids: string[];
-  week: number;
-  scoring: Scoring;
-  history: { question: string; answer: string }[];
-}
-
-const ASK_TIMEOUT_MS = 60_000;
 const STATUS_KEY = ["fantasy-status"];
 
 export const useFantasyStatus = () =>
@@ -184,20 +164,6 @@ export function usePick(playerIds: string[], week: number | null, scoring: Scori
     staleTime: 60_000,
     refetchOnWindowFocus: true,
   });
-}
-
-/** One question, sent once. Every try counts towards the daily limit, so nothing here repeats it. */
-export const askQuestion = (question: Question) => postJson<Answer>("/api/fantasy/ask", question, ASK_TIMEOUT_MS);
-
-/** Keeps the "questions left" count in step without asking the API for it after every answer. */
-export function useQuestionsLeft() {
-  const client = useQueryClient();
-  return {
-    set: (left: number) =>
-      client.setQueryData<FantasyStatus>(STATUS_KEY, (old) => old && { ...old, questions: { ...old.questions, left } }),
-    /** After a failure nobody told us whether the question was counted. */
-    refresh: () => void client.invalidateQueries({ queryKey: STATUS_KEY }),
-  };
 }
 
 const SCORING_KEY = "apex-ngs.scoring";

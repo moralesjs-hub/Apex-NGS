@@ -16,6 +16,8 @@ export interface Measure<T> {
   value: (row: T) => number;
   format: (value: number) => string;
   unit?: string;
+  /** A smaller number is the better one. On the chart, better is always up or to the right. */
+  less?: boolean;
   /** For a table cell that one number can't say, such as a record of 9-7. */
   cell?: (row: T) => string;
 }
@@ -27,9 +29,9 @@ interface Props<T> {
   all: T[];
   x: Measure<T>;
   y: Measure<T>;
-  /** Without these two, every dot is alike. */
-  size?: Measure<T>;
-  color?: Measure<T>;
+  /** Whose dots stand out. Without it, all do. */
+  marked?: (row: T) => boolean;
+  side?: "offense" | "defense";
   /** The label beside a dot, if not the name. */
   text?: (row: T) => string;
   /** Said after the label, in the tooltip. The team, unless given. */
@@ -45,9 +47,6 @@ interface Props<T> {
   onSelect: (id: string) => void;
 }
 
-/** One hue, dark to light: on a dark panel, lighter reads as more. */
-export const RAMP = ["#47725e", "#64967c", "#88b89c", "#b3d8c0", "#e4f5e9"];
-
 /** How near a click has to be to a dot, in pixels. */
 const REACH = 22;
 
@@ -56,25 +55,14 @@ const CAPITAL = 8.6;
 
 export const measured = <T,>(m: Measure<T>, row: T) => m.format(m.value(row)) + (m.unit ? ` ${m.unit}` : "");
 
-function rampColor(t: number): string {
-  const at = Math.min(Math.max(t, 0), 1) * (RAMP.length - 1);
-  const i = Math.min(Math.floor(at), RAMP.length - 2);
-  const channel = (hex: string, n: number) => parseInt(hex.slice(1 + n * 2, 3 + n * 2), 16);
-  const mix = [0, 1, 2].map((n) => {
-    const from = channel(RAMP[i]!, n);
-    return Math.round(from + (channel(RAMP[i + 1]!, n) - from) * (at - i));
-  });
-  return `rgb(${mix.join(" ")})`;
-}
-
 function NameLabel({ label: l, strong }: { label: PlacedLabel; strong: boolean }) {
   const x = { start: l.x, middle: l.x + l.w / 2, end: l.x + l.w }[l.anchor];
   return <text x={x} y={l.y + 12} textAnchor={l.anchor} className={strong ? css.selectedLabel : css.label}>{l.text}</text>;
 }
 
 export function Scatter<T extends Player>(props: Props<T>) {
-  const { rows, all, x, y, size, color, text, describe = teamText, labelAll, selectedId, highlightId, onHighlight, onSelect } = props;
-  const facts = [x, y, size, color].filter((m) => m !== undefined);
+  const { rows, all, x, y, marked, side = "offense", text, describe = teamText, labelAll, selectedId, highlightId, onHighlight, onSelect } = props;
+  const facts = [x, y];
   const [ref, width] = useWidth<HTMLDivElement>(900);
   const dotRefs = useRef(new Map<string, SVGGElement>());
   const [tipId, setTipId] = useState<string | null>(null);
@@ -91,15 +79,8 @@ export function Scatter<T extends Player>(props: Props<T>) {
   const plot = { left: 42, right: width - 8, top: 46, bottom: height - 46 };
 
   const geometry = useMemo(() => {
-    const sx = scale(paddedExtent(all.map(x.value), 0.06), plot.left, plot.right);
-    const sy = scale(paddedExtent(all.map(y.value), 0.08), plot.bottom, plot.top);
-    const maxSize = size ? Math.max(...all.map(size.value)) : 1;
-    const shades = color ? all.map(color.value) : [];
-    const [lowest, highest] = [Math.min(...shades), Math.max(...shades)];
-    // One player, or identical values, has no range to place a shade in.
-    const shade = lowest === highest ? () => 0.5 : scale([lowest, highest], 0, 1);
-    const maxRadius = narrow ? 9 : 13;
-    const radius = (value: number) => maxRadius * Math.sqrt(value / maxSize);
+    const sx = x.less ? scale(paddedExtent(all.map(x.value), 0.06), plot.right, plot.left) : scale(paddedExtent(all.map(x.value), 0.06), plot.left, plot.right);
+    const sy = y.less ? scale(paddedExtent(all.map(y.value), 0.08), plot.top, plot.bottom) : scale(paddedExtent(all.map(y.value), 0.08), plot.bottom, plot.top);
     const dots = rows
       .map((row) => ({
         row,
@@ -109,10 +90,9 @@ export function Scatter<T extends Player>(props: Props<T>) {
         w: labelAll ? (text ? text(row) : row.player_name).length * CAPITAL : undefined,
         cx: sx(x.value(row)),
         cy: sy(y.value(row)),
-        r: size ? radius(size.value(row)) : narrow ? 5 : 7,
-        fill: color ? rampColor(shade(color.value(row))) : RAMP[2]!,
-      }))
-      .sort((a, b) => b.r - a.r);
+        r: narrow ? 5 : 7,
+        dim: marked ? !marked(row) : false,
+      }));
 
     const avgX = mean(rows.map(x.value));
     const avgY = mean(rows.map(y.value));
@@ -126,18 +106,17 @@ export function Scatter<T extends Player>(props: Props<T>) {
     ];
 
     const distance = (d: LabelTarget) => Math.hypot((d.cx - ax) / (plot.right - plot.left), (d.cy - ay) / (plot.bottom - plot.top));
-    const outliers = [...dots].sort((a, b) => distance(b) - distance(a)).slice(0, labelAll ? dots.length : narrow ? 3 : 8);
+    const outliers = [...dots].sort((a, b) => Number(a.dim) - Number(b.dim) || distance(b) - distance(a)).slice(0, labelAll ? dots.length : narrow ? 3 : 8);
     const wanted = [...dots.filter((d) => d.id === selectedId), ...outliers.filter((d) => d.id !== selectedId)];
     const bounds = { x: plot.left, y: plot.top, w: plot.right - plot.left, h: plot.bottom - plot.top };
     return {
       sx, sy, dots, ax, ay, avgX, avgYText,
-      radius,
       labels: placeLabels(wanted, dots, taken, bounds, selectedId),
     };
     // The plot edges all follow from width and height.
-  }, [rows, all, x, y, size, color, text, labelAll, selectedId, width, height]);
+  }, [rows, all, x, y, marked, text, labelAll, selectedId, width, height]);
 
-  const { sx, sy, dots, ax, ay, avgX, avgYText, labels, radius } = geometry;
+  const { sx, sy, dots, ax, ay, avgX, avgYText, labels } = geometry;
   const [xMin, xMax] = paddedExtent(all.map(x.value), 0.06);
   const [yMin, yMax] = paddedExtent(all.map(y.value), 0.08);
   const byX = [...dots].sort((a, b) => a.cx - b.cx || a.cy - b.cy);
@@ -147,9 +126,9 @@ export function Scatter<T extends Player>(props: Props<T>) {
   const averaged = rows.length > 1;
   const has = (id: string | null) => dots.some((d) => d.id === id);
   const tabStop = has(rovingId) ? rovingId : has(selectedId) ? selectedId : byX[0]?.id;
-  // The selected and highlighted dots go on top.
-  const rank = (id: string) => (id === selectedId ? 2 : id === highlightId ? 1 : 0);
-  const drawn = [...dots].sort((a, b) => rank(a.id) - rank(b.id));
+  // The selected and highlighted dots go on top, and then those that stand out.
+  const rank = (d: (typeof dots)[number]) => (d.id === selectedId ? 3 : d.id === highlightId ? 2 : d.dim ? 0 : 1);
+  const drawn = [...dots].sort((a, b) => rank(a) - rank(b));
   const tip = dots.find((d) => d.id === tipId);
   const pointed = highlightId !== null && highlightId !== tipId ? dots.find((d) => d.id === highlightId) : undefined;
   const pointedLabel = pointed && !labels.some((l) => l.id === pointed.id)
@@ -194,28 +173,8 @@ export function Scatter<T extends Player>(props: Props<T>) {
     dotRefs.current.get(next.id)?.focus();
   }
 
-  const sizes = size ? all.map(size.value) : [];
-  const shades = color ? all.map(color.value) : [];
-  const keySizes = [Math.min(...sizes), Math.max(...sizes)];
-
   return (
-    <div className={css.root}>
-      {size && color && <div className={css.keys}>
-        <span className={css.key}>
-          {color.label} {color.format(Math.min(...shades))}
-          <i className={css.ramp} style={{ backgroundImage: `linear-gradient(90deg, ${RAMP.join(", ")})` }} />
-          {color.format(Math.max(...shades))}
-        </span>
-        <span className={css.key}>
-          {keySizes.map((value) => (
-            <span key={value} className={css.key}>
-              <i className={css.bubble} style={{ width: radius(value) * 2, height: radius(value) * 2 }} />
-              {value}
-            </span>
-          ))}
-          {size.label.toLowerCase()}
-        </span>
-      </div>}
+    <div className={css.root} data-side={side}>
       <div ref={ref} className={css.plot}>
         <svg
           width={width}
@@ -269,7 +228,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
                 onBlur={() => show(null)}
               >
                 {d.id === highlightId && <circle r={d.r + 4} className={css.halo} />}
-                <circle r={d.r} className={d.id === selectedId ? css.selected : css.mark} style={d.id === selectedId ? undefined : { fill: d.fill }} />
+                <circle r={d.r} className={d.id === selectedId ? css.selected : css.mark} data-dim={d.dim || undefined} />
               </g>
             ))}
           </g>

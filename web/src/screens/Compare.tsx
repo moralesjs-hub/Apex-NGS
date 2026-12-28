@@ -1,34 +1,23 @@
-import { useEffect, useState } from "react";
-import { ApiError, usePercentiles, useQuarterbacks, useReceivers } from "../api";
-import type { Percentiles, Player, Quarterback, Receiver } from "../api";
-import { MEASURES, type Kind, type MeasureInfo } from "../measures";
+import { useEffect, useMemo, useState } from "react";
+import type { Player, StatPosition } from "../api";
+import { AskBlitz } from "../blitz/AskBlitz";
+import { useList } from "../lists";
+import { readAll, type Reading } from "../perspective";
+import { listKey, positionOf, POSITION_GROUPS, type ListKey } from "../positions";
 import { useSeason, useUrlState } from "../state";
+import type { ExplorerConfig, SeasonRow } from "../ui/Explorer";
 import { Message } from "../ui/Message";
 import { PlayerPicker } from "../ui/PlayerPicker";
-import { ordinal, Radar } from "../ui/Radar";
+import type { Measure } from "../ui/Scatter";
 import { ScreenLink } from "../ui/ScreenLink";
-import { useTween } from "../ui/useTween";
+import { TwoDots } from "../ui/TwoDots";
 import css from "./Compare.module.css";
+import { QUARTERBACKS } from "./Quarterbacks";
+import { TIGHT_ENDS, WIDE_RECEIVERS } from "./Receivers";
+import { SETUPS } from "./Specialists";
 
-type Position = "wr" | "qb";
-type Tone = "offense" | "defense";
-
-const POSITIONS = {
-  wr: { label: "Receivers", plural: "receivers", screen: "/receivers" },
-  qb: { label: "Quarterbacks", plural: "quarterbacks", screen: "/quarterbacks" },
-} as const;
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const listed = (words: string[]) => (words.length < 2 ? words.join() : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
-/** The names of measures, as they read inside a sentence. */
-const named = (keys: string[]) => listed(keys.map((k) => MEASURES[k]?.label.toLowerCase() ?? k));
-const ofKind = (keys: string[], kind: Kind) => keys.filter((k) => MEASURES[k]?.kind === kind);
-
-/** Which measures the headline is about, and why not the others. */
-export function whatCounts(keys: string[]): string {
-  const [quality, style, mix] = (["quality", "style", "mix"] as const).map((kind) => named(ofKind(keys, kind)));
-  return `The headline is only about ${quality}. ${capital(style!)} describe a playing style, not quality${mix && `, and ${mix} is worked out from the other measures`}.`;
-}
+type Config = ExplorerConfig<SeasonRow>;
+const configOf = (key: ListKey) => ({ qb: QUARTERBACKS, wr: WIDE_RECEIVERS, te: TIGHT_ENDS }[key as string] ?? SETUPS[key as StatPosition].config) as unknown as Config;
 
 /** Uses the asked ids where the season has them. Otherwise the first player is the top of `ranked` and the second the next one down. */
 export function choosePair(ranked: Player[], asked: { a: string | null; b: string | null; selected: string | null }) {
@@ -40,91 +29,52 @@ export function choosePair(ranked: Player[], asked: { a: string | null; b: strin
   return { a, b };
 }
 
-/** Says which chosen players the season can't show, or null. `players` includes those with too few plays to be ranked. */
-function explainReplaced(players: Player[], ranked: Player[], asked: (string | null)[], season: number): string | null {
-  const gone = [...new Set(asked)].filter((id) => id && !ranked.some((p) => p.player_id === id));
-  const known = gone.flatMap((id) => players.find((p) => p.player_id === id)?.player_name ?? []);
-  const unknown = gone.length - known.length;
-  const reasons = known.map((name) => `${name} has too few plays in ${season} to be ranked`);
-  if (unknown === 1) reasons.push(`${reasons.length ? "a" : "A"} player you had selected has no ${season} figures`);
-  if (unknown > 1) reasons.push(`The players you had selected have no ${season} figures`);
-  return reasons.join(", and ") || null;
-}
-
-/** Percentile points between two ranks as shown on screen. Ranks that differ never round down to a tie. */
-export function pointsApart(a: number, b: number): number {
-  if (a === b) return 0;
-  return Math.sign(a - b) * Math.max(1, Math.abs(Math.round(a) - Math.round(b)));
-}
-
-/** Who leads on the measures of quality. */
-export function summarize(a: Percentiles, b: Percentiles): string {
-  const quality = ofKind(a.keys, "quality");
-  const gap = (key: string) => pointsApart(a.percentiles[key] ?? 0, b.percentiles[key] ?? 0);
-  const [forA, forB, level] = [quality.filter((k) => gap(k) > 0), quality.filter((k) => gap(k) < 0), quality.filter((k) => gap(k) === 0)];
-  const leads = [{ who: a, on: forA }, { who: b, on: forB }]
-    .filter(({ on }) => on.length > 0)
-    .map(({ who, on }, i) => `${who.player_name} ${i === 0 ? "leads on" : "on"} ${named(on)}`);
-  return capital([...leads, ...(level.length > 0 ? [`level on ${named(level)}`] : [])].join(", "));
+/** What the box score and what it misses each say about the question, in one line. Null when there is nothing to say. */
+export function answer(names: [string, string], readings: [Reading | undefined, Reading | undefined]): string | null {
+  const [a, b] = readings;
+  if (!a || !b) return null;
+  const pick = (one: number, two: number) => (one === two ? null : names[one > two ? 0 : 1]);
+  const [known, missed] = [pick(a.known.at, b.known.at), pick(a.missed.at, b.missed.at)];
+  if (!missed) return known && `${known}, going by the box score. What it misses has them level.`;
+  if (!known) return `${missed}. The box score has them level.`;
+  return known === missed ? `${missed}, and the box score agrees.` : `The box score says ${known}. What it misses says ${missed}.`;
 }
 
 export function Compare() {
   const { get, set } = useUrlState();
-  const position: Position = get("pos") === "qb" ? "qb" : "wr";
+  const key = listKey(get("pos"));
   return (
     <>
       <header className="head">
         <div>
           <h1>Compare two players</h1>
-          <p className="lede">See where each one ranks among everyone at the position.</p>
+          <p className="lede">Settle it with more than the box score.</p>
         </div>
-        <div className={`segmented ${css.position}`} role="group" aria-label="Position">
-          {(["wr", "qb"] as const).map((pos) => (
-            <button
-              key={pos}
-              type="button"
-              aria-pressed={pos === position}
-              onClick={() => { if (pos !== position) set({ pos, a: null, b: null }); }}
-            >
-              {POSITIONS[pos].label}
-            </button>
+        <select className={`input ${css.position}`} aria-label="Position" value={key} onChange={(e) => set({ pos: e.target.value, a: null, b: null })}>
+          {POSITION_GROUPS.map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.positions.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+            </optgroup>
           ))}
-        </div>
+        </select>
       </header>
-      {position === "qb" ? <CompareQuarterbacks /> : <CompareReceivers />}
+      <Pair key={key} list={key} config={configOf(key)} />
     </>
   );
 }
 
-function CompareReceivers() {
-  const query = useReceivers(useSeason());
-  return <Pair position="wr" query={query} rank={(p: Receiver) => p.route_separation_index} ranked={(p) => p.targets >= 15} />;
-}
-
-function CompareQuarterbacks() {
-  const query = useQuarterbacks(useSeason());
-  return <Pair position="qb" query={query} rank={(p: Quarterback) => p.passer_rating} ranked={(p) => p.attempts >= 20} />;
-}
-
-/** `ranked` repeats the minimums of the player-percentiles endpoint: nobody below them has a percentile. */
-interface PairProps<P> {
-  ranked: (player: P) => boolean;
-  position: Position;
-  query: { data: P[] | undefined; error: Error | null; refetch: () => unknown };
-  rank: (player: P) => number;
-}
-
-function Pair<P extends Player & { season: number }>({ position, query, rank, ranked: isRanked }: PairProps<P>) {
+function Pair({ list, config }: { list: ListKey; config: Config }) {
   const asked = useSeason();
   const { get, set } = useUrlState();
-  const { plural } = POSITIONS[position];
-  const players = (query.data ?? []).filter(isRanked);
-  // While another season loads, the list still holds the old one. Staying on its season keeps list and ranks together.
+  const query = useList<SeasonRow>(list, asked);
+  const { lens, noun, x } = config;
+  const players = useMemo(() => [...(query.data ?? [])].sort((p, q) => x.value(q) - x.value(p)), [query.data, x]);
+  const readings = useMemo(() => readAll(lens, players), [lens, players]);
+  // While another season loads, the list still holds the old one.
   const season = players[0]?.season ?? asked;
 
-  const ranked = [...players].sort((x, y) => rank(y) - rank(x));
-  const { a, b } = choosePair(ranked, { a: get("a"), b: get("b"), selected: get(position) });
-  const replaced = explainReplaced(query.data ?? [], ranked, [get("a") ?? get(position), get("b")], season);
+  const { a, b } = choosePair(players, { a: get("a"), b: get("b"), selected: list === "wr" || list === "qb" ? get(list) : null });
+  const gone = [...new Set([get("a"), get("b")])].filter((id) => id && !players.some((p) => p.player_id === id)).length;
 
   // A link can name one player twice. The address then gets the pair on screen, and the reason stays until the pair changes.
   const twice = get("a") !== null && get("a") === get("b") && get("a") === a;
@@ -135,17 +85,13 @@ function Pair<P extends Player & { season: number }>({ position, query, rank, ra
     if (twice) set({ b: b ?? null });
   }, [twice, b, set]);
 
-  const first = useProfile(a, season);
-  const second = useProfile(b, season);
-
   if (query.data === undefined) {
     return query.error
-      ? <Message title={query.error.message} onRetry={() => void query.refetch()}>The list of {plural} didn't load.</Message>
-      : <Message title={`Loading ${plural}`} busy />;
+      ? <Message title={query.error.message} onRetry={() => void query.refetch()}>The list of {noun} didn't load.</Message>
+      : <Message title={`Loading ${noun}`} busy />;
   }
-  if (players.length === 0) {
-    return <Message title={`No ${plural} in ${season}`}>Pick another season at the top of the page.</Message>;
-  }
+  const [first, second] = [a, b].map((id) => players.find((p) => p.player_id === id));
+  if (!first || !second) return <Message title={`Not enough ${noun} in ${season}`}>Pick another season at the top of the page.</Message>;
 
   /** Picking the player who is already on the other side trades places. */
   const pick = (side: "a" | "b", id: string) => {
@@ -154,186 +100,47 @@ function Pair<P extends Player & { season: number }>({ position, query, rank, ra
     const rest = id === other ? mine : other;
     set(side === "a" ? { a: id, b: rest ?? null } : { a: rest ?? null, b: id });
   };
-  const nameOf = (id: string | undefined) => players.find((p) => p.player_id === id)?.player_name ?? "This player";
-
-  const problems = [{ id: a, profile: first }, { id: b, profile: second }].filter(({ profile }) => profile.error);
-  const waiting = [first, second].some((p) => p.loading && !p.data);
+  const reason = gone > 0 ? `${gone === 1 ? "A player" : "The players"} you had selected ${gone === 1 ? "has" : "have"} no ${season} figures here` : doubled && `${first.player_name} was chosen twice`;
+  const said = answer([first.player_name, second.player_name], [readings.get(first), readings.get(second)]);
+  const { path, urlKey } = positionOf(list);
 
   return (
     <>
       <div className={css.pickers}>
         <PlayerPicker label="Player one" tone="offense" players={players} value={a} onChange={(id) => pick("a", id)} />
-        <button type="button" className="button" disabled={!a || !b} onClick={() => set({ a: b ?? null, b: a ?? null })}>
-          Swap
-        </button>
+        <button type="button" className="button" onClick={() => set({ a: b ?? null, b: a ?? null })}>Swap</button>
         <PlayerPicker label="Player two" tone="defense" players={players} value={b} onChange={(id) => pick("b", id)} />
       </div>
-      {(replaced ?? doubled) && (
-        <p className="muted">{replaced ?? `${nameOf(a)} was chosen twice`}, so {b ? `${nameOf(a)} and ${nameOf(b)} are compared` : `${nameOf(a)} is shown`} instead.</p>
-      )}
-      {problems.map(({ id, profile }) =>
-        profile.error instanceof ApiError && profile.error.status === 404 ? (
-          <Message key={id} title={`${nameOf(id)} isn't ranked in ${season}`}>Too few plays that season. Pick another player to compare.</Message>
-        ) : (
-          <Message key={id} title={`Ranks for ${nameOf(id)} didn't load`} onRetry={profile.retry}>{profile.error?.message}</Message>
-        ),
-      )}
-      {waiting ? (
-        <Message title="Loading ranks" busy />
-      ) : (first.data ?? second.data) && (
-        <Comparison
-          position={position}
-          season={season}
-          cohort={players.length}
-          a={first.data}
-          b={second.data}
-          busy={first.loading || second.loading}
-        />
-      )}
+      {reason && <p className="muted">{reason}, so {first.player_name} and {second.player_name} are compared instead.</p>}
+
+      <section className={css.answer} aria-label="Answer" aria-live="polite">
+        <h2>{lens.question}</h2>
+        {said && <p>{said}</p>}
+      </section>
+      <div className={css.two}>
+        {([[first, "offense"], [second, "defense"]] as const).map(([player, tone]) => (
+          <section key={tone} className={`panel ${css.player}`} aria-label={player.player_name}>
+            <h3><ScreenLink path={path} extra={{ [urlKey]: player.player_id }}>{player.player_name}<span className="sr-only">, open full page</span></ScreenLink></h3>
+            <TwoDots lens={lens} row={player} reading={readings.get(player)} tone={tone} />
+          </section>
+        ))}
+      </div>
+      <div className="row">
+        <AskBlitz question={`Compare ${first.player_name} and ${second.player_name} in ${season}. What does the box score miss about each of them?`}>Ask Blitz about these two</AskBlitz>
+      </div>
+      <section className={`panel ${css.figures}`} aria-label="All figures">
+        <table>
+          <thead><tr><td /><th scope="col">{first.player_name}</th><th scope="col">{second.player_name}</th></tr></thead>
+          <tbody>{config.columns.map((m) => <Row key={m.key} measure={m} players={[first, second]} />)}</tbody>
+        </table>
+      </section>
     </>
   );
 }
 
-/** Ranks for one side. The last ones stay up while the next player loads, so the dots move from old to new. */
-function useProfile(id: string | undefined, season: number) {
-  const query = usePercentiles(id, season);
-  const [last, setLast] = useState<Percentiles>();
-  // A failed refresh keeps the ranks it has.
-  const error = query.data ? null : query.error;
-  const keep = error ? undefined : (query.data ?? last);
-  if (keep !== last) setLast(keep);
-  return {
-    data: id ? keep : undefined,
-    error,
-    loading: !!id && query.isPending,
-    retry: () => void query.refetch(),
-  };
-}
-
-interface ComparisonProps {
-  position: Position;
-  season: number;
-  cohort: number;
-  a: Percentiles | undefined;
-  b: Percentiles | undefined;
-  busy: boolean;
-}
-
-function Comparison({ position, season, cohort, a, b, busy }: ComparisonProps) {
-  const [active, setActive] = useState<string | null>(null);
-  const source = a ?? b;
-  const keys = source?.keys ?? [];
-  const sides: { profile: Percentiles; tone: Tone }[] = [];
-  if (a) sides.push({ profile: a, tone: "offense" });
-  if (b) sides.push({ profile: b, tone: "defense" });
-  const values = sides.map(({ profile }) => keys.map((k) => profile.percentiles[k] ?? 0));
-  const shown = useTween(values.flat());
-
-  const rows = keys.map((key, i) => {
-    const metric = MEASURES[key] ?? { label: source?.categories[i] ?? key, kind: "mix", note: "", unit: "", digits: 2 };
-    const gap = a && b ? pointsApart(a.percentiles[key] ?? 0, b.percentiles[key] ?? 0) : null;
-    const leader = gap ? (gap > 0 ? a : b) : undefined;
-    const points = Math.abs(gap ?? 0);
-    const lead = gap === null ? "" : leader ? `${leader.player_name} ${points} ${points === 1 ? "point" : "points"} higher` : "Level";
-    const parts = sides.map(({ profile }) => {
-      const { value, unit } = format(metric, profile.raw[key]);
-      return `${profile.player_name}: ${value}${unit && ` ${unit}`}, ${ordinal(profile.percentiles[key] ?? 0)} percentile`;
-    });
-    return { key, metric, lead, description: [metric.label, ...parts, lead].filter(Boolean).join(". ") };
-  });
-
-  const cell = (profile: Percentiles | undefined, tone: Tone, key: string, metric: MeasureInfo) => {
-    if (!profile) return <span className="muted">No data</span>;
-    const { value, unit } = format(metric, profile.raw[key]);
-    return (
-      <>
-        <span className={css.value} data-tone={tone}>{value}{unit && <small>{unit === "%" ? "%" : ` ${unit}`}</small>}</span>
-        <span className="muted">{ordinal(profile.percentiles[key] ?? 0)}</span>
-      </>
-    );
-  };
-
-  return (
-    <div className={css.layout} aria-busy={busy}>
-      <section className={`panel ${css.reading}`} aria-labelledby="compare-summary">
-        <h2 id="compare-summary" aria-live="polite">{a && b ? summarize(a, b) : `Ranks for ${source?.player_name}`}</h2>
-        <p className={`muted ${css.note}`}>
-          Percentiles among {cohort} {POSITIONS[position].plural} in {season}, where 100 is the highest number.{" "}
-          {whatCounts(keys)}
-        </p>
-        <div className={css.names}>
-          {a ? <PlayerLink profile={a} tone="offense" position={position} /> : <span />}
-          {b && <PlayerLink profile={b} tone="defense" position={position} />}
-        </div>
-        <ul className={css.rows} onPointerLeave={(e) => { if (e.pointerType !== "touch") setActive(null); }}>
-          {rows.map(({ key, metric, lead, description }, i) => {
-            const spots = sides.map(({ tone }, s) => ({ tone, at: shown[s * keys.length + i] ?? 0 }));
-            const [one, two] = spots;
-            // Dots that would cover each other part slightly, one up and one down.
-            const part = one && two ? 5 * Math.max(0, 1 - Math.abs(one.at - two.at) / 4) : 0;
-            return (
-              <li
-                key={key}
-                className={css.metric}
-                data-active={active === key || undefined}
-                tabIndex={0}
-                aria-label={description}
-                onPointerEnter={() => setActive(key)}
-                onFocus={() => setActive(key)}
-                onBlur={() => setActive(null)}
-              >
-                <div className={css.head}>
-                  <h3>{metric.label}</h3>
-                  <p>{lead}</p>
-                </div>
-                <p className={`muted ${css.about}`}>{metric.note}</p>
-                <div className={css.side}>{cell(a, "offense", key, metric)}</div>
-                <svg className={css.track} height="30" aria-hidden="true">
-                  <line className={css.rail} x1="0%" x2="100%" y1="15" y2="15" />
-                  {[0, 25, 50, 75, 100].map((t) => <line key={t} className={css.rail} x1={`${t}%`} x2={`${t}%`} y1="9" y2="21" />)}
-                  {one && two && <line className={css.join} x1={`${one.at}%`} x2={`${two.at}%`} y1={15 - part} y2={15 + part} />}
-                  {spots.map(({ tone, at }, s) => (
-                    <circle key={tone} className={css.dot} data-tone={tone} cx={`${at}%`} cy={s === 0 ? 15 - part : 15 + part} r="8" />
-                  ))}
-                </svg>
-                <div className={css.side}>{cell(b, "defense", key, metric)}</div>
-              </li>
-            );
-          })}
-        </ul>
-        <div className={css.scale} aria-hidden="true">
-          <i>Percentile</i>
-          {[0, 25, 50, 75, 100].map((t) => <span key={t} style={{ left: `${t}%` }}>{t}</span>)}
-        </div>
-      </section>
-      <section className={`panel ${css.shape}`} aria-labelledby="compare-shape">
-        <h2 id="compare-shape">Shape of each profile</h2>
-        <Radar
-          label="Percentile on each measure"
-          axes={rows.map(({ key, metric, description }) => ({ key, label: metric.label, description }))}
-          series={sides.map(({ profile, tone }, s) => ({ id: tone, name: profile.player_name, tone, values: values[s] ?? [] }))}
-          activeKey={active}
-          onActive={setActive}
-        />
-      </section>
-    </div>
-  );
-}
-
-function PlayerLink({ profile, tone, position }: { profile: Percentiles; tone: Tone; position: Position }) {
-  return (
-    <ScreenLink path={POSITIONS[position].screen} extra={{ [position]: profile.player_id }} className={css.player}>
-      <span className={css.key} data-tone={tone} aria-hidden="true" />
-      <span>{profile.player_name}</span>
-      <span className="sr-only">, open full profile</span>
-    </ScreenLink>
-  );
-}
-
-function format({ digits, unit, signed }: MeasureInfo, raw: string | number | undefined): { value: string; unit: string } {
-  const number = Number(raw);
-  if (raw === undefined || Number.isNaN(number)) return { value: "No data", unit: "" };
-  const text = Math.abs(number).toFixed(digits);
-  const sign = Number(text) === 0 ? "" : number < 0 ? "\u2212" : signed ? "+" : "";
-  return { value: sign + text, unit };
-}
+const Row = ({ measure: m, players }: { measure: Measure<SeasonRow>; players: SeasonRow[] }) => (
+  <tr>
+    <th scope="row">{m.name}<small>{m.note}</small></th>
+    {players.map((p) => <td key={p.player_id}>{m.format(m.value(p))}</td>)}
+  </tr>
+);

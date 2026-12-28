@@ -541,11 +541,7 @@ class Writer:
                 f"against {other}%{theirs_over} for {self.name(b)}{earlier}.")
 
     def _chances(self, a: Candidate, b: Candidate) -> Optional[str]:
-        def missing(row):  # expected points come from a separate source and can arrive later
-            chances = row.attempts + row.carries + row.targets
-            return chances > 0 and row.expected_base_points == 0 and row.expected_receptions == 0
-
-        if any(missing(row) for entry in (a, b) for row in entry.past[-RECENT:]):
+        if any(_no_expected_points(row) for entry in (a, b) for row in entry.past[-RECENT:]):
             return None
         figures = self._recent(a, b, lambda row: expected_points(row, self.scoring), 0.5)
         if figures is None:
@@ -840,6 +836,24 @@ def _strength(db: Session, able: Sequence[Candidate], scoring: str,
     return label, None if chance is None else round(chance)
 
 
+def _no_expected_points(row: FantasyWeek) -> bool:
+    """They come from a separate source and can arrive later."""
+    chances = row.attempts + row.carries + row.targets
+    return chances > 0 and row.expected_base_points == 0 and row.expected_receptions == 0
+
+
+def _recent_form(entry: Candidate, season: int, scoring: str) -> Optional[dict]:
+    """Points a game lately, beside what an average player would have scored with the same chances."""
+    games = entry.season(season)[-RECENT:]
+    if len(games) < ENOUGH_GAMES or any(map(_no_expected_points, games)):
+        return None
+    return {
+        "games": len(games),
+        "points": _round(_mean(games, lambda row: fantasy_points(row, scoring))),
+        "expected": _round(_mean(games, lambda row: expected_points(row, scoring))),
+    }
+
+
 def _describe(entry: Candidate, season: int, scoring: str) -> dict:
     game, average = entry.game, _average(entry, season, scoring)
     return {
@@ -852,6 +866,7 @@ def _describe(entry: Candidate, season: int, scoring: str) -> dict:
         "kickoff": f"{game.kickoff.isoformat()}Z" if game else None,
         "points": None if entry.points is None else _round(entry.points),
         "season_average": None if average is None else _round(average),
+        "recent": _recent_form(entry, season, scoring),
         "status": entry.status,
         "note": entry.note,
         "actual": _round(fantasy_points(entry.played, scoring), 2) if entry.played else None,

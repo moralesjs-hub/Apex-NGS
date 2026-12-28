@@ -1,8 +1,4 @@
 .root { display: grid; gap: 12px; }
-.keys { display: flex; flex-wrap: wrap; gap: 6px 28px; color: var(--muted); font-size: 13px; }
-.key { display: inline-flex; align-items: center; gap: 8px; }
-.ramp { width: 96px; height: 8px; border-radius: 4px; }
-.bubble { border: 1.5px solid var(--muted); border-radius: 50%; }
 .plot { position: relative; }
 .svg { display: block; cursor: default; }
 .grid { stroke: var(--line); stroke-opacity: 0.55; }
@@ -11,8 +7,10 @@
 .title { fill: var(--muted); font-size: 13px; }
 .dot { cursor: pointer; outline: none; }
 .glide { transition: transform 0.45s var(--ease); }
-.mark { stroke: var(--panel); stroke-width: 2; }
-.selected { fill: var(--offense-bright); stroke: var(--panel); stroke-width: 2; }
+.mark { fill: var(--offense); stroke: var(--panel); stroke-width: 2; }
+.root[data-side="defense"] .mark { fill: var(--defense); }
+.root .mark[data-dim] { fill: var(--edge); }
+.selected { fill: var(--chalk); stroke: var(--panel); stroke-width: 2; }
 .halo { fill: none; stroke: var(--chalk); stroke-width: 2; }
 .dot:focus-visible .halo { stroke: var(--accent-bright); stroke-width: 3; }
 .labels { pointer-events: none; }
