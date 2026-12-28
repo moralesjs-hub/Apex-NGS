@@ -9,38 +9,38 @@
     <title>Apex-NGS share image</title>
     <style>
       @font-face {
-        font-family: "Archivo"; font-weight: 100 900; font-stretch: 62% 125%;
-        src: url("node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2");
+        font-family: "Space Grotesk"; font-weight: 300 700;
+        src: url("node_modules/@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Plus Jakarta Sans"; font-weight: 200 800;
+        src: url("node_modules/@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
       }
       body {
-        position: relative; box-sizing: border-box; width: 1200px; height: 630px; margin: 0; padding: 72px 80px; overflow: hidden;
-        display: flex; flex-direction: column; background: #101d18; color: #eef4ef; font: 400 38px/1.35 "Archivo", sans-serif;
+        position: relative; box-sizing: border-box; width: 1200px; height: 630px; margin: 0; padding: 64px 72px; overflow: hidden;
+        display: flex; flex-direction: column; background: #0d100f; color: #f1f5f2; font: 400 32px/1.4 "Plus Jakarta Sans", sans-serif;
       }
-      .brand { display: flex; align-items: center; gap: 20px; font-size: 40px; font-weight: 700; font-stretch: 122%; }
-      .brand svg { width: 64px; height: 64px; }
-      h1 { margin: auto 0 22px; font-size: 92px; font-weight: 660; font-stretch: 118%; line-height: 1.05; letter-spacing: -0.015em; }
-      p { max-width: 860px; margin: 0; color: #a3b9ae; }
-      .lines { display: flex; justify-content: space-between; margin-top: 54px; height: 22px; border-top: 3px solid #2f4b40; }
-      .lines i { width: 3px; height: 12px; background: #2f4b40; }
-      .lines i:nth-child(5n + 1) { height: 22px; }
-      .lines .one, .lines .two { width: 26px; height: 26px; margin: -14px -12px 0; border-radius: 50%; }
-      .lines .one { background: #e0ad35; }
-      .lines .two { background: #6fa3ee; }
+      .brand { display: flex; align-items: center; gap: 18px; font: 700 38px/1 "Space Grotesk", sans-serif; letter-spacing: -0.02em; }
+      .brand img { width: 60px; height: 60px; }
+      h1 { margin: 52px 0 18px; font: 700 84px/1.02 "Space Grotesk", sans-serif; letter-spacing: -0.03em; }
+      p { margin: 0; color: #a3b0a9; }
+      svg.field { position: absolute; left: 0; bottom: 0; }
     </style>
   </head>
   <body>
-    <div class="brand">
-      <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#21382f"/><path d="M9 24V13q0-5 5-5h9" fill="none" stroke="#e0ad35" stroke-width="3"/><circle cx="23" cy="8" r="4" fill="#e0ad35"/><circle cx="22" cy="20" r="4" fill="#6fa3ee"/></svg>
-      Apex-NGS
-    </div>
-    <h1>Who should I start?</h1>
-    <p>Fantasy start or sit answers, your best lineup, and NFL player stats.</p>
-    <div class="lines"></div>
-    <script>
-      const line = document.querySelector(".lines");
-      for (let i = 0; i < 31; i++) line.append(document.createElement("i"));
-      line.children[23].className = "one";
-      line.children[17].className = "two";
-    </script>
+    <div class="brand"><img src="public/favicon.svg" alt="" />Apex-NGS</div>
+    <h1>Next Gen Stats<br />for everyday fans</h1>
+    <p>Player stats, fantasy picks and a daily game, with Blitz to ask.</p>
+    <svg class="field" width="1200" height="180" fill="none">
+      <path fill="#151a18" d="M0 0h1200v180H0z" />
+      <path stroke="#2c3531" stroke-width="2" d="M0 1h1200M240 0v180M408 0v180M576 0v180M744 0v180M912 0v180M1080 0v180" />
+      <path stroke="#f1f5f2" stroke-width="3" d="M72 0v180" />
+      <path stroke="#c08f10" stroke-width="4" d="M72 140C360 140 420 52 830 52" />
+      <path stroke="#5b93e6" stroke-width="4" stroke-dasharray="10 10" d="M240 140C520 140 640 92 1000 92" />
+      <circle cx="72" cy="140" r="12" fill="#151a18" stroke="#c08f10" stroke-width="4" />
+      <circle cx="240" cy="140" r="12" fill="#151a18" stroke="#5b93e6" stroke-width="4" />
+      <circle cx="830" cy="52" r="15" fill="#c08f10" />
+      <circle cx="1000" cy="92" r="15" fill="#5b93e6" />
+    </svg>
   </body>
 </html>
