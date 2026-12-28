@@ -39,6 +39,17 @@ it("reads a last line without a line break, and nothing after the end", async ()
   expect((await collect(readEvents(stream(lines({ type: "done" }, { type: "text", text: "more" }))))).all).toEqual([{ type: "done" }]);
 });
 
+it("reads on to the end after the last line, and only breaks off when nobody listens any more", async () => {
+  const cancel = vi.fn();
+  let out!: ReadableStreamDefaultController<Uint8Array>;
+  const open = () => new ReadableStream<Uint8Array>({ start(controller) { out = controller; controller.enqueue(new TextEncoder().encode(lines({ type: "text", text: "a" }, { type: "done" }))); }, cancel });
+  await collect(readEvents(open()));
+  expect(cancel).not.toHaveBeenCalled();
+  out.close();
+  for await (const _ of readEvents(open())) break;
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
 it("says when an answer was cut off, and keeps what came before", async () => {
   for (const end of ["", '{"type":"te', "<html>\n"]) {
     const { all, error } = await collect(readEvents(stream(lines({ type: "text", text: "The" }) + end)));

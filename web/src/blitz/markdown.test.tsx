@@ -53,6 +53,11 @@ it("links only to web addresses, in a new tab", () => {
 it("keeps a score on one line, and dates and seasons as they are", () => {
   expect(shown("Lions 20-17, on 2026-12-28, in 2025-26, call 1-800-555-1234, `3-4`").textContent)
     .toBe("Lions 20\u2060–\u206017, on 2026-12-28, in 2025-26, call 1-800-555-1234, 3-4");
+  cleanup();
+  expect(shown("Lions 20 - 17, Jets 9 – 20, final - 20-17").textContent).toBe("Lions 20\u2060–\u206017, Jets 9\u2060–\u206020, final - 20\u2060–\u206017");
+  cleanup();
+  const kept = "2025 - 26, 2024 - 2025, 12/28 - 1/3, 10 - 4 - 1, 1 - 800 - 555 - 1234, 2026 - 12 - 28";
+  expect(shown(kept).textContent).toBe(kept);
   const cells = shown(`| A | B |\n|---|---|\n| 20–17 | ${"long words ".repeat(5)} |`).querySelectorAll("td");
   expect([...cells].map((cell) => cell.hasAttribute("data-long"))).toEqual([false, true]);
 });

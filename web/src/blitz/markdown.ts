@@ -34,9 +34,11 @@ export function settled(text: string): string {
 
 interface Node { type: string; value?: string; children?: Node[] }
 
-/** A score such as 20-17 gets a dash that no line can break at. Dates and seasons stay as they are. */
+/** A score such as 20-17 or 20 - 17 gets a dash that no line can break at. Dates and seasons stay as they are. */
 const tidyText = (text: string) =>
-  text.replace(/(?<![\d-]|\d[-/])(\d{1,3})[-–](\d{1,3})(?![\d]|[-/]\d)/g, "$1\u2060–\u2060$2");
+  text
+    .replace(/(?<!\d|-|\d ?[-–/] ?)(\d{1,3}) [-–] (\d{1,3})(?!\d| ?[-–/] ?\d)/g, "$1\u2060–\u2060$2")
+    .replace(/(?<![\d-]|\d[-/])(\d{1,3})[-–](\d{1,3})(?![\d]|[-/]\d)/g, "$1\u2060–\u2060$2");
 
 /** A remark plugin. Works on the parsed text, so addresses and code stay as they are. */
 export function tidy() {

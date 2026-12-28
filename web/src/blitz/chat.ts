@@ -41,6 +41,7 @@ export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenera
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let rest = "";
+  let ended = false;
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -55,13 +56,16 @@ export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenera
         } catch {
           throw new ChatError(CUT_OFF);
         }
+        ended = event.type === "done" || event.type === "error";
         yield event;
-        if (event.type === "done" || event.type === "error") return;
+        if (ended) return;
       }
       if (done) throw new ChatError(CUT_OFF);
     }
   } finally {
-    void reader.cancel().catch(() => {});
+    // After the last line there is only the end to read. Without that, the browser logs the request as broken off.
+    const rest = async () => { while (!(await reader.read()).done); };
+    void (ended ? rest() : reader.cancel()).catch(() => {});
   }
 }
 
