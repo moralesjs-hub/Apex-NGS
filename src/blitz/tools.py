@@ -95,7 +95,7 @@ RUSHING = {
     "time_to_line": "seconds until he reaches the line of scrimmage (Next Gen Stats)",
     "rush_efficiency": "yards run in any direction for each yard gained, so lower is straighter (Next Gen Stats)",
 }
-RUSHERS = {"pressures": "times he hurried, hit or sacked the passer", "missed_tackle_pct": "share of tackles missed, in percent"}
+RUSHERS = {"pressures": "times he hurried, hit or sacked the passer", "missed_tackle_pct": "share of tackles missed, in percent, lower is better"}
 COVERS = {
     "rating_allowed": "passer rating of the throws at him, lower is better",
     "yards_per_target_allowed": "yards given up for each throw at him, lower is better",
@@ -107,6 +107,7 @@ MEANINGS = {
     "K": {"fg_pct": "share of field goals made, in percent"},
     "P": {"punt_net_average": "yards for each punt after the return"},
 }
+LOWER_IS_BETTER = ("rush_efficiency", "missed_tackle_pct", *COVERS, "yards_allowed_per_game", "touchback_pct")
 # The site's own indexes, which mean nothing to a casual fan, and columns that aren't figures.
 LEFT_OUT = {"player_id", "player_name", "team", "season", "week", "position", "now_team",
             "route_separation_index", "cushion_delta", "pressure_risk_index"}
@@ -125,7 +126,8 @@ DECLARATIONS: List[dict] = [
                        + ". QB: " + ", ".join(PASSING) + ". RB: carries, rush_yards, " + ", ".join(RUSHING)
                        + ". Defenders: tackles, sacks, pressures, " + ", ".join(COVERS)
                        + ". K: fg_pct, fg_made. P: punt_net_average."},
-            "order": {"type": "string", "enum": ["highest", "lowest"], "description": "Default highest."},
+            "order": {"type": "string", "enum": ["highest", "lowest"], "description":
+                      "Leave out to start with the best: the highest, or the lowest for " + ", ".join(LOWER_IS_BETTER) + "."},
             "season": _SEASON,
         },
     ),
@@ -133,7 +135,7 @@ DECLARATIONS: List[dict] = [
         "search_scouting_reports",
         "Search this site's saved scouting reports on NFL receivers and quarterbacks by meaning, such as how a player "
         "wins or who plays in a certain style.",
-        {"query": {"type": "string", "description": "What to look for, in a few words, up to 60 characters."}, "season": _SEASON},
+        {"query": {"type": "string", "description": "What to look for, in a few words.", "maxLength": 200}, "season": _SEASON},
         ["query"],
     ),
     _declare(
@@ -173,7 +175,7 @@ def _regulars(rows: List[Dict[str, Any]], weeks: int) -> List[Dict[str, Any]]:
 
 
 def query_ngs_metrics(db, player: Optional[str] = None, position: Optional[str] = None, metric: Optional[str] = None,
-                      order: str = "highest", season: Optional[int] = None) -> dict:
+                      order: Optional[str] = None, season: Optional[int] = None) -> dict:
     seasons = available_seasons(db)
     if not seasons:
         raise LookupFailed("No figures are loaded on this site yet.")
@@ -213,6 +215,7 @@ def query_ngs_metrics(db, player: Optional[str] = None, position: Optional[str] 
     metric = metric or next(iter(MEANINGS[position]))
     if metric not in known:
         raise LookupFailed(f"metric must be one of: {', '.join(known)}.")
+    order = order or ("lowest" if metric in LOWER_IS_BETTER else "highest")
     rows = [row for row in rows if row.get(metric) is not None]
     rows.sort(key=lambda row: (row[metric] if order == "lowest" else -row[metric], row["player_name"]))
     return {

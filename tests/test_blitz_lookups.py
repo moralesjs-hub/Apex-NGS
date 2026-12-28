@@ -12,7 +12,9 @@ from tests.conftest import passer, receiver
 TEAMS = {"sports": [{"leagues": [{"teams": [{"team": team} for team in (
     {"id": "1", "displayName": "Atlanta Falcons", "abbreviation": "ATL", "name": "Falcons"},
     {"id": "12", "displayName": "Kansas City Chiefs", "abbreviation": "KC", "name": "Chiefs"},
-    {"id": "14", "displayName": "Los Angeles Rams", "abbreviation": "LA", "name": "Rams"},
+    {"id": "14", "displayName": "Los Angeles Rams", "abbreviation": "LAR", "name": "Rams", "location": "Los Angeles"},
+    {"id": "24", "displayName": "Los Angeles Chargers", "abbreviation": "LAC", "name": "Chargers", "location": "Los Angeles"},
+    {"id": "25", "displayName": "San Francisco 49ers", "abbreviation": "SF", "name": "49ers"},
     {"id": "../../x", "displayName": "Odd Team", "abbreviation": "ODD"},
 )]}]}]}
 
@@ -65,12 +67,29 @@ def test_an_answer_is_kept_and_a_failure_is_not():
     assert len(get.asked) == 3
 
 
-@pytest.mark.parametrize("wanted, name", [("KC", "Kansas City Chiefs"), ("chiefs", "Kansas City Chiefs"), ("LA", "Los Angeles Rams"), ("Atlanta", "Atlanta Falcons")])
+@pytest.mark.parametrize("wanted, name", [("KC", "Kansas City Chiefs"), ("chiefs", "Kansas City Chiefs"), ("LA", "Los Angeles Rams"), ("Atlanta", "Atlanta Falcons"),
+    ("LA Rams", "Los Angeles Rams"), ("la chargers", "Los Angeles Chargers"), ("Niners", "San Francisco 49ers"), ("Falc", "Atlanta Falcons"),
+])
 def test_a_team_is_found_by_its_whole_name_first(wanted, name):
     assert espn._team(Espn(), "nfl", wanted)[1] == name
 
 
-@pytest.mark.parametrize("unknown", ["Nobodies", "ODD", " "])
+def test_a_city_with_two_teams_is_asked_about():
+    with pytest.raises(LookupFailed) as error:
+        espn._team(Espn(), "nfl", "Los Angeles")
+    assert str(error.value) == "Los Angeles could be: Los Angeles Rams, Los Angeles Chargers. Say which one."
+
+
+def test_a_list_that_is_cut_says_so():
+    events = [game(n, "pre", "x") for n in range(20)]
+    assert espn.get_live_scores(Espn(scoreboard={"events": events}), "nba")["note"] == "Only the first 18 of 20 games."
+    assert "note" not in espn.get_live_scores(Espn(scoreboard={"events": events[:18]}), "nhl")
+    teams = [{"team": {"displayName": f"T{n}"}} for n in range(40)]
+    table = espn.get_standings(Espn(standings={"children": [{"standings": {"entries": teams}}]}), "ncaab")
+    assert table["note"] == "Only the first 32 of 40 teams." and len(table["standings"]) == 32
+
+
+@pytest.mark.parametrize("unknown", ["Nobodies", "ODD", " ", "tlanta"])
 def test_an_unknown_team_or_an_odd_id_never_reaches_an_address(unknown):
     get = Espn()
     with pytest.raises(LookupFailed):
@@ -176,6 +195,27 @@ def test_leaders_leave_out_who_hardly_played(look_up):
     assert [row["player"] for row in look_up("query_ngs_metrics", position="WR", metric="separation")["leaders"]] == ["Ja'Marr Chase"]
     assert [row["player"] for row in look_up("query_ngs_metrics", position="TE")["leaders"]] == ["Brock Bowers"]
     assert look_up("query_ngs_metrics", position="RB")["leaders"][0]["yards_over_expected"] == 12.0
+
+
+def test_leaders_start_with_the_best_also_when_lower_is_better(look_up, db):
+    db.add_all([PlayerStat(player_id=f"c{rating}", player_name=f"Corner {rating}", position="cb", team="NYJ", season=2025, week=0,
+                           stats={"rating_allowed": float(rating)}) for rating in (90, 60, 120)])
+    db.commit()
+
+    def first(**args):
+        return look_up("query_ngs_metrics", position="CB", metric="rating_allowed", **args)["leaders"][0]["player"]
+
+    assert (first(), first(order="highest")) == ("Corner 60", "Corner 120")
+
+
+def test_a_search_of_the_reports_may_be_a_sentence(look_up, monkeypatch):
+    asked = []
+    monkeypatch.setattr(tools.ScoutingAgent, "embed_text", lambda self, text: asked.append(text) or [])
+    for length, says in ((200, "can't be searched"), (201, "up to 200")):
+        with pytest.raises(LookupFailed) as error:
+            look_up("search_scouting_reports", query="x" * length)
+        assert says in str(error.value)
+    assert asked == ["x" * 200]
 
 
 @pytest.mark.parametrize("args, says", [

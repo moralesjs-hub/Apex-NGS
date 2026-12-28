@@ -29,6 +29,10 @@ MOST_BYTES = 25_000_000  # the NFL's injuries are about 12 million, everything e
 MOST_KEPT = 300
 DOWN = "ESPN isn't answering right now."
 
+# Short names in lower case. ESPN writes LAR where others write LA for the Rams.
+SHORT_CITIES = {"la": "los angeles", "ny": "new york"}
+NICKNAMES = {"nfl": {"la": "lar", "niners": "49ers"}}
+
 Get = Callable[[str, Dict[str, str]], dict]
 
 _kept: Dict[tuple, Tuple[float, Any]] = {}  # until when, and what
@@ -97,6 +101,10 @@ def _tidy(**values: Any) -> dict:
     return {name: value for name, value in values.items() if value not in (None, "", [], {})}
 
 
+def _cut(most: int, total: int, what: str) -> Optional[str]:
+    return f"Only the first {most} of {total} {what}." if total > most else None
+
+
 def _when(value: Any) -> Optional[str]:
     try:
         moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
@@ -152,10 +160,10 @@ def get_live_scores(get: Get, league: str, date: Optional[str] = None) -> dict:
 
     def load():
         data = get(f"{SITE}/{LEAGUES[league]}/scoreboard", {"dates": date} if date else {})
-        return [_game(event) for event in _items(data.get("events"))[:18]]
+        events = _items(data.get("events"))
+        return _tidy(games=[_game(event) for event in events[:18]], note=_cut(18, len(events), "games"))
 
-    games = _keep(("scores", league, date), 30, load)
-    return {"league": league, "date": date or "current", "games": games or "No games are listed."}
+    return {"league": league, "date": date or "current", "games": "No games are listed.", **_keep(("scores", league, date), 30, load)}
 
 
 def get_game_summary(get: Get, league: str, gameId: str) -> dict:
@@ -206,9 +214,14 @@ def get_standings(get: Get, league: str) -> dict:
                     team=_text(_dict(entry.get("team")).get("displayName")), record=record,
                     winPct=stats.get("winPercent"), streak=stats.get("streak"), points=stats.get("points"),
                 ))
-        return {"league": league, "standings": rows[:32]}
+        return _tidy(league=league, standings=rows[:32], note=_cut(32, len(rows), "teams"))
 
     return _keep(("standings", league), 300, load)
+
+
+def _full(name: str) -> str:
+    """In lower case, with LA and NY written out, so that both ways of writing a city match."""
+    return " ".join(SHORT_CITIES.get(word, word) for word in name.lower().split())
 
 
 def _team(get: Get, league: str, query: str) -> Tuple[str, str]:
@@ -218,17 +231,20 @@ def _team(get: Get, league: str, query: str) -> Tuple[str, str]:
         teams = [_dict(item.get("team")) for item in _items(_first(_first(data.get("sports")).get("leagues")).get("teams"))]
         return [
             (team["id"], _text(team.get("displayName")) or "Unknown",
-             [str(team.get(key) or "").lower() for key in ("abbreviation", "displayName", "name", "nickname", "location")])
+             [_full(str(team.get(key) or "")) for key in ("abbreviation", "displayName", "name", "nickname", "location")])
             for team in teams if re.fullmatch(r"[0-9]{1,10}", str(team.get("id")))
         ]
 
     wanted = query.strip().lower()
+    wanted = _full(NICKNAMES.get(league, {}).get(wanted, wanted))
     teams = _keep(("teams", league), 3600, load)
-    # Whole names go first, or else "LA" would be Atlanta.
-    for fits in (lambda name: name == wanted, lambda name: wanted in name):
-        for team_id, name, names in teams:
-            if wanted and any(fits(known) for known in names):
-                return str(team_id), name
+    # Whole names go first, then the start of any word in one.
+    for pattern in (rf"^{re.escape(wanted)}$", rf"(?<!\w){re.escape(wanted)}"):
+        found = [(str(team_id), name) for team_id, name, names in teams if wanted and any(re.search(pattern, known) for known in names)]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise LookupFailed(f"{query} could be: {', '.join(name for _, name in found[:8])}. Say which one.")
     raise LookupFailed(f"No {league.upper()} team is called {query}.")
 
 
@@ -282,7 +298,7 @@ def get_team_roster(get: Get, league: str, team: str) -> dict:
                     jersey=_text(player.get("jersey")), status=_text(_dict(player.get("status")).get("name")),
                 ))
         return _tidy(team=name, players=players[:60],
-                     note=f"Only the first 60 of {len(players)} players." if len(players) > 60 else None)
+                     note=_cut(60, len(players), "players"))
 
     return _keep(("roster", league, team_id), 3600, load)
 
