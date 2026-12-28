@@ -13,6 +13,16 @@ it("finds a team by name, city, code and short form", () => {
   expect(findTeams("giants").map((t) => t.league)).toEqual(["NFL", "MLB"]);
 });
 
+it("knows what fans call them", () => {
+  for (const [typed, name] of [
+    ["sixers", "Philadelphia 76ers"], ["dubs", "Golden State Warriors"], ["habs", "Montreal Canadiens"], ["pats", "New England Patriots"],
+    ["bucs", "Tampa Bay Buccaneers"], ["cavs", "Cleveland Cavaliers"], ["mavs", "Dallas Mavericks"], ["wolves", "Minnesota Timberwolves"],
+    ["yanks", "New York Yankees"], ["utah m", "Utah Mammoth"], ["tempo", "Toronto Tempo"], ["portland fire", "Portland Fire"],
+  ] as const) expect(first(typed), typed).toBe(name);
+  expect(findTeams("bolts").map((t) => t.name)).toEqual(["Los Angeles Chargers", "Tampa Bay Lightning"]);
+  expect(findTeams("sox").map((t) => t.name)).toEqual(["Boston Red Sox", "Chicago White Sox"]);
+});
+
 it("sees through typing mistakes", () => {
   expect(first("Cheifs")).toBe("Kansas City Chiefs");
   expect(first("cheif")).toBe("Kansas City Chiefs");

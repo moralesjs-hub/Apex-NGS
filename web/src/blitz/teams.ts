@@ -26,14 +26,23 @@ const OTHERS: Record<string, string[]> = {
     "EDM Edmonton Oilers", "FLA Florida Panthers", "LAK Los Angeles Kings", "MIN Minnesota Wild", "MTL Montreal Canadiens",
     "NSH Nashville Predators", "NJD New Jersey Devils", "NYI New York Islanders", "NYR New York Rangers", "OTT Ottawa Senators",
     "PHI Philadelphia Flyers", "PIT Pittsburgh Penguins", "SJS San Jose Sharks", "SEA Seattle Kraken", "STL St. Louis Blues",
-    "TBL Tampa Bay Lightning", "TOR Toronto Maple Leafs", "UTA Utah Hockey Club", "VAN Vancouver Canucks", "VGK Vegas Golden Knights",
+    "TBL Tampa Bay Lightning", "TOR Toronto Maple Leafs", "UTA Utah Mammoth", "VAN Vancouver Canucks", "VGK Vegas Golden Knights",
     "WSH Washington Capitals", "WPG Winnipeg Jets",
   ],
   WNBA: [
     "ATL Atlanta Dream", "CHI Chicago Sky", "CON Connecticut Sun", "DAL Dallas Wings", "GSV Golden State Valkyries", "IND Indiana Fever",
     "LVA Las Vegas Aces", "LAS Los Angeles Sparks", "MIN Minnesota Lynx", "NYL New York Liberty", "PHX Phoenix Mercury",
-    "SEA Seattle Storm", "WAS Washington Mystics",
+    "POR Portland Fire", "SEA Seattle Storm", "TOR Toronto Tempo", "WAS Washington Mystics",
   ],
+};
+
+/** What fans call them. "Sox" stays out, because it is in both names. */
+const SHORT_FORMS: Record<string, string[]> = {
+  "Los Angeles Chargers": ["bolts"], "Tampa Bay Lightning": ["bolts"], "Arizona Cardinals": ["cards"], "St. Louis Cardinals": ["cards"],
+  "Philadelphia 76ers": ["sixers"], "Golden State Warriors": ["dubs"], "Cleveland Cavaliers": ["cavs"], "Dallas Mavericks": ["mavs"],
+  "Minnesota Timberwolves": ["wolves", "t-wolves"], "New York Yankees": ["yanks"], "Arizona Diamondbacks": ["dbacks", "d-backs"],
+  "Toronto Blue Jays": ["jays"], "Washington Nationals": ["nats"], "Montreal Canadiens": ["habs"], "Washington Capitals": ["caps"],
+  "Colorado Avalanche": ["avs"], "Nashville Predators": ["preds"], "New York Islanders": ["isles"], "Carolina Hurricanes": ["canes"],
 };
 
 const NFL = Object.entries(FULL_NAMES).map(([code, name]) => ({ code, name, league: "NFL", nickname: NICKNAMES[code]!.toLowerCase() }));
@@ -70,10 +79,10 @@ export function findTeams(typed: string, without: string[] = [], most = 6): Team
 
   const fitting = best(open.map((team) => {
     const name = team.name.toLowerCase();
-    const score = team.code.toLowerCase() === query || team.nickname === query || name === query ? 0
+    const score = team.code.toLowerCase() === query || team.nickname === query || name === query || SHORT_FORMS[team.name]?.includes(query) ? 0
       : team.nickname.startsWith(query) || name.startsWith(query) ? 1
       : name.includes(query) ? 2
-      // Knows short forms such as Niners and Bucs.
+      // Knows more short forms, such as Niners and Bucs.
       : team.league === "NFL" && fitOf({ player_id: "", player_name: "", team: team.code }, query) !== null ? 3
       : null;
     return { team, score };
