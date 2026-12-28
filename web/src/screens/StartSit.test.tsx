@@ -50,7 +50,7 @@ const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
   if (url.startsWith("/api/fantasy/track-record")) return json(record);
   if (url === "/api/fantasy/pick") return pick(body);
   if (url === "/api/fantasy/ask") return ask(body);
-  if (url === "/api/system/status") return json({ seasons: [2025], indexed_dossiers: {}, gemini_configured: false, primary_model: "a", fallback_model: "b" });
+  if (url === "/api/system/status") return json({ seasons: [2025], indexed_dossiers: {}, ai_configured: false, ai_model: "a" });
   return seasons();
 });
 const sent = (path: string) =>
@@ -262,11 +262,11 @@ it("shows the numbers openly when the AI text was dropped", async () => {
 });
 
 it("never repeats a failed question by itself", async () => {
-  ask = () => json({ detail: "Gemini isn't answering." }, 503);
+  ask = () => json({ detail: "The AI isn't answering." }, 503);
   const user = open("?p=c,j");
   await headline();
   await user.type(screen.getByLabelText("Your question"), "a?{Enter}");
-  await screen.findByText("Gemini isn't answering.");
+  await screen.findByText("The AI isn't answering.");
   expect(sent("ask")).toHaveLength(1);
   ask = () => json(answer());
   await user.click(screen.getByRole("button", { name: "Ask again" }));
@@ -381,7 +381,7 @@ it("says next to the question box where questions go and what is kept", async ()
   open("?p=c,j");
   await headline();
   const privacy = document.getElementById(screen.getByLabelText("Your question").getAttribute("aria-describedby")!)!;
-  expect(privacy.textContent).toMatch(/Google's Gemini.*can't answer.*90 days/);
+  expect(privacy.textContent).toMatch(/AI model through Vercel AI Gateway.*can't answer.*90 days/);
 });
 
 it("brings back the players, week and scoring after a visit to another screen, without giving them to it", async () => {

@@ -32,7 +32,7 @@ export function Search() {
   const client = useQueryClient();
 
   const canIndex = status.data?.can_index === true;
-  const hasKey = status.data?.gemini_configured === true;
+  const hasKey = status.data?.ai_configured === true;
   const off = status.data !== undefined && !hasKey;
   // Not every season has reports. Without any for the one on screen, search the newest that has some.
   const counts = status.data?.indexed_dossiers ?? {};
@@ -46,7 +46,7 @@ export function Search() {
       postJson<SearchResponse>("/api/analytics/semantic-search", { query, limit: LIMIT, season: searched }, SEARCH_TIMEOUT_MS),
     enabled: hasKey && indexed > 0 && query !== "",
     placeholderData: keepPreviousData,
-    // Each try can take 30 seconds and uses Gemini quota, so the user decides whether to repeat it.
+    // Each try can take 30 seconds and costs money, so the user decides whether to repeat it.
     retry: false,
   });
 
@@ -106,7 +106,7 @@ export function Search() {
               <p>
                 {index.data.indexed_count > 0
                   ? `Indexed ${index.data.indexed_count} ${index.data.indexed_count === 1 ? "player" : "players"} for ${index.variables}.`
-                  : `No players were indexed for ${index.variables}. Check that GEMINI_API_KEY is valid and has quota left.`}
+                  : `No players were indexed for ${index.variables}. Check that AI_GATEWAY_API_KEY is valid and has credit left.`}
               </p>
             ) : index.isError ? (
               <p className={css.error}>
@@ -128,7 +128,7 @@ export function Search() {
       ) : !hasKey ? (
         <Message title="Search is off right now.">
           You can still look players up by name under <ScreenLink path="/receivers">Players</ScreenLink>.
-          <DevHint>To turn it on, add <code>GEMINI_API_KEY</code> to <code>.env</code> and restart the API.</DevHint>
+          <DevHint>To turn it on, add <code>AI_GATEWAY_API_KEY</code> to <code>.env</code> and restart the API.</DevHint>
         </Message>
       ) : indexed === 0 ? (
         !indexing && (
@@ -148,11 +148,11 @@ export function Search() {
       ) : (
         <>
           {search.isError ? (
-            // 400 means that Gemini gave no answer, and the API words it for developers.
+            // 400 means that the AI gave no answer, and the API words it for developers.
             search.error instanceof ApiError && search.error.status === 400 ? (
               <Message title="The search didn't work" onRetry={() => void search.refetch()}>
                 Try again in a minute.
-                <DevHint>Gemini gave no answer. Check that the key is valid and has quota left.</DevHint>
+                <DevHint>The AI gave no answer. Check that the key is valid and has credit left.</DevHint>
               </Message>
             ) : (
               <Message title={search.error.message} onRetry={() => void search.refetch()}>The search didn't finish.</Message>

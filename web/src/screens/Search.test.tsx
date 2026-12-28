@@ -10,13 +10,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const match = (id: string, name: string, score: number) =>
   ({ player_id: id, player_name: name, season: 2026, dossier: `Report on ${name}`, similarity_score: score });
 
-let gemini: boolean;
+let ai: boolean;
 let canIndex: boolean | undefined;
 let indexed: Record<string, number>;
 let search: () => Promise<Response>;
 let index: () => Promise<Response>;
 const fetchMock = vi.fn(async (url: string, _init: RequestInit = {}) => {
-  if (url === "/api/system/status") return json({ seasons: [2026], indexed_dossiers: indexed, gemini_configured: gemini, can_index: canIndex });
+  if (url === "/api/system/status") return json({ seasons: [2026], indexed_dossiers: indexed, ai_configured: ai, can_index: canIndex });
   if (url.startsWith("/api/analytics/receivers")) return json({ data: [{ player_id: "w", player_name: "Jakobi Meyers" }] });
   if (url.startsWith("/api/analytics/qbs")) return json({ data: [{ player_id: "q", player_name: "Jared Goff" }] });
   if (url.startsWith("/api/scout/batch-index")) return index();
@@ -26,7 +26,7 @@ const searches = () =>
   fetchMock.mock.calls.filter(([url]) => url.endsWith("semantic-search")).map(([, init]) => JSON.parse(String(init?.body)) as unknown);
 
 beforeEach(() => {
-  gemini = true;
+  ai = true;
   canIndex = true;
   indexed = { "2026": 10 };
   search = async () => json({ results: [], total_indexed: 10 });
@@ -49,19 +49,19 @@ function open(url = "/search") {
 }
 
 it("says that search is off, without a form, and tells only a developer how to turn it on", async () => {
-  gemini = false;
+  ai = false;
   open("/search?q=burner");
   expect(await screen.findByText("Search is off right now.")).toBeTruthy();
   expect(screen.queryByRole("searchbox")).toBeNull();
   expect(screen.queryAllByRole("button")).toEqual([]);
-  expect(screen.getByText("GEMINI_API_KEY")).toBeTruthy();
+  expect(screen.getByText("AI_GATEWAY_API_KEY")).toBeTruthy();
   expect(searches()).toEqual([]);
   cleanup();
 
   vi.stubEnv("DEV", false);
   open("/search");
   await screen.findByText("Search is off right now.");
-  expect(document.body.textContent).not.toMatch(/gemini|key|api/i);
+  expect(document.body.textContent).not.toMatch(/gateway|key|api/i);
 });
 
 it("searches what was typed and links each player to the right screen", async () => {

@@ -118,7 +118,7 @@ export function StartSitAsk({ pick, thread, questions, limitMessage, onAsk }: Pr
           </form>
           {room <= 60 && <p className={`muted ${css.fine}`} role="status">{room} characters left</p>}
           <p id="ask-privacy" className={`muted ${css.fine}`}>
-            Questions are sent to Google's Gemini, so leave out personal details. If we can't answer one, we keep its
+            Questions go to an AI model through Vercel AI Gateway, so leave out personal details. If we can't answer one, we keep its
             text for 90 days so we can add what's missing.
           </p>
         </>
