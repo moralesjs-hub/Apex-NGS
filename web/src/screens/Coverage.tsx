@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useState } from "react";
 import { useMatchup, useReceivers, type Matchup, type Receiver, type Scheme } from "../api";
 import { useSeason, useUrlState } from "../state";
@@ -153,7 +154,7 @@ function Projections({ matchup, busy }: { matchup: Matchup; busy: boolean }) {
                 />
                 <ShellGlyph cover={s.cover} />
                 <span className={css.name}>
-                  <strong>{s.name}</strong>
+                  <strong>{s.name}<Check size={16} strokeWidth={1.75} className={css.check} aria-hidden="true" /></strong>
                   <span className={css.detail}>{s.detail}</span>
                 </span>
                 <span className={css.separation}>

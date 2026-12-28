@@ -68,7 +68,7 @@
 .result h2:focus, .rosterHead h2:focus { outline: none; }
 .toggle { white-space: nowrap; padding: 0 12px 0 10px; }
 .toggle svg { flex: none; }
-.toggle[aria-pressed="true"] { background: var(--raised); border-color: var(--accent); }
+.toggle[aria-pressed="true"] { background: var(--raised); }
 .toggle[aria-pressed="true"] svg { color: var(--accent-bright); }
 .points { display: grid; align-content: start; justify-items: end; color: var(--muted); font-size: 13px; line-height: 1.35; white-space: nowrap; }
 .points b { color: var(--chalk); font-size: 18px; font-weight: 620; line-height: 22px; }
