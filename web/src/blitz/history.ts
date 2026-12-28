@@ -49,7 +49,13 @@ export function titleOf(messages: Message[]): string {
 
 const newestFirst = (chats: Chat[]) => chats.sort((a, b) => b.updated - a.updated).slice(0, MAX_CHATS);
 
-export function loadChats(): Chat[] {
+/** The saved chats, or `otherwise` when the browser doesn't let them be read. */
+export function loadChats(otherwise: Chat[] = []): Chat[] {
+  try {
+    window.localStorage.getItem(CHATS_KEY);
+  } catch {
+    return otherwise;
+  }
   const chats = rows(read(CHATS_KEY)).flatMap((row): Chat[] => {
     const messages = rows(row.messages).flatMap(cleaned);
     if (typeof row.id !== "string" || !Number.isFinite(row.updated) || messages.length === 0) return [];
@@ -58,16 +64,19 @@ export function loadChats(): Chat[] {
   return newestFirst(chats);
 }
 
-/** Saves what fits, leaving out the oldest chats when the browser's storage is full. False when nothing could be saved. */
-export function saveChats(chats: Chat[]): boolean {
+/** All of them, only the newest, or none. */
+export type Saved = "all" | "newest" | "none";
+
+/** Saves what fits, leaving out the oldest chats when the browser's storage is full. Gives back the ones that were saved. */
+export function saveChats(chats: Chat[]): Chat[] {
   let kept = chats;
   for (;;) {
     try {
       if (kept.length === 0) window.localStorage.removeItem(CHATS_KEY);
       else window.localStorage.setItem(CHATS_KEY, JSON.stringify(kept));
-      return kept.length > 0 || chats.length === 0;
+      return kept;
     } catch {
-      if (kept.length <= 1) return false;
+      if (kept.length <= 1) return [];
       kept = kept.slice(0, -1);
     }
   }
@@ -82,7 +91,10 @@ export function withChat(chats: Chat[], id: string, messages: Message[]): Chat[]
 
 export function loadPreferences(): Preferences {
   const saved = read(PREFERENCES_KEY) as Partial<Record<keyof Preferences, unknown>> | null;
-  const teams = Array.isArray(saved?.teams) ? saved.teams.filter((team): team is string => typeof team === "string") : [];
+  const teams = (Array.isArray(saved?.teams) ? saved.teams : [])
+    .filter((team): team is string => typeof team === "string")
+    // Its name until 2025. The API only takes the new one.
+    .map((team) => (team === "Utah Hockey Club" ? "Utah Mammoth" : team));
   return {
     teams: [...new Set(teams)].slice(0, MAX_TEAMS),
     format: typeof saved?.format === "string" && Object.hasOwn(FORMATS, saved.format) ? (saved.format as Format) : "none",

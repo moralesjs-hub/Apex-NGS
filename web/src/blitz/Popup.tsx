@@ -2,7 +2,7 @@ import { Maximize2, X } from "lucide-react";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { Chat } from "./Chat";
-import { useBlitz } from "./state";
+import { isTouch, useBlitz } from "./state";
 import css from "./Popup.module.css";
 
 const PHONE = "(max-width: 760px)";
@@ -24,8 +24,7 @@ export function Popup() {
     if (phone) box.showModal();
     else box.show();
     // On a touch screen, focus in the field would bring up the keyboard over the examples.
-    const touch = window.matchMedia?.("(pointer: coarse)").matches;
-    box.querySelector<HTMLElement>(touch ? "h2" : "textarea")?.focus();
+    box.querySelector<HTMLElement>(isTouch() ? "h2" : "textarea")?.focus();
     return () => box.close();
   }, [phone]);
 

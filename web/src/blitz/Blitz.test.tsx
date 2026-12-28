@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { BlitzLauncher, BlitzProvider } from "./Blitz";
 import { BlitzPage } from "./BlitzPage";
-import { loadChats } from "./history";
+import { type Chat, loadChats, saveChats } from "./history";
 
 /** The requests that were made, and a way to answer each of them bit by bit. */
 let calls: { body: { messages: { content: string }[]; page: string }; signal: AbortSignal; say: (...events: object[]) => Promise<void>; end: () => Promise<void> }[];
@@ -34,6 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -226,4 +227,132 @@ it("says which pictures it can read", async () => {
   open("/blitz");
   fireEvent.paste(await field(), { clipboardData: { files: [new File(["x"], "a.heic", { type: "image/heic" })] } });
   expect((await screen.findByRole("alert")).textContent).toContain("PNG, JPEG and WebP");
+});
+
+const chat = (id: string, updated: number): Chat => ({ id, title: id, updated, messages: [{ role: "user", content: id }] });
+const files = (...list: File[]) => ({ dataTransfer: { types: ["Files"], files: list, dropEffect: "copy" } });
+
+it("only takes the lower part of a phone for a keyboard while something is typed", async () => {
+  // A page that is too wide for a moment, or a keyboard, leaves the same numbers.
+  vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { scale: 1, offsetTop: 0, height: 300 }));
+  render(<MemoryRouter><input aria-label="Search" /><Site page="/teams" /></MemoryRouter>);
+  const frame = () => act(() => new Promise((resolve) => { requestAnimationFrame(() => resolve(undefined)); }));
+  await frame();
+  expect(launcher().hidden).toBe(false);
+  const button = launcher();
+  act(() => screen.getByRole("textbox", { name: "Search" }).focus());
+  await frame();
+  expect(button.hidden).toBe(true);
+  act(() => screen.getByRole("textbox", { name: "Search" }).blur());
+  await frame();
+  expect(button.hidden).toBe(false);
+});
+
+it("doesn't bring back chats that another tab deleted, and keeps those it couldn't save", async () => {
+  saveChats([chat("Old", 1)]);
+  const { user } = open("/blitz");
+  const titles = () => within(screen.getByRole("complementary", { name: "Your chats" })).queryAllByRole("button", { name: /^Delete chat/ }).map((b) => b.getAttribute("aria-label"));
+  expect(titles()).toEqual(["Delete chat: Old"]);
+  window.localStorage.clear();
+  await user.type(await field(), "New{Enter}");
+  await calls[0]!.say(text("Yes"), done);
+  expect(loadChats().map((c) => c.title)).toEqual(["New"]);
+
+  const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  await user.type(await field(), "Unsaved{Enter}");
+  await calls[1]!.say(text("Yes"), done);
+  expect(titles()).toEqual(["Delete chat: Unsaved", "Delete chat: New"]);
+  expect(screen.getByText(/no room to save your chats/)).toBeTruthy();
+  set.mockRestore();
+  await user.type(await field(), "More{Enter}");
+  await calls[2]!.say(text("Yes"), done);
+  expect(loadChats().map((c) => c.title)).toEqual(["Unsaved", "New"]);
+});
+
+it("shows only the chats that were kept when the storage is full, and says so", async () => {
+  saveChats([chat("Second", 2), chat("First", 1)]);
+  const { user } = open("/blitz");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("full", "QuotaExceededError"); });
+  await user.type(await field(), "Third{Enter}");
+  await calls[0]!.say(text("Yes"), done);
+  expect(screen.queryByRole("button", { name: "Delete chat: First" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Delete chat: Second" })).toBeTruthy();
+  expect(screen.getByText(/your oldest chats were removed/)).toBeTruthy();
+});
+
+it("keeps the focus near when a button goes away", async () => {
+  saveChats([chat("C", 3), chat("B", 2), chat("A", 1)]);
+  const { user } = open("/blitz");
+  const focus = () => document.activeElement!;
+  await user.type(await field(), "Hi{Enter}");
+  await user.click(screen.getByRole("button", { name: "Stop the answer" }));
+  expect(focus()).toBe(await field());
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  expect(focus()).toBe(await field());
+
+  await user.click(screen.getByRole("button", { name: "Delete chat: C" }));
+  expect(focus().textContent).toMatch(/^B/);
+  await user.click(screen.getByRole("button", { name: "Delete chat: A" }));
+  expect(focus().textContent).toMatch(/^B/);
+  await user.click(screen.getByRole("button", { name: "Delete all" }));
+  await user.click(screen.getByRole("button", { name: "Keep them" }));
+  expect(focus()).toBe(screen.getByRole("button", { name: "Delete all" }));
+  await user.click(focus());
+  await user.click(screen.getByRole("button", { name: "Delete all chats" }));
+  expect(focus()).toBe(await field());
+
+  await user.click(screen.getByRole("button", { name: "My teams" }));
+  const close = screen.getByRole("button", { name: "Close my teams" });
+  const input = screen.getByRole("combobox", { name: "Favorite teams" });
+  for (const team of ["Bears", "Lions", "Packers", "Vikings", "Cowboys", "Eagles", "Giants", "Commanders", "Saints", "Falcons", "Panthers"]) await user.type(input, `${team}{Enter}`);
+  expect(focus()).toBe(input);
+  await user.type(input, "Rams{Enter}");
+  expect(focus()).toBe(close);
+  await user.click(screen.getByRole("button", { name: "Remove Chicago Bears" }));
+  expect(focus()).toBe(screen.getByRole("button", { name: "Remove Detroit Lions" }));
+  for (const button of screen.getAllByRole("button", { name: /^Remove / })) await user.click(button);
+  expect(focus()).toBe(close);
+});
+
+it("takes a file anywhere in the chat, and doesn't let one beside it leave the page", async () => {
+  const { user } = open();
+  await user.click(launcher());
+  await field();
+  const page = screen.getByTestId("address");
+  expect(fireEvent.dragOver(page, files())).toBe(false);
+  expect(fireEvent.drop(page, files(new File(["x"], "a.txt")))).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "My teams" }));
+  expect(fireEvent.drop(screen.getByRole("heading", { name: "Blitz" }), files(new File(["x"], "a.txt", { type: "text/plain" })))).toBe(false);
+  expect(screen.getByRole("alert").textContent).toBe("Blitz can only read pictures. Add a PNG, JPEG or WebP.");
+  expect(screen.queryByRole("button", { name: "Close my teams" })).toBeNull();
+  // With the chat closed, the page is the browser's again.
+  await user.click(screen.getByRole("button", { name: "Close Blitz" }));
+  expect(fireEvent.drop(page, files(new File(["x"], "a.txt")))).toBe(true);
+});
+
+it("leaves the pictures behind when another chat opens", async () => {
+  saveChats([chat("Old", 1)]);
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close() {} }));
+  const { user } = open("/blitz");
+  const add = async () => {
+    fireEvent.paste(await field(), { clipboardData: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+    await screen.findByRole("button", { name: "Remove a.png" });
+  };
+  await add();
+  await user.click(screen.getByRole("button", { name: /^Old/ }));
+  expect(screen.queryByRole("button", { name: "Remove a.png" })).toBeNull();
+  await add();
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  expect(screen.queryByRole("button", { name: "Remove a.png" })).toBeNull();
+});
+
+it("says when the browser blocks copying", async () => {
+  const { user } = open("/blitz");
+  await user.type(await field(), "Hi{Enter}");
+  await calls[0]!.say(text("Yes"), done);
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("no"));
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(await screen.findByRole("button", { name: "Your browser blocked copying" })).toBeTruthy();
 });

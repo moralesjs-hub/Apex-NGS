@@ -6,7 +6,7 @@ import { badges, MAX_LETTERS, MAX_PICTURES, type Message } from "./chat";
 import { HistoryList } from "./HistoryList";
 import { MyTeams } from "./MyTeams";
 import { PICTURE_TYPES, PictureError, picturesIn, shrink } from "./pictures";
-import { useBlitz } from "./state";
+import { focusField, useBlitz } from "./state";
 import css from "./Chat.module.css";
 
 const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -30,11 +30,59 @@ interface Props {
 }
 
 export function Chat({ heading, actions, wide, onLeave }: Props) {
-  const { messages, startNew, preferences } = useBlitz();
+  const { messages, startNew, preferences, pictures, setPictures, field } = useBlitz();
   const [panel, setPanel] = useState<"history" | "teams" | null>(null);
   const history = useRef<HTMLButtonElement>(null);
   const teams = useRef<HTMLButtonElement>(null);
+  const [over, setOver] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [problem, setProblem] = useState("");
+  const section = useRef<HTMLElement>(null);
+  /** What has the focus in here. */
+  const focused = useRef<HTMLElement | null>(null);
   const chosen = preferences.teams.length > 0 || preferences.format !== "none";
+
+  // A button that goes away or stops working takes the focus with it, such as Stop. So it moves to the panel's first button or the field.
+  useLayoutEffect(() => {
+    const from = focused.current;
+    if (!from || (from.isConnected && !from.matches(":disabled"))) return;
+    focused.current = null;
+    if (document.activeElement !== from && document.activeElement !== document.body) return;
+    const inPanel = section.current!.querySelector<HTMLElement>("[data-side] button");
+    if (inPanel) inPanel.focus();
+    else focusField(field.current);
+  });
+
+  // The browser would open a file that is dropped beside the chat, and leave the page.
+  useEffect(() => {
+    const refuse = (event: DragEvent) => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files") || (event.target as Element).matches?.("input[type=file]")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
+
+  async function add(files: File[]) {
+    if (files.length === 0 || adding) return;
+    const room = MAX_PICTURES - pictures.length;
+    setProblem(files.length > room ? `You can add ${MAX_PICTURES} pictures to a message.` : "");
+    setAdding(true);
+    for (const file of files.slice(0, room)) {
+      try {
+        const picture = await shrink(file);
+        setPictures((now) => [...now, picture].slice(0, MAX_PICTURES));
+      } catch (error) {
+        setProblem(error instanceof PictureError ? error.message : "This picture can't be added. Try another one.");
+      }
+    }
+    setAdding(false);
+  }
 
   function close() {
     (panel === "history" ? history : teams).current?.focus();
@@ -42,7 +90,27 @@ export function Chat({ heading, actions, wide, onLeave }: Props) {
   }
 
   return (
-    <section className={css.chat} aria-label="Chat with Blitz" data-wide={wide}>
+    <section
+      ref={section}
+      className={css.chat}
+      aria-label="Chat with Blitz"
+      data-wide={wide}
+      data-over={over || undefined}
+      onFocus={(event) => { focused.current = event.target; }}
+      onBlur={(event) => { if (document.activeElement !== event.target) focused.current = null; }}
+      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setOver(true); } }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
+      onDrop={(event) => {
+        setOver(false);
+        if (event.dataTransfer.files.length === 0) return;
+        event.preventDefault();
+        // The field is behind an open panel.
+        setPanel(null);
+        const files = picturesIn(event.dataTransfer.files);
+        if (files.length > 0) void add(files);
+        else setProblem("Blitz can only read pictures. Add a PNG, JPEG or WebP.");
+      }}
+    >
       <header className={css.top}>
         {heading}
         <div className={css.tools}>
@@ -59,7 +127,9 @@ export function Chat({ heading, actions, wide, onLeave }: Props) {
         </div>
       </header>
       <div className={css.body}>
-        <Conversation inert={panel !== null} onLeave={onLeave} onTeams={chosen ? undefined : () => setPanel("teams")} />
+        <Conversation inert={panel !== null} onLeave={onLeave} onTeams={chosen ? undefined : () => setPanel("teams")}>
+          <Composer adding={adding} problem={problem} setProblem={setProblem} add={add} />
+        </Conversation>
         {panel && (
           <>
             <div className={css.shade} onClick={close} />
@@ -93,17 +163,14 @@ function Panel({ side, title, onClose, children }: { side: "left" | "right"; tit
   );
 }
 
-function Conversation({ inert, onLeave, onTeams }: { inert: boolean; onLeave?: () => void; onTeams?: () => void }) {
-  const { messages, busy, send, pictures, setPictures, chatId } = useBlitz();
+function Conversation({ inert, onLeave, onTeams, children }: { inert: boolean; onLeave?: () => void; onTeams?: () => void; children: ReactNode }) {
+  const { messages, busy, send, chatId } = useBlitz();
   const list = useRef<HTMLDivElement>(null);
   /** Whether to keep the newest text in view. Not while someone reads further up. */
   const follows = useRef(true);
   /** Whether there is a chat to follow. The examples are read from the top. */
   const started = useRef(false);
   started.current = messages.length > 0;
-  const [over, setOver] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [problem, setProblem] = useState("");
 
   useLayoutEffect(() => { follows.current = true; }, [chatId, messages.length]);
   const toNewest = () => {
@@ -118,38 +185,8 @@ function Conversation({ inert, onLeave, onTeams }: { inert: boolean; onLeave?: (
     return () => observer.disconnect();
   }, []);
 
-  async function add(files: File[]) {
-    if (files.length === 0 || adding) return;
-    const room = MAX_PICTURES - pictures.length;
-    setProblem(files.length > room ? `You can add ${MAX_PICTURES} pictures to a message.` : "");
-    setAdding(true);
-    for (const file of files.slice(0, room)) {
-      try {
-        const picture = await shrink(file);
-        setPictures((now) => [...now, picture].slice(0, MAX_PICTURES));
-      } catch (error) {
-        setProblem(error instanceof PictureError ? error.message : "This picture can't be added. Try another one.");
-      }
-    }
-    setAdding(false);
-  }
-
   return (
-    <div
-      className={css.conversation}
-      inert={inert}
-      data-over={over || undefined}
-      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setOver(true); } }}
-      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
-      onDrop={(event) => {
-        setOver(false);
-        if (event.dataTransfer.files.length === 0) return;
-        event.preventDefault();
-        const files = picturesIn(event.dataTransfer.files);
-        if (files.length > 0) void add(files);
-        else setProblem("Blitz can only read pictures. Add a PNG, JPEG or WebP.");
-      }}
-    >
+    <div className={css.conversation} inert={inert}>
       <div
         ref={list}
         className={css.messages}
@@ -185,7 +222,7 @@ function Conversation({ inert, onLeave, onTeams }: { inert: boolean; onLeave?: (
         <Again />
       </div>
       <p role="status" className="sr-only">{busy ? "Blitz is answering" : messages.at(-1)?.role === "assistant" && !messages.at(-1)!.unfinished ? "Blitz answered" : ""}</p>
-      <Composer adding={adding} problem={problem} setProblem={setProblem} add={add} />
+      {children}
       <p className={css.fine}>
         <span>AI can make mistakes · Not affiliated with ESPN</span>
         <span><Link to="/privacy" onClick={onLeave}>Privacy</Link> · <Link to="/terms" onClick={onLeave}>Terms</Link></span>
@@ -237,12 +274,14 @@ const Turn = memo(({ message, coming }: { message: Message; coming: boolean }) =
 });
 
 function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  // Browsers only have it on a secure address.
-  if (!navigator.clipboard) return null;
+  const [copied, setCopied] = useState("");
+  const copy = () => {
+    // The clipboard is missing on pages without https.
+    Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => setCopied("Copied"), () => setCopied("Your browser blocked copying"));
+  };
   return (
-    <button type="button" className={css.copy} onClick={() => { navigator.clipboard.writeText(text).then(() => setCopied(true), () => {}); }}>
-      {copied ? <Check {...SMALL} /> : <Copy {...SMALL} />}{copied ? "Copied" : "Copy"}
+    <button type="button" className={css.copy} onClick={copy}>
+      {copied === "Copied" ? <Check {...SMALL} /> : <Copy {...SMALL} />}<span role="status">{copied || "Copy"}</span>
     </button>
   );
 }
@@ -276,8 +315,7 @@ function Again() {
 interface ComposerProps { adding: boolean; problem: string; setProblem: (problem: string) => void; add: (files: File[]) => Promise<void> }
 
 function Composer({ adding, problem, setProblem, add }: ComposerProps) {
-  const { busy, send, stop, draft, setDraft, pictures, setPictures } = useBlitz();
-  const field = useRef<HTMLTextAreaElement>(null);
+  const { busy, send, stop, draft, setDraft, pictures, setPictures, field } = useBlitz();
   const file = useRef<HTMLInputElement>(null);
   const ready = !busy && !adding && (draft.trim() !== "" || pictures.length > 0);
 
@@ -286,7 +324,7 @@ function Composer({ adding, problem, setProblem, add }: ComposerProps) {
     const box = field.current!;
     box.style.height = "auto";
     box.style.height = `${box.scrollHeight}px`;
-  }, [draft]);
+  }, [draft, field]);
 
   function submit() {
     if (!ready) return;
@@ -303,7 +341,7 @@ function Composer({ adding, problem, setProblem, add }: ComposerProps) {
   }
 
   return (
-    <form className={css.composer} onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    <form className={css.composer} tabIndex={-1} onSubmit={(event) => { event.preventDefault(); submit(); }}>
       {problem && <p role="alert" className={css.problem}>{problem}</p>}
       <div className={css.box}>
         {(pictures.length > 0 || adding) && (

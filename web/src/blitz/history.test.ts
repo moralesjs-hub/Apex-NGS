@@ -44,10 +44,10 @@ it("drops the oldest chats when the storage is full, and says when nothing fits"
   const set = vi.spyOn(Storage.prototype, "setItem");
   const full = () => { throw new DOMException("full", "QuotaExceededError"); };
   set.mockImplementationOnce(full);
-  expect(saveChats([chat("new", 2), chat("old", 1)])).toBe(true);
+  expect(saveChats([chat("new", 2), chat("old", 1)]).map((c) => c.id)).toEqual(["new"]);
   expect(loadChats().map((c) => c.id)).toEqual(["new"]);
   set.mockImplementation(full);
-  expect(saveChats([chat("newer", 3)])).toBe(false);
+  expect(saveChats([chat("newer", 3)])).toEqual([]);
   expect(loadChats().map((c) => c.id)).toEqual(["new"]);
 });
 
@@ -62,6 +62,8 @@ it("remembers teams and scoring, and ignores damaged ones", () => {
   expect(loadPreferences()).toEqual({ teams: ["Chicago Bears"], format: "half_ppr" });
   window.localStorage.setItem("apex-ngs.blitz-preferences", '{"teams":[1,"Chicago Bears"],"format":"toString"}');
   expect(loadPreferences()).toEqual({ teams: ["Chicago Bears"], format: "none" });
+  window.localStorage.setItem("apex-ngs.blitz-preferences", '{"teams":["Utah Hockey Club"]}');
+  expect(loadPreferences().teams).toEqual(["Utah Mammoth"]);
 });
 
 it("says when a chat was, in short", () => {

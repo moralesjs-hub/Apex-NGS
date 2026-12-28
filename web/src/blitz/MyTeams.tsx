@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { type KeyboardEvent, useId, useState } from "react";
+import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { type Format, FORMATS } from "./chat";
 import { MAX_TEAMS } from "./history";
 import { useBlitz } from "./state";
@@ -17,6 +17,15 @@ export function MyTeams() {
   const [note, setNote] = useState("");
   const found = findTeams(typed, teams);
   const full = teams.length >= MAX_TEAMS;
+  const chosen = useRef<HTMLUListElement>(null);
+  /** The row that was just removed. The focus goes to the one that takes its place. */
+  const removed = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (removed.current === null) return;
+    const rows = chosen.current?.children;
+    if (rows) rows[Math.min(removed.current, rows.length - 1)]!.querySelector("button")!.focus();
+    removed.current = null;
+  }, [teams]);
 
   function add(name: string) {
     const known = name.toLowerCase().includes(typed.trim().toLowerCase());
@@ -89,11 +98,11 @@ export function MyTeams() {
         )}
         <p role="status" className={css.note}>{listed && found.length === 0 ? `No team matches "${typed.trim()}".` : note}</p>
         {teams.length > 0 && (
-          <ul className={css.chosen} aria-label="Your teams">
-            {teams.map((team) => (
+          <ul ref={chosen} className={css.chosen} aria-label="Your teams">
+            {teams.map((team, index) => (
               <li key={team}>
                 <span>{team}</span>
-                <button type="button" aria-label={`Remove ${team}`} title="Remove" onClick={() => { setPreferences({ ...preferences, teams: teams.filter((t) => t !== team) }); setNote(`Removed ${team}.`); }}>
+                <button type="button" aria-label={`Remove ${team}`} title="Remove" onClick={() => { removed.current = index; setPreferences({ ...preferences, teams: teams.filter((t) => t !== team) }); setNote(`Removed ${team}.`); }}>
                   <X size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </li>

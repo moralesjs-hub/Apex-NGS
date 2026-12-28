@@ -25,7 +25,7 @@
 .panelTop h2 { font-size: 16px; }
 
 .conversation { display: flex; flex-direction: column; height: 100%; }
-.conversation[data-over] .box { border-style: dashed; border-color: var(--accent); }
+.chat[data-over] .box { border-style: dashed; border-color: var(--accent); }
 .messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 16px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 .messages:focus-visible { outline-offset: -3px; }
 .messages > *, .fine { width: 100%; max-width: 760px; margin-inline: auto; }
@@ -80,6 +80,8 @@
 .again p[data-failed] { color: var(--bad); }
 
 .composer { flex: none; }
+/* It only has the focus on a touch screen, in place of the field. */
+.composer:focus-visible { outline: none; }
 .problem { padding: 0 4px 8px; color: var(--bad); font-size: 14px; }
 .box { padding: 6px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); }
 .box:focus-within { border-color: var(--accent-bright); }
@@ -128,7 +130,7 @@
   /* Below 16px, an iPhone zooms in on the field. */
   .line textarea { font-size: 16px; padding-block: 10px; }
   .copy { min-height: 44px; }
-  .fine a { display: inline-block; padding: 6px 0; }
+  .fine a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation: none; }

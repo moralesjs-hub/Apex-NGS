@@ -3,7 +3,7 @@ import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Zap } from "lucide-react";
 import { Message as Notice } from "../ui/Message";
 import { ask, ChatError, type Message, type Picture, withEvent } from "./chat";
-import { type Chat, loadChats, loadPreferences, saveChats, savePreferences, withChat } from "./history";
+import { type Chat, loadChats, loadPreferences, type Saved, saveChats, savePreferences, withChat } from "./history";
 import { loadPlace, moved, type Place, placeAt, savePlace, snapped } from "./place";
 import { BlitzContext, type Failure, useBlitz, useKeyboard } from "./state";
 import css from "./Blitz.module.css";
@@ -28,14 +28,18 @@ export function BlitzProvider({ off, page, children }: Props) {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [draft, setDraft] = useState("");
   const [pictures, setPictures] = useState<Picture[]>([]);
-  const [chats, setChats] = useState(loadChats);
-  const [unsaved, setUnsaved] = useState(false);
+  const [chats, setChats] = useState(() => loadChats());
+  const [saved, setSaved] = useState<Saved>("all");
   const [preferences, setPreferences] = useState(loadPreferences);
   const [open, setOpen] = useState(false);
   /** The request that is running. Whatever else still arrives is ignored. */
   const running = useRef<AbortController | null>(null);
   /** The messages as of now, for the code that runs between two renders. */
   const latest = useRef(messages);
+  /** The same for the chats, which an answer saves long after it was asked for. */
+  const held = useRef({ chats, saved });
+  held.current = { chats, saved };
+  const field = useRef<HTMLTextAreaElement>(null);
 
   // The full page is the chat, and a game has none.
   if (open && (off || page === "/blitz")) setOpen(false);
@@ -45,17 +49,18 @@ export function BlitzProvider({ off, page, children }: Props) {
     setMessages(next);
   }
 
-  /** Another tab may have saved a chat since this page loaded. */
-  function stored() {
-    const saved = loadChats();
-    return saved.length > 0 ? saved : chats;
+  /** Another tab may have saved or deleted chats since this page loaded. What couldn't be saved is only here. */
+  const stored = () => (held.current.saved === "none" ? held.current.chats : loadChats(held.current.chats));
+
+  function store(next: Chat[]) {
+    const kept = saveChats(next);
+    const none = kept.length === 0 && next.length > 0;
+    setChats(none ? next : kept);
+    // Once old chats were dropped, that stays on screen until some are deleted.
+    setSaved((now) => (none ? "none" : kept.length < next.length || now === "newest" ? "newest" : "all"));
   }
 
-  function save(id: string) {
-    const next = withChat(stored(), id, latest.current);
-    setChats(next);
-    setUnsaved(!saveChats(next));
-  }
+  const save = (id: string) => store(withChat(stored(), id, latest.current));
 
   function finish(id: string) {
     running.current = null;
@@ -111,14 +116,13 @@ export function BlitzProvider({ off, page, children }: Props) {
     setChatId(id);
     show(next);
     setFailure(null);
+    setPictures([]);
   }
 
   function forget(id?: string) {
     if (!id || id === chatId) change(newId(), []);
-    const next = id ? stored().filter((chat) => chat.id !== id) : [];
-    setChats(next);
-    saveChats(next);
-    setUnsaved(false);
+    setSaved("all");
+    store(id ? stored().filter((chat) => chat.id !== id) : []);
   }
 
   // A game stops an answer that is on its way, and so does leaving the site.
@@ -132,7 +136,7 @@ export function BlitzProvider({ off, page, children }: Props) {
   return (
     <BlitzContext
       value={{
-        off, chatId, messages, busy, failure, send, retry, stop, draft, setDraft, pictures, setPictures, chats, unsaved, forget, preferences, open, setOpen,
+        off, chatId, messages, busy, failure, send, retry, stop, draft, setDraft, pictures, setPictures, field, chats, saved, forget, preferences, open, setOpen,
         startNew: () => change(newId(), []),
         openChat: (chat: Chat) => change(chat.id, chat.messages),
         setPreferences: (next) => { setPreferences(next); savePreferences(next); },
