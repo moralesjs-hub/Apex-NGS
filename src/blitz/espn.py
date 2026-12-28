@@ -203,17 +203,26 @@ def get_standings(get: Get, league: str) -> dict:
     def load():
         rows = []
         for group in _items(get(f"{STANDINGS}/{LEAGUES[league]}/standings", {}).get("children")):
+            table = []
             for entry in _items(_dict(group.get("standings")).get("entries")):
-                stats = {stat.get("name"): _text(stat.get("displayValue")) for stat in _items(entry.get("stats"))}
-                record = stats.get("overall")
-                if not record and stats.get("wins") and stats.get("losses"):
+                # College teams also have each figure for home and away games, after the one for all games.
+                stats = {stat.get("name"): _text(stat.get("displayValue")) for stat in reversed(_items(entry.get("stats")))}
+                record = (stats.get("overall") or "").split(",")[0]
+                if league == "soccer":
+                    record = ", ".join(f"{stats.get(name) or 0} {word}" for name, word in (("wins", "won"), ("ties", "drawn"), ("losses", "lost")))
+                elif not record and stats.get("wins") and stats.get("losses"):
                     ties = stats.get("ties")
                     record = "-".join([stats["wins"], stats["losses"], *([ties] if ties and ties != "0" else [])])
-                rows.append(_tidy(
-                    group=_text(group.get("name")) or _text(group.get("abbreviation")),
-                    team=_text(_dict(entry.get("team")).get("displayName")), record=record,
-                    winPct=stats.get("winPercent"), streak=stats.get("streak"), points=stats.get("points"),
+                place = stats.get("rank") or stats.get("playoffSeed") or ""
+                table.append(_tidy(
+                    group=_text(group.get("name")) or _text(group.get("abbreviation")), place=int(place) if place.isdecimal() else None,
+                    team=_text(_dict(entry.get("team")).get("displayName")), record=record or None,
+                    winPct=stats.get("winPercent"), streak=stats.get("streak"),
+                    # Elsewhere this figure is about games behind.
+                    points=stats.get("points") if league in ("nhl", "soccer") else None,
                 ))
+            # ESPN doesn't always send them in order.
+            rows += sorted(table, key=lambda row: row.get("place", len(table) + 1))
         return _tidy(league=league, standings=rows[:32], note=_cut(32, len(rows), "teams"))
 
     return _keep(("standings", league), 300, load)
@@ -254,6 +263,7 @@ def get_team_info(get: Get, league: str, team: str) -> dict:
     def load():
         data = _dict(get(f"{SITE}/{LEAGUES[league]}/teams/{team_id}", {}).get("team"))
         following = _first(data.get("nextEvent"))
+        state = _status(following.get("status") or _first(following.get("competitions")).get("status"))[0]
         try:
             news = _headlines(get(f"{SITE}/{LEAGUES[league]}/news", {"team": team_id}), 5, details=False)
         except LookupFailed:
@@ -261,7 +271,8 @@ def get_team_info(get: Get, league: str, team: str) -> dict:
         return _tidy(
             team=name, record=_text(_first(_dict(data.get("record")).get("items")).get("summary")),
             standing=_text(data.get("standingSummary")), news=news,
-            nextGame=_tidy(matchup=_text(following.get("name")), start=_when(following.get("date"))),
+            # After a game, ESPN's next event is still that game for a while.
+            **{{"post": "lastGame", "in": "gameNow"}.get(state, "nextGame"): _game(following) if following else None},
         )
 
     return _keep(("team", league, team_id), 120, load)
@@ -307,7 +318,8 @@ def get_injuries(get: Get, league: str, team: Optional[str] = None) -> dict:
     def load():
         reports = []
         for group in _items(get(f"{SITE}/{LEAGUES[league]}/injuries", {}).get("injuries")):
-            listed = _items(group.get("injuries"))
+            # Active players are in it for their news only.
+            listed = [injury for injury in _items(group.get("injuries")) if injury.get("status") != "Active"]
             reports.append(_tidy(
                 team=_text(group.get("displayName")), listed=len(listed),
                 injuries=[_tidy(

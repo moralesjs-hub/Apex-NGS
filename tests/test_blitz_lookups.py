@@ -235,3 +235,30 @@ def test_reports_that_cannot_be_searched_and_missing_projections_are_explained(l
         with pytest.raises(LookupFailed) as error:
             look_up(name, **args)
         assert str(error.value) != tools.BROKEN
+
+
+def test_a_game_that_is_over_is_not_the_next_one():
+    def info(state):
+        espn._kept.clear()
+        return espn.get_team_info(Espn(news={}, **{"12": {"team": {"nextEvent": [game(1, state, "x")]}}}), "nfl", "KC")
+
+    assert info("post")["lastGame"]["gameId"] == "1" and "nextGame" not in info("post")
+    assert info("pre")["nextGame"]["gameId"] == "1"
+    assert info("in")["gameNow"]["gameId"] == "1"
+
+
+def test_players_who_are_fit_are_not_injuries():
+    listed = [{"athlete": {"displayName": name}, "status": status} for name, status in (("Fit", "Active"), ("Hurt", "Out"))]
+    [report] = espn.get_injuries(Espn(injuries={"injuries": [{"displayName": "Kansas City Chiefs", "injuries": listed}]}), "nfl", "KC")["reports"]
+    assert report["listed"] == 1 and [injury["player"] for injury in report["injuries"]] == ["Hurt"]
+
+
+def test_standings_go_from_first_to_last_with_whole_season_figures():
+    def entry(name, place, *more):
+        stats = [("playoffSeed", place), ("streak", "W2"), ("points", "-4.5"), ("overall", "28-6-3, 59 PTS"), *more]
+        return {"team": {"displayName": name}, "stats": [{"name": key, "displayValue": value} for key, value in stats]}
+
+    replies = {"children": [{"name": "East", "standings": {"entries": [entry("Last", "15"), entry("First", "1", ("streak", "L9"))]}}]}
+    table = espn.get_standings(Espn(standings=replies), "nba")["standings"]
+    assert table[0] == {"group": "East", "place": 1, "team": "First", "record": "28-6-3", "streak": "W2"} and table[1]["team"] == "Last"
+    assert espn.get_standings(Espn(standings=replies), "nhl")["standings"][0]["points"] == "-4.5"
