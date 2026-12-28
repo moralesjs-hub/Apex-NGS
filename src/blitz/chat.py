@@ -2,7 +2,6 @@
 import asyncio
 import json
 import logging
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -34,8 +33,7 @@ REFUSED = "Blitz can't help with that one. Try another question."
 # Lookups wait on a database or on ESPN, so they get threads of their own and leave the site's alone.
 _threads = ThreadPoolExecutor(max_workers=16, thread_name_prefix="blitz")
 
-# The prompt forbids both, but models slip. Dashes stay readable, and scores keep the en dash.
-EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff\ufe0f\u20e3]")
+SHARED_EARLIER = "[screenshot shared earlier]"
 
 PROMPT = """You are Blitz, the chat on Apex-NGS, a website that helps casual football fans see what Next Gen Stats add to \
 the stats they already know. You are a chill, sharp sports buddy who is always tuned into the games. You know the NFL, NBA, MLB, \
@@ -61,7 +59,8 @@ position beside it when you have it. For start, sit and projection questions use
 get_live_scores or get_team_schedule first.
 - Projections and trends are not promises. Say what the numbers favor. Don't give betting advice.
 - When there is a picture, read what is visible, say so when something is cropped or blurry, and never guess it. If it comes \
-without a question, say in one sentence what it shows and ask what they want to know.
+without a question, say in one sentence what it shows and ask what they want to know. A picture may be old: when they ask \
+for updates or what is happening now, look it up instead of repeating the picture.
 
 Format:
 - Markdown. Several games, standings, rankings, schedules and comparisons go in a compact table with short values on one line. \
@@ -88,7 +87,22 @@ def instructions(teams: Sequence[str], scoring: Optional[str], page: Optional[st
                      '"my teams" or "any news?", and don\'t announce that you know them.')
     if scoring:
         about.append(f"The visitor plays fantasy football with {NAMES[scoring]} scoring. Fit fantasy advice to that.")
+    else:
+        about.append("The visitor hasn't chosen a fantasy scoring format. Projections then use PPR, so say so when you give one.")
     return "\n\n".join([PROMPT, "\n".join(about)])
+
+
+def _latest_pictures(messages: List[dict]) -> List[dict]:
+    """Only the newest message with pictures keeps them. More would not fit what the model can read at once."""
+    kept, seen = [], False
+    for message in reversed(messages):
+        if isinstance(message["content"], list):
+            if seen:
+                text = [part["text"] for part in message["content"] if part["type"] == "text"]
+                message = {**message, "content": "\n".join([*text, SHARED_EARLIER])}
+            seen = True
+        kept.append(message)
+    return kept[::-1]
 
 
 def recent(messages: List[dict]) -> List[dict]:
@@ -103,16 +117,12 @@ def recent(messages: List[dict]) -> List[dict]:
     return kept[::-1]
 
 
-def _clean(text: str) -> str:
-    return EMOJI.sub("", text).replace("\u2014", "\u2013")
-
-
 class Reply:
     """One answer. `answered` and `sent` say afterwards whether it has to be counted."""
 
     def __init__(self, messages: List[dict], teams: Sequence[str] = (), scoring: Optional[str] = None,
                  page: Optional[str] = None, transport: Optional[httpx.AsyncBaseTransport] = None):
-        self.messages = [{"role": "system", "content": instructions(teams, scoring, page)}, *recent(messages)]
+        self.messages = [{"role": "system", "content": instructions(teams, scoring, page)}, *recent(_latest_pictures(messages))]
         self.scoring = scoring or "ppr"
         self.transport = transport
         self.answered = False  # whether the model has replied with anything
@@ -132,9 +142,10 @@ class Reply:
                         delta = choice.get("delta") or {}
                         _collect(calls, delta.get("tool_calls"))
                         text = delta.get("content")
-                        if isinstance(text, str) and _clean(text):
+                        text = gateway.clean(text) if isinstance(text, str) else ""
+                        if text:
                             # What it says after a lookup starts a new paragraph.
-                            yield {"type": "text", "text": ("\n\n" if spoken and not said else "") + _clean(text)}
+                            yield {"type": "text", "text": ("\n\n" if spoken and not said else "") + text}
                             said += text
                     spoken = spoken or bool(said)
                     if finish in ("length", "content_filter"):
@@ -164,10 +175,16 @@ class Reply:
             # Some models refuse earlier lookups without the list of tools, so it stays when none may be used.
             "tool_choice": "none" if last else "auto",
         }
-        async for part in gateway.stream(client, gateway.api_key(), body, QUIET_LIMIT):
+        parts = gateway.stream(client, gateway.api_key(), body, QUIET_LIMIT)
+        while True:
+            try:
+                # The gateway's keep-alive lines reset QUIET_LIMIT, so the wait itself has to end in time.
+                part = await asyncio.wait_for(anext(parts), deadline - time.monotonic())
+            except StopAsyncIteration:
+                return
+            except asyncio.TimeoutError:
+                raise gateway.Failed("out of time") from None
             self.answered = self.sent = True
-            if time.monotonic() > deadline:
-                raise gateway.Failed("out of time")
             yield part
 
     async def _look_up(self, calls: List[dict]) -> AsyncIterator[dict]:

@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from typing import AsyncIterator, List, Optional
 
@@ -17,6 +18,15 @@ URL = "https://ai-gateway.vercel.sh/v1"
 VECTOR_SIZE = 768  # what the database stores
 PLACEHOLDER = "your_ai_gateway_api_key_here"  # .env.example ships it, and it is not a key
 OPTIONS = {"gateway": {"disallowPromptTraining": True}}
+
+
+# The prompts forbid both, but models slip. The joiner and the last two hold parts of an emoji together.
+EMOJI = re.compile("[\U0001f000-\U0001faff\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff\u200d\ufe0f\u20e3]")
+
+
+def clean(text: str) -> str:
+    """What the AI wrote, without emoji and long dashes. Dashes stay readable, and scores keep the en dash."""
+    return EMOJI.sub("", text).replace("\u2014", "\u2013")
 
 
 class Failed(Exception):
@@ -118,6 +128,16 @@ def embed(client: httpx.Client, key: str, texts: List[str], seconds: float) -> L
     return [[value / length for value in vector] for vector, length in zip(vectors, lengths)]
 
 
+async def _lines(response: httpx.Response) -> AsyncIterator[str]:
+    """Split at line feeds only. httpx also splits at characters that may stand inside the text, such as U+2028."""
+    rest = b""
+    async for part in response.aiter_bytes():
+        *lines, rest = (rest + part).split(b"\n")
+        for line in lines:
+            yield line.decode("utf-8", "replace")
+    yield rest.decode("utf-8", "replace")
+
+
 async def stream(client: httpx.AsyncClient, key: str, body: dict, seconds: float) -> AsyncIterator[dict]:
     """The choices of one chat request as they arrive. Raises Failed if the stream ends before its last line.
 
@@ -129,7 +149,7 @@ async def stream(client: httpx.AsyncClient, key: str, body: dict, seconds: float
         async with client.stream("POST", _address("chat/completions"), **_request(key, body, seconds)) as response:
             if response.status_code != 200:
                 raise _refusal(response.status_code, await response.aread())
-            async for line in response.aiter_lines():
+            async for line in _lines(response):
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
@@ -158,6 +178,6 @@ def text_of(reply: dict) -> Optional[str]:
         choice = reply["choices"][0]
         if choice.get("finish_reason") not in (None, "stop"):
             return None
-        return (choice["message"].get("content") or "").strip() or None
+        return clean(choice["message"].get("content") or "").strip() or None
     except (KeyError, IndexError, TypeError, AttributeError):
         return None

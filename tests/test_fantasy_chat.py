@@ -311,6 +311,12 @@ def test_an_invented_number_gets_one_correction(ask):
     assert correction["role"] == "user" and "24.5" in correction["content"]
 
 
+def test_an_answer_has_no_emoji(ask):
+    result, model = ask(CHASE, said("Ja'Marr Chase averaged 21.1 points. \U0001f525"))
+    assert result["answer"].strip() == "Ja'Marr Chase averaged 21.1 points."
+    assert "emoji" in model.body(1)["messages"][0]["content"]
+
+
 def test_an_endless_answer_is_not_shown(ask):
     endless = said("Ja'Marr Chase averaged 21.1 points. " * 200)
     assert ask(CHASE, endless, endless)[0]["kind"] == "numbers"

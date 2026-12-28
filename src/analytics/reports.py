@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
+from src.agents import gateway
 from src.agents.scouting_writer import ScoutingAgent, is_qb_template, is_receiver_template, without_archetype
 from src.analytics.metrics import (
     calculate_qb_pressure_profile,
@@ -72,7 +73,7 @@ def report_to_show(db: Session, saved: ScoutingDossier) -> str:
         matched = qb_numbers(db, saved.player_id, saved.season)
         if matched:
             return ScoutingAgent()._synthesize_analytical_qb_dossier(matched["player_name"], matched)
-    return without_archetype(saved.dossier_text)
+    return gateway.clean(without_archetype(saved.dossier_text))  # some were saved before new ones were cleaned
 
 
 def receiver_numbers(db: Session, player_id: str, season: Optional[int]) -> Optional[Dict[str, Any]]:

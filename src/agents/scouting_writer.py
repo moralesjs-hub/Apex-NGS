@@ -18,7 +18,7 @@ MANY_TIME = 60.0  # for the vectors of many texts at once
 MOST_EMBEDDED = 24_000  # characters of one text. The model takes 8,192 tokens, and a report is far shorter
 
 NO_COMPARISON = """These are all the numbers there are. No league averages, rankings or results against single coverages are
-given, so don't claim any, and don't compare him with the league. Give each number the meaning stated above."""
+given, so don't claim any, and don't compare him with the league. Give each number the meaning stated above. Never use emoji."""
 
 # How the texts that no AI wrote begin: the ones made for the search index, and the templates below.
 INDEX_TEXT = "Tactical Scouting Profile:"

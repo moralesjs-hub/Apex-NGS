@@ -63,7 +63,7 @@ Then give the numbers behind it.
 - Copy every number from a lookup result. You may round it. Never add, subtract, average, count or estimate.
 - Say how many games or which weeks a number covers when the lookup says so.
 - Write numbers as digits. Use a player's name, not "he", in any sentence that gives a number about him.
-- Write at most 120 words of plain text, with no markdown, lists or headings.
+- Write at most 120 words of plain text, with no markdown, lists, headings or emoji.
 - Write the way people talk. Don't copy column names or codes from the results into a sentence.
 - About injuries, say what this week's report says. If a player isn't on it, say that first.
 - When you use a football or fantasy term, explain it in a few words, without numbers.
@@ -886,7 +886,7 @@ class _Question:
             else:
                 problems = _problems(text, self._evidence(), self.ctx, self._names())
             if not problems:
-                return self._result("answer", answer=text)
+                return self._result("answer", answer=gateway.clean(text))
             logger.warning("Answer failed the number check: %s", problems)
             if corrected:
                 return self.numbers()

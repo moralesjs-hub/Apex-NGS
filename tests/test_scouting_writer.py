@@ -46,6 +46,11 @@ def test_the_catch_rate_is_not_called_over_expected(write):
     assert "Catch Rate" in prompt and "75.3%" in prompt and "over expected" not in prompt.lower()
 
 
+def test_a_report_has_no_emoji(write):
+    text, requests, _ = write(reply("\U0001f3c8 A report \u2705"))
+    assert text == "A report" and "Never use emoji" in json.loads(requests[0].content)["messages"][0]["content"]
+
+
 def test_a_hanging_model_leaves_time_for_the_template_and_the_search_vector(write):
     slow = httpx.ReadTimeout("slow")
     text, _, waited = write(slow)
