@@ -112,7 +112,8 @@ tbody tr, tfoot tr { border-top: 1px solid var(--line); }
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; }
 main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 24px 28px 48px; display: grid; gap: var(--gap); }
-.foot { width: 100%; max-width: 1480px; margin: auto auto 0; padding: 0 28px 24px; font-size: 13px; }
+/* The room at the bottom lets everything scroll clear of Blitz's button. */
+.foot { width: 100%; max-width: 1480px; margin: auto auto 0; padding: 0 28px 84px; font-size: 13px; }
 .foot a { display: inline-block; margin-right: 24px; padding: 8px 0; color: var(--muted); text-underline-offset: 3px; }
 .foot a:hover { color: var(--chalk); }
 
@@ -179,7 +180,6 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   :root { --top: 52px; --menu: calc(60px + env(safe-area-inset-bottom)); }
   body { padding-bottom: var(--menu); }
   .topbar { padding: 0 16px; }
-  .topbar .season { min-height: 40px; }
   /* Within reach of a thumb. */
   .topbar nav {
     position: fixed; inset: auto 0 0; z-index: 10; height: var(--menu); padding-bottom: env(safe-area-inset-bottom); gap: 0;
@@ -191,12 +191,15 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   .subnav { gap: 2px; padding: 8px 8px 0; }
   .subnav a { min-height: 44px; padding: 0 8px; }
   main { padding: 16px 16px 40px; }
-  .foot { padding: 0 16px 16px; }
+  .foot { padding: 0 16px 76px; }
   summary { padding-block: 11px; }
   .foot a { padding: 12px 0; }
   .panel { padding: 16px; }
-  .button, .input, .segmented :is(button, a) { min-height: 44px; }
   .input { font-size: 16px; }
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .button, .input, .segmented :is(button, a) { min-height: 44px; }
 }
 
 @media (max-width: 374px) {

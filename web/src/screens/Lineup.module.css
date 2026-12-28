@@ -85,7 +85,8 @@ li[data-unavailable] .points b { color: var(--muted); }
 
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
-  .done { display: grid; position: sticky; bottom: var(--menu); margin: 0 -20px -20px; padding: 12px 20px max(12px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); }
+  /* Between the two sides where Blitz's button can be. */
+  .done { display: grid; position: sticky; bottom: var(--menu); margin: 0 -20px -20px; padding: 12px 120px; background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); }
   :global(html):has(.done) { scroll-padding-bottom: calc(var(--menu) + 96px); }
   /* With the keyboard open there is no room to spare. */
   .roster:has(input:focus, textarea:focus) .done { position: static; }
@@ -93,7 +94,7 @@ li[data-unavailable] .points b { color: var(--muted); }
 }
 @media (max-width: 760px) {
   .icon { width: 44px; }
-  .done { margin: 0 -16px -16px; padding-inline: 16px; }
+  .done { margin: 0 -16px -16px; padding-inline: 52px; }
   .shots > button { justify-self: stretch; min-height: 48px; font-size: 16px; }
   .players > li { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 0 10px; }
   .slot { font-size: 12px; }
