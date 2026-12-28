@@ -1,6 +1,6 @@
 import { ChartNoAxesColumn, Gamepad2, type LucideIcon, Trophy, Zap } from "lucide-react";
 import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
+import { matchRoutes, Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
 import { ApiError, useSeasons } from "./api";
 import { PageTitle } from "./PageTitle";
 import { POSITIONS } from "./positions";
@@ -100,8 +100,8 @@ function Site() {
   const { get, set } = useUrlState();
   const { pathname, search } = useLocation();
   const nav = useRef<HTMLElement>(null);
-  // The router ignores capitals and a slash at the end, so the menu does too.
-  const path = pathname.replace(/\/+$/, "").toLowerCase() || "/";
+  // The router ignores capitals, percent codes and a slash at the end. It says which screen an address is, so that Blitz can't be on in a game.
+  const path = matchRoutes(SCREENS, pathname)?.[0]?.route.path ?? pathname;
   const own = useOwnParams(path);
   const current = SCREENS.find((s) => s.path === path);
   const section = SECTIONS.find((s) => s.screens.some((screen) => screen.path === path));

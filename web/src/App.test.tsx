@@ -118,6 +118,18 @@ it("opens the simulator without the stats, and brings its play back from another
   expect(address()).toBe(`/simulator?season=2025&${play}`);
 });
 
+it("keeps Blitz out of a game whose address is written with percent codes, and survives a broken code", async () => {
+  for (const [address, title] of [["/%73imulator", "Simulator"], ["/go%2Dlong/", "Go Long"]] as const) {
+    open(address);
+    await waitFor(() => expect(document.title).toBe(`${title} | Apex-NGS`));
+    expect(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name: "Blitz" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("button", { name: /Blitz/ })).toBeNull();
+    cleanup();
+  }
+  open("/%zz");
+  expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
+});
+
 it("names the round of the guessing game in the title", async () => {
   open("/simulator?round=7");
   await waitFor(() => expect(document.title).toBe("Caught or picked? Round 7 | Apex-NGS"));
