@@ -57,11 +57,10 @@ never starts. `AI_GATEWAY_URL` is ignored on Vercel.
 
 ```bash
 python -m tests.fake_gateway 8090
-AI_GATEWAY_URL=http://127.0.0.1:8090 AI_GATEWAY_API_KEY=fake uvicorn src.api.main:app --port 8002
+AI_GATEWAY_URL=http://127.0.0.1:8090 AI_GATEWAY_API_KEY=fake AI_CHATS_PER_VISITOR=1000 uvicorn src.api.main:app --port 8002
 ```
 
-`GET /api/system/status` tells the site whether AI is on (`ai_configured`) and which model writes (`ai_model`). They replace
-`gemini_configured`, `primary_model` and `fallback_model`.
+`GET /api/system/status` tells the site whether AI is on (`ai_configured`) and which model writes (`ai_model`).
 
 ## Environment
 

@@ -4,9 +4,9 @@
 
 **Goal:** A public Start/Sit page that picks which fantasy player to start, explains why, and answers questions using only numbers from the database.
 
-**Architecture:** A loader downloads five public data sources, trains a ridge formula per position and scoring format on earlier seasons, and stores projections plus measured hit rates. The API reads those rows, so a pick never trains or downloads anything. Gemini picks from ten fixed lookups; every number in its answer is checked against the lookup results.
+**Architecture:** A loader downloads five public data sources, trains a ridge formula per position and scoring format on earlier seasons, and stores projections plus measured hit rates. The API reads those rows, so a pick never trains or downloads anything. The AI model picks from ten fixed lookups; every number in its answer is checked against the lookup results.
 
-**Tech Stack:** Existing only: FastAPI, SQLAlchemy, pandas, numpy, httpx, React, react-query. Gemini is called over REST with httpx because the pinned `google-genai` 0.2.1 drops the thought signatures Gemini 3 needs for function calling, and newer releases conflict with the pinned pydantic.
+**Tech Stack:** Existing only: FastAPI, SQLAlchemy, pandas, numpy, httpx, React, react-query. The AI model is called over REST with httpx, without a provider's SDK.
 
 **Spec:** https://claude.ai/artifact/XyVL3zQYbbmXM29nRsBhsg (approved 2026-12-25, option "open to the public")
 
@@ -16,7 +16,7 @@
 - Season N is always predicted by a formula trained on seasons before N, using only games before that week.
 - Labels by projected gap: under 1 Toss-up, under 4 Lean, under 6 Good, else Strong. The percentage shown is the measured hit rate of that label.
 - A close call is a pair whose season averages are within 3 points.
-- Picks work without a Gemini key.
+- Picks work without an AI key.
 - Visitor addresses are never stored, only a salted hash that changes daily.
 - Every table is created by the loader (`init_db`); before it runs the API says no data is loaded.
 
@@ -25,7 +25,7 @@
 1. A player on a bye, ruled out, or whose game has started: excluded with the reason, never recommended.
 2. The current week is partly played, and betting lines are missing for later weeks: projections still work, using the formula without lines for everyone compared.
 3. Two players with the same name, or a nickname or missing punctuation: ask which one, never guess.
-4. Gemini is down, slow, over quota, or invents a number: show the plain lookup numbers, no AI text.
+4. The AI model is down, slow, over quota, or invents a number: show the plain lookup numbers, no AI text.
 5. A visitor spoofs `X-Forwarded-For` to dodge the limit: ignored unless `TRUSTED_PROXIES` says a proxy is in front.
 
 ## Files
@@ -39,7 +39,7 @@
 | `src/fantasy/ingest.py` | `python -m src.fantasy.ingest [seasons]` |
 | `src/fantasy/picks.py` | Current week, candidate status, pick, reasons, saving and grading |
 | `src/fantasy/lookups.py` | The ten lookups, each returning one table |
-| `src/fantasy/chat.py` | Gemini loop and number check |
+| `src/fantasy/chat.py` | Model loop and number check |
 | `src/api/limits.py` | Per-visitor and site-wide daily AI limits |
 | `src/api/fantasy.py` | `/api/fantasy/*` routes |
 | `web/src/fantasy.ts`, `web/src/screens/StartSit.tsx` | Page |
@@ -52,9 +52,9 @@ Each task: write the failing test, run it, implement, run it again, commit.
 - [ ] **2. Formula.** `formula.build_features(weeks, games, targets, fmt)`, `formula.run(weeks, games, targets, fmt) -> Result(projections, accuracy)`. Tests: changing a later game never changes an earlier feature; a week with no line gets a no-lines projection only; ridge matches the closed form. Acceptance on real data: beats the season average on close calls in 2024, 2025 and 2026, each label within 5 points per season.
 - [ ] **3. Picks.** `picks.make_pick(db, player_ids, week, fmt, now)`, `picks.track_record(db, fmt)`. Tests: each line of Review Focus 1 and 2; a pick is saved only before the first kickoff; grading ignores pairs where someone did not play.
 - [ ] **4. Lookups and chat.** `lookups.run(db, name, args, ctx) -> Table`, `chat.answer(db, question, ctx, history) -> Answer`. Tests: Review Focus 3 and 4; every lookup on a small database; a made-up number triggers one retry, then the plain numbers.
-- [ ] **5. Limits and routes.** `limits.spend(db, request, kind)`. Applies to `/api/fantasy/ask` and to the existing endpoints that call Gemini, because a public site exposes those too. Tests: 429 after the limit; site-wide cap; Review Focus 5.
+- [ ] **5. Limits and routes.** `limits.spend(db, request, kind)`. Applies to `/api/fantasy/ask` and to the existing endpoints that call the AI model, because a public site exposes those too. Tests: 429 after the limit; site-wide cap; Review Focus 5.
 - [ ] **6. Page.** Tests: pick from the URL; excluded player; ask, limit reached and no key. Screenshots at desktop and phone sizes.
-- [ ] **7. Fifty questions.** Run the design's 50-question set with a scripted model that also invents numbers, on real data. Real Gemini needs a key and is run by the owner.
+- [ ] **7. Fifty questions.** Run the design's 50-question set with a scripted model that also invents numbers, on real data. The real model needs a key and is run by the owner.
 - [ ] **8. README, full test run, pull request.**
 
 ## Contracts
@@ -90,12 +90,12 @@ def track_record(db, scoring) -> dict                   # the TrackRecord object
 @dataclass(frozen=True)
 class Context: season: int; week: int; scoring: str; player_ids: tuple[str, ...]; now: datetime
 class LookupFailed(Exception)        # message is safe to show to the model and the visitor
-DECLARATIONS: list[dict]             # Gemini functionDeclarations, one per lookup
+DECLARATIONS: list[dict]             # function declarations, one per lookup
 def run(db, name: str, args: dict, ctx: Context) -> dict        # a Table; raises LookupFailed
 
 # src/fantasy/chat.py               (agent: chat)
 class ChatUnavailable(Exception)
-def configured() -> bool             # a real GEMINI_API_KEY is set
+def configured() -> bool             # a real AI key is set
 def answer(db, question, ctx, history, transport: httpx.BaseTransport | None = None) -> dict   # Answer without questions_left
 
 # src/api/limits.py                 (agent: chat)
@@ -166,7 +166,7 @@ interface TrackRecord {
 }
 ```
 
-Errors are `{"detail": "a sentence for the visitor"}`: 404 unknown player or week, 422 bad input, 429 limit reached, 503 not loaded or Gemini unavailable.
+Errors are `{"detail": "a sentence for the visitor"}`: 404 unknown player or week, 422 bad input, 429 limit reached, 503 not loaded or AI unavailable.
 
 ### Rules for picks
 
@@ -183,13 +183,13 @@ Errors are `{"detail": "a sentence for the visitor"}`: 404 unknown player or wee
 - **Old data:** an earlier week of the season has kicked off but its results are not loaded. `notice` says so.
 - With three or four players, right and wrong mean "against the runner-up", on the page and in the track record.
 - `lookups.py` uses the defense ranking and the replay rule from `picks.py` (`defense_ranks`, `is_replay`), so page and chat cannot disagree.
-- A question is refunded only if Gemini never returned a reply. At most 8 questions run at once; the ninth gets a 503 before anything is spent.
+- A question is refunded only if the AI model never returned a reply. At most 8 questions run at once; the ninth gets a 503 before anything is spent.
 - Stored questions are deleted after 90 days.
 
-### After the first run with real Gemini (2026-12-26)
+### After the first run with the real model (2026-12-26)
 
-- `src/agents/gemini.py` makes every Gemini request, for scouting reports too, so all of them have time limits. `google-genai` is gone.
+- One module makes every AI request, for scouting reports too, so all of them have time limits. It is now `src/agents/gateway.py`, which calls Vercel AI Gateway with one model, so the next two points no longer apply.
 - Three models are tried: `PRIMARY_MODEL`, `FALLBACK_MODEL`, `LAST_MODEL`. One that failed goes last for a minute. The next model gets the lookups already done.
 - One reply may take 12 seconds while another model is left, and a question 50 seconds. When every model is overloaded, they are tried again after 1, 2 and 4 seconds.
-- A question Gemini never replied to isn't counted for the visitor. It still counts for the site if Gemini may have charged for it.
-- Gemini gets lookup rows with a name on every value. A rank, or points allowed, can't be passed off as a team's expected score.
+- A question that got no reply isn't counted for the visitor. It still counts for the site if it may have been charged for it.
+- The model gets lookup rows with a name on every value. A rank, or points allowed, can't be passed off as a team's expected score.
