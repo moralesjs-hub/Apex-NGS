@@ -1,9 +1,13 @@
 venv/
 .venv/
 .env
+.env.*
+!.env.example
 __pycache__/
 *.pyc
 *.pem
+*.key
+.claude/settings.local.json
 test_dossier.pdf
 web/node_modules/
 web/dist/

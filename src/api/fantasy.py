@@ -1,6 +1,5 @@
 """Routes for the start/sit page. Errors are always {"detail": "a sentence for the visitor"}."""
 import logging
-import re
 from datetime import datetime, timezone
 from typing import Annotated, List, Optional
 
@@ -8,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -16,37 +15,30 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.api import limits
 from src.db.models import FantasyFormula, FantasyPlayer
 from src.db.session import get_db
-from src.fantasy import chat, lineup, lookups, picks, sleeper, weather
+from src.fantasy import chat, lineup, picks, sleeper, weather
 from src.fantasy.scoring import Scoring
 
 logger = logging.getLogger(__name__)
 
 NOT_LOADED = "Start/sit data hasn't been loaded on this site yet."
 UNKNOWN_PLAYER = "We don't have data for one of those players."
-NO_KEY = "AI answers aren't set up on this site. Picks still work without them."
 
 TOO_LARGE = "That request is too large. Send up to 25 players."
 PLAYERS_BYTES = 10_000  # a full roster takes about 1,500
-ASK_BYTES = 100_000  # the longest conversation, with every character escaped
 
 WHAT_TO_FIX = {
     "week": "Choose a week from 1 to 18.",
     "scoring": "Choose PPR, half PPR or standard scoring.",
-    "question": "Write a question of up to 300 characters.",
     "slots": "Choose up to 2 QB, 4 RB, 5 WR, 3 TE, 4 flex and 2 superflex slots, and at least one slot in all.",
     "started": "Only players on this roster can already be in the lineup.",
-    "history": "This conversation is too long to continue. Start a new one.",
 }
 
 
 def _what_to_fix(error: RequestValidationError, path: str) -> str:
     fields = [part for problem in error.errors() for part in problem["loc"] if isinstance(part, str)]
     if "player_ids" in fields:
-        if path.startswith(f"{router.prefix}/lineup"):
-            return "Choose 1 to 25 different players."
-        return "Choose up to 4 different players." if path.endswith("/ask") else "Choose 2 to 4 different players."
-    # A bad history item also has a field called "question", so the outer field is checked first.
-    field = next((name for name in ("history", *WHAT_TO_FIX) if name in fields), None)
+        return "Choose 1 to 25 different players." if path.startswith(f"{router.prefix}/lineup") else "Choose 2 to 4 different players."
+    field = next((name for name in WHAT_TO_FIX if name in fields), None)
     return WHAT_TO_FIX.get(field, "Something in that request wasn't filled in correctly.")
 
 
@@ -76,10 +68,7 @@ class PlainErrorRoute(APIRoute):
 
         async def handler(request: Request):
             try:
-                if self.path.endswith("/ask"):
-                    request = _at_most(request, ASK_BYTES, "That question is too large to send.")
-                else:
-                    request = _at_most(request, PLAYERS_BYTES)
+                request = _at_most(request, PLAYERS_BYTES)
                 return await handle(request)
             except RequestValidationError as error:
                 status, detail = 422, _what_to_fix(error, self.path)
@@ -103,12 +92,7 @@ def get_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _one_line(text):
-    return re.sub(r"[\s\x00-\x1f\x7f]+", " ", text).strip() if isinstance(text, str) else text
-
-
 PlayerId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,20}$")]
-Question = Annotated[str, BeforeValidator(_one_line), StringConstraints(min_length=1, max_length=300)]
 
 
 def _different(ids: List[str]) -> List[str]:
@@ -123,17 +107,6 @@ class PickRequest(BaseModel):
     scoring: Scoring = "ppr"
 
     different = field_validator("player_ids")(_different)
-
-
-class Exchange(BaseModel):
-    question: Question
-    answer: str = Field(max_length=1500)
-
-
-class AskRequest(PickRequest):
-    player_ids: List[PlayerId] = Field(default=[], max_length=4)
-    question: Question
-    history: List[Exchange] = Field(default=[], max_length=3)
 
 
 class Slots(BaseModel):
@@ -294,31 +267,6 @@ def post_lineup(body: LineupRequest, db: Session = Depends(get_db), now: datetim
 @router.post("/lineup/history", dependencies=[Depends(limits.own_pages_only)])
 def post_lineup_history(body: RosterRequest, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
     return lineup.report_card(db, body.player_ids, body.scoring, body.slots.model_dump(), now)
-
-
-@router.post("/ask", dependencies=[Depends(limits.own_pages_only)])
-def post_ask(body: AskRequest, request: Request, db: Session = Depends(get_db), now: datetime = Depends(get_now)):
-    week = _choose_week(db, body.week, now)
-    season, _ = picks.current_week(db, now)
-    if body.player_ids:
-        known = db.scalar(select(func.count()).where(FantasyPlayer.player_id.in_(body.player_ids)))
-        if known != len(body.player_ids):
-            raise picks.UnknownPlayer()
-    if not chat.configured():
-        raise HTTPException(status_code=503, detail=NO_KEY)
-
-    context = lookups.Context(
-        season=season, week=week, scoring=body.scoring, player_ids=tuple(body.player_ids), now=now
-    )
-    with limits.slot("question"):
-        questions_left = limits.spend(db, request, "question")
-        try:
-            answer = chat.answer(db, body.question, context, [item.model_dump() for item in body.history])
-        except chat.ChatUnavailable as error:
-            if not error.billable:
-                limits.refund(db, request, site=not error.sent)
-            raise HTTPException(status_code=503, detail=str(error)) from error
-    return {**answer, "questions_left": questions_left}
 
 
 @router.get("/track-record")

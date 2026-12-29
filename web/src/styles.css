@@ -92,6 +92,8 @@ tbody tr, tfoot tr { border-top: 1px solid var(--line); }
 .scroll :is(th, td) { padding: 6px 10px; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip-link { position: fixed; top: 8px; left: 8px; z-index: 30; padding: 10px 14px; border-radius: var(--radius-small); background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; translate: -200% 0; }
+.skip-link:focus { translate: 0 0; }
 
 .topbar {
   position: sticky; top: 0; z-index: 10;

@@ -3,11 +3,21 @@ venv/
 __pycache__/
 *.pyc
 .env
+.env.*
+*.pem
+*.key
 .git/
 .gitignore
 web/node_modules/
 web/dist/
 
 .vercel/
+.claude/
+.vscode/
+docs/
+tests/
+scripts/
+.go-long-cache/
 .simulator-cache/
+.history-cache/
 .agents

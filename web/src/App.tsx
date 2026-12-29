@@ -183,6 +183,7 @@ function Site() {
     <BlitzProvider off={game} page={path}>
       <PageTitle path={path} label={current?.label ?? "Not found"} season={season} />
       <p className="why" role="status">{game && saysWhy && SITS_OUT}</p>
+      <a className="skip-link" href="#main">Skip to main content</a>
       <header className="topbar">
         <ScreenLink path={HOME} className="brand" aria-label="Apex home"><img src="/favicon.svg" width="24" height="24" alt="" />Apex</ScreenLink>
         <nav aria-label="Sections">
@@ -224,7 +225,7 @@ function Site() {
           ))}
         </nav>
       )}
-      <main data-page={path === BLITZ ? "chat" : undefined}>
+      <main id="main" data-page={path === BLITZ ? "chat" : undefined}>
         {current?.position && <PositionNav own={own} />}
         {replaced && (
           <p className="muted">{/^\d{4}$/.test(replaced.asked) ? `The ${replaced.asked}` : "That"} season isn't available, so this shows {season}.</p>

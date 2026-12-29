@@ -1,5 +1,6 @@
 """Security headers on every response, pages and files included: on Vercel too, FastAPI serves them all."""
 import os
+import re
 from typing import Dict
 
 from starlette.datastructures import MutableHeaders
@@ -10,8 +11,11 @@ TOOLBAR = {
     "img-src": "https://vercel.live https://vercel.com", "style-src": "https://vercel.live",
     "font-src": "https://vercel.live https://assets.vercel.com", "frame-src": "https://vercel.live",
 }
-# The site that is shown as Blitz, also in web/src/blitz/Blitz.tsx. It has to allow this one in its own frame-ancestors.
-BLITZ_URL = os.getenv("BLITZ_URL", "").strip().rstrip("/") or "https://sports-llm-web.vercel.app"
+_DEFAULT_BLITZ_URL = "https://sports-llm-web.vercel.app"
+_ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(?::\d{1,5})?$")
+_raw_blitz = os.getenv("BLITZ_URL", "").strip().rstrip("/")
+# The site that is shown as Blitz, also in web/src/blitz/Blitz.tsx. Only a clean origin may enter frame-src.
+BLITZ_URL = _raw_blitz if _ORIGIN_RE.fullmatch(_raw_blitz) else _DEFAULT_BLITZ_URL
 CSP = {
     "default-src": "'self'",
     "script-src": "'self' 'wasm-unsafe-eval'",  # the reader of screenshots is WebAssembly

@@ -52,7 +52,10 @@ function Report({ player, kind, season }: DossierProps) {
         <Message title={saved.error.message} onRetry={() => void saved.refetch()}>The saved report could not be loaded.</Message>
       ) : text ? (
         // The page has a title already.
-        <Prose text={text.replace(/^### Tactical Scouting Dossier:.*\n+/, "")} level={4} lines={12} about="the scouting report" />
+        <>
+          <Prose text={text.replace(/^### Tactical Scouting Dossier:.*\n+/, "")} level={4} lines={12} about="the scouting report" />
+          <p className="muted">Reports may be written by AI from the stats above and can be wrong.</p>
+        </>
       ) : (
         !writing && <p className="muted">No report has been written for {season} yet.</p>
       )}
