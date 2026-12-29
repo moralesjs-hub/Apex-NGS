@@ -1,6 +1,55 @@
 .gate, .page { width: 100%; max-width: 640px; margin: 0 auto; font-size: 16px; display: grid; gap: 14px; align-content: start; }
 .gate { padding: clamp(16px, 6vh, 72px) max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); }
 .gate > :first-child { margin-bottom: 8px; }
+.gateHead { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.lockBadge {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px;
+  border: 1px solid var(--edge); border-radius: 999px; background: var(--panel); color: var(--muted);
+  font-size: 13px; font-weight: 600; transition: color var(--t-base) var(--ease), border-color var(--t-base) var(--ease);
+}
+.lockBadge[data-unlocked] { color: var(--accent-bright); border-color: var(--accent); }
+.lockCard {
+  display: flex; align-items: start; gap: 12px; padding: 14px 16px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.lockCard svg { flex: none; margin-top: 2px; color: var(--muted); }
+.lockCard[data-unlocked] { border-color: var(--accent); }
+.lockCard[data-unlocked] svg { color: var(--accent-bright); }
+
+.welcome {
+  width: min(440px, calc(100vw - 32px)); margin: auto; padding: 20px; display: grid; gap: 14px;
+  background: var(--panel); color: var(--chalk); border: 1px solid var(--edge); border-radius: var(--radius);
+}
+.welcome:not([open]) { display: none; }
+.welcome::backdrop { background: rgb(6 10 8 / 0.78); }
+.welcomeTop { display: flex; align-items: center; justify-content: space-between; }
+.welcomeClose {
+  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px;
+  border: 0; border-radius: var(--radius-small); background: transparent; color: var(--muted); cursor: pointer;
+}
+.welcomeClose:hover { background: var(--raised); color: var(--chalk); }
+.welcomeIcon {
+  display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+  border: 1px solid var(--edge); border-radius: var(--radius-small); background: var(--turf); color: var(--accent-bright);
+}
+.dots { display: flex; align-items: center; gap: 8px; }
+.dots button {
+  width: 10px; height: 10px; padding: 0; border: 0; border-radius: 999px; background: var(--line); cursor: pointer;
+  transition: background var(--t-fast) var(--ease), width var(--t-fast) var(--ease);
+}
+.dots button[data-active] { width: 24px; background: var(--accent); }
+.welcomeActions { display: flex; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.welcomeActions button { min-height: 44px; flex: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .lockBadge[data-unlocked] { animation: unlock-pop var(--t-base) var(--ease) both; }
+  .welcome[open] { opacity: 1; translate: 0 0; transition: opacity var(--t-base) var(--ease), translate var(--t-base) var(--ease); }
+  @starting-style { .welcome[open] { opacity: 0; translate: 0 10px; } }
+}
+@keyframes unlock-pop {
+  0% { scale: 0.92; }
+  60% { scale: 1.04; }
+  100% { scale: 1; }
+}
 .title { font-size: clamp(38px, 10vw, 48px); font-weight: 700; }
 .years { font-weight: 600; }
 .top { display: flex; justify-content: space-between; color: var(--muted); }
@@ -97,4 +146,7 @@
 @media (max-width: 760px), (pointer: coarse) {
   .savedSummary { min-height: 44px; }
   .bonus a { display: inline-flex; align-items: center; min-height: 44px; }
+  .welcomeClose { width: 44px; height: 44px; }
+  .dots button { position: relative; }
+  .dots button::after { content: ""; position: absolute; inset: -14px -6px; }
 }
