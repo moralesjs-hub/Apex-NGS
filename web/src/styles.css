@@ -172,7 +172,7 @@ p.callout { display: block; max-width: 80ch; }
 }
 select.input {
   appearance: none; -webkit-appearance: none; -moz-appearance: none;
-  height: 40px; padding: 0 32px 0 12px; line-height: normal;
+  height: 40px; padding: 0 32px 0 12px; line-height: 38px; align-content: center;
   background: var(--turf) var(--chevron) right 10px center no-repeat; cursor: pointer; text-overflow: ellipsis;
 }
 select.input::-ms-expand { display: none; }
@@ -222,7 +222,7 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 760px), (pointer: coarse) {
   .brand, .button, .input, .segmented :is(button, a) { min-height: 44px; }
-  select.input { height: 44px; }
+  select.input { height: 44px; line-height: 42px; }
 }
 
 @media (max-width: 374px) {
