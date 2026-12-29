@@ -128,7 +128,7 @@ describe("Coverage", () => {
   it("says when a season has no receivers", async () => {
     players = [];
     show();
-    expect(await screen.findByText("No receivers for 2025")).toBeTruthy();
+    expect(await screen.findByText("No receivers or tight ends for 2025")).toBeTruthy();
   });
 });
 

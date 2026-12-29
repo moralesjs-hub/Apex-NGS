@@ -1,7 +1,7 @@
 .root { border-top: 1px solid var(--line); margin-bottom: -8px; padding-top: 6px; }
 .root summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 44px; font-weight: 560; cursor: pointer; }
-.root summary::before { content: "+"; width: 10px; color: var(--muted); }
-.root[open] summary::before { content: "−"; }
+.root summary::before { content: "+"; width: 10px; height: auto; background: none; rotate: none; color: var(--muted); }
+.root[open] > summary::before { content: "−"; rotate: none; }
 .root summary span { color: var(--muted); font-weight: 400; font-size: 14px; }
 .root > *:not(summary) { margin: 6px 0 12px; }
 .vs { display: flex; align-items: center; gap: 10px; }

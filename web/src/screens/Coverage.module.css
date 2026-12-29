@@ -50,3 +50,7 @@ input:checked ~ .name .check { display: inline; }
   .setup dl { grid-template-columns: 1fr 1fr; }
   .columns, .option { grid-template-columns: 48px minmax(0, 1fr) 64px 60px; column-gap: 9px; padding-inline: 8px; }
 }
+@media (max-width: 359px) {
+  .columns, .option { grid-template-columns: 48px minmax(0, 1fr) 60px 56px; column-gap: 6px; padding-inline: 6px; font-size: 13px; }
+  .columns { font-size: 12px; }
+}

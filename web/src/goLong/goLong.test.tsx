@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import about from "./data/about.json";
 import { loadHistoryTable } from "../history/load";
+import * as game from "./game";
 import {
   DAILY_LIMIT, eraLabel, gamesLeftToday, highestScore, isFinished, loadPlayers, loadSet, loadUniqueSet, makeSearch, number, practiceDay,
   QUESTIONS, rankFor, saveAnswers, savedAnswers, saveDailyGame, SECONDS, seenQuestions, setNumber, streak, today, todayGames,
@@ -132,6 +133,8 @@ it("keeps every page shut until the day's ten are played, then opens the one tha
     await user.click(button(i < QUESTIONS ? "Next question" : "See your score"));
   }
   expect(screen.getByRole("heading", { name: "100 yards" })).toBeTruthy();
+  expect(screen.getByText("You can play games 2 and 3 today (plus a team bonus) on Go Long. The next 3 arrive at midnight New York time.")).toBeTruthy();
+  expect(screen.getByText("100 yd")).toBeTruthy();
   await user.click(button("Enter Apex"));
   expect(await screen.findByRole("heading", { name: "Who should I start?" })).toBeTruthy();
   expect(window.location.search).toBe("?week=5");
@@ -332,6 +335,8 @@ it("links to Blitz when no NFL team is saved and runs a team bonus without using
   const bonusBtn = await screen.findByRole("button", { name: /Play 49ers bonus \(1999 to 2025\)/ });
   await user.click(bonusBtn);
   expect(await screen.findByText(/49ers bonus · All time · Since 1999/)).toBeTruthy();
+  expect(screen.getByText("Stats through 2025.")).toBeTruthy();
+  expect(screen.queryByText(/Stats through week/)).toBeNull();
   for (let i = 1; i <= QUESTIONS; i++) {
     fireEvent.click(button("Skip"));
     fireEvent.click(button(i < QUESTIONS ? "Next question" : "See your score"));
@@ -339,4 +344,62 @@ it("links to Blitz when no NFL team is saved and runs a team bonus without using
   expect(screen.getByText(/49ers bonus \(1999 to 2025\) · You threw for/)).toBeTruthy();
   expect(gamesLeftToday(today())).toBe(2);
   expect(todayGames(today())).toHaveLength(1);
+});
+
+it("records streak, finished day, and reload summary when Game 1 is saved via saveDailyGame", async () => {
+  const g1 = await loadSet(today());
+  saveAnswers(today() - 1, all(0), g1);
+  expect(streak(today())).toBe(1);
+
+  const saved = saveDailyGame(today(), all(2), g1);
+  expect(saved?.number).toBe(1);
+  expect(isFinished(today())).toBe(true);
+  expect(savedAnswers(today())).toHaveLength(QUESTIONS);
+  expect(streak(today())).toBe(2);
+  expect(todayGames(today())).toHaveLength(1);
+});
+
+it("shows an inline error when startNext fails and recovers on retry", async () => {
+  const user = userEvent.setup();
+  const spy = vi.spyOn(game, "loadUniqueSet").mockRejectedValueOnce(new Error("network"));
+  finishToday();
+  open("/go-long");
+  await user.click(button("Play game 2 of 3"));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe("The next game didn't load. Try again.");
+  expect(button("Play game 2 of 3").disabled).toBe(false);
+  spy.mockRestore();
+  await user.click(button("Play game 2 of 3"));
+  expect(await screen.findByRole("combobox", { name: "Player's name" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("omits role=listbox when no players match and announces empty state in role=status", async () => {
+  const user = userEvent.setup();
+  finishToday();
+  open("/go-long");
+  await user.click(button("Play game 2 of 3"));
+  const input = await screen.findByRole("combobox", { name: "Player's name" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await user.type(input, "zzzzzz");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  const empty = screen.getByText("No player by that name since 1999.");
+  expect(empty.getAttribute("role")).toBe("status");
+});
+
+it("keeps completed games in state and shows a notice on /go-long when storage is blocked", async () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+  open("/go-long");
+  expect(await screen.findByText("Saving is off in this browser, so progress only lasts for this visit.")).toBeTruthy();
+  fireEvent.click(button("Start"));
+  await screen.findByRole("combobox", { name: "Player's name" });
+  for (let i = 1; i <= QUESTIONS; i++) {
+    fireEvent.click(button("Skip"));
+    fireEvent.click(button(i < QUESTIONS ? "Next question" : "See your score"));
+  }
+  expect(screen.getByText(/Today's games \(1 of 3\)/)).toBeTruthy();
+  expect(screen.getByText("You can play games 2 and 3 today (plus a team bonus) on Go Long. The next 3 arrive at midnight New York time.")).toBeTruthy();
+  expect(screen.getAllByText("0 yd").length).toBeGreaterThanOrEqual(QUESTIONS + 1);
+  expect(document.querySelectorAll("i[data-zero]")).toHaveLength(QUESTIONS);
+  expect(button("Play game 2 of 3")).toBeTruthy();
 });

@@ -294,8 +294,18 @@ export function saveDailyGame(day: number, answers: Answer[], questions: Questio
   }
   games.push(game);
   const seen = [...new Set([...(before.seen ?? []), ...qTexts])].slice(-250);
+  const recordGame1 = nextNumber === 1;
+  const done = recordGame1 && answers.length >= QUESTIONS && before.finished !== day;
   write({
     ...before,
+    ...(recordGame1
+      ? {
+          day,
+          answers: answers.slice(0, QUESTIONS),
+          streak: done ? (before.finished === day - 1 ? before.streak + 1 : 1) : before.streak,
+          finished: done ? day : before.finished,
+        }
+      : {}),
     games,
     bestScore: Math.max(before.bestScore ?? 0, score),
     seen,

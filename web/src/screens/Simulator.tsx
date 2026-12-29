@@ -533,11 +533,13 @@ function Setting({ id, label, was, notes = [], now, group = false, children }: S
 
 interface ChoiceProps<T> { label: string; was: string | null; options: readonly T[]; value: T; /** That of an option which isn't chosen. */ chance?: (option: T) => string; onChange: (value: T) => void }
 
+const describedBy = (...ids: (string | false)[]) => ids.filter(Boolean).join(" ") || undefined;
+
 function Choice<T extends string | number>({ label, was, options, value, chance, onChange }: ChoiceProps<T>) {
   const id = useId();
   return (
     <Setting id={id} label={label} was={was} group>
-      <div className="segmented" role="group" aria-label={label} aria-describedby={`${id}was`}>
+      <div className="segmented" role="group" aria-label={label} aria-describedby={describedBy(was !== null && `${id}was`)}>
         {options.map((option) => (
           <button key={option} type="button" aria-pressed={option === value} onClick={() => { if (option !== value) onChange(option); }}>
             {capital(String(option))}{chance && option !== value && <small> {chance(option)}</small>}
@@ -556,7 +558,7 @@ function Menu<T extends string>({ label, was, options, names, value, chance, not
   const id = useId();
   return (
     <Setting id={id} label={label} was={was} notes={notes}>
-      <select id={id} aria-label={label} aria-describedby={`${id}was ${id}notes`} className="input" value={value} onChange={(e) => onChange(e.target.value as T)}>
+      <select id={id} aria-label={label} aria-describedby={describedBy(was !== null && `${id}was`, notes.length > 0 && `${id}notes`)} className="input" value={value} onChange={(e) => onChange(e.target.value as T)}>
         {/* The chosen one is also what a closed list shows, and its chance is the number above. */}
         {options.map((option) => <option key={option} value={option}>{names[option]}{option !== value && `, ${chance(option)}`}</option>)}
       </select>
@@ -575,7 +577,7 @@ function Slider({ label, was, value, min, max, step, text, more, says, notes, no
     <Setting id={id} label={label} was={was} notes={notes} now={now}>
       <div className={css.slider}>
         <input
-          id={id} type="range" min={min} max={max} step={step} value={value} aria-label={label} aria-valuetext={says} aria-describedby={`${id}was ${id}notes`}
+          id={id} type="range" min={min} max={max} step={step} value={value} aria-label={label} aria-valuetext={says} aria-describedby={describedBy(was !== null && `${id}was`, notes !== undefined && notes.length > 0 && `${id}notes`)}
           disabled={min >= max} onChange={(e) => onChange(Number(e.target.value))}
         />
         <strong aria-hidden="true">{text}{more && <small>{more}</small>}</strong>

@@ -21,3 +21,7 @@
 .facts { margin-top: 4px; }
 .facts div { display: flex; justify-content: space-between; gap: 16px; }
 .facts dt { color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .glide { transition: none; }
+}

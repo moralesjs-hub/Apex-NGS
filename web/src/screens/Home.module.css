@@ -44,6 +44,22 @@
   .shown:nth-child(2) { animation-delay: 55ms; }
 }
 
+@media (min-width: 761px) {
+  .two:has(.shown) { grid-template-rows: auto auto auto auto auto; row-gap: 0; }
+  .shown { grid-row: span 5; grid-template-rows: subgrid; row-gap: 0; align-content: stretch; }
+  .shown > h3 { align-self: start; margin-bottom: 14px; }
+  .shown > div { grid-row: span 4; grid-template-rows: subgrid; row-gap: 0; }
+  .shown > div > :first-child { margin-bottom: 14px; }
+  .shown > div > :nth-child(2):not(dl) { margin-bottom: 14px; }
+  .shown > div > dl { grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+  .shown > div > dl > div { align-content: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .known i { transition: none; }
+  .choice:hover .known i { scale: none; }
+  .shown h3 svg, .play svg { transition: color var(--t-fast) var(--ease); }
+  .shown h3 a:hover svg, .play a:hover svg { translate: none; }
+}
 @media (max-width: 760px) {
   .two { gap: 12px; }
   .choice { gap: 6px; padding: 16px; }

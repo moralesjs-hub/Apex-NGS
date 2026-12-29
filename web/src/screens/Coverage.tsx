@@ -65,7 +65,7 @@ export function Coverage() {
       ) : receivers.isError && !receivers.data ? (
         <Message title={receivers.error.message} onRetry={() => void receivers.refetch()}>The receiver list didn't load.</Message>
       ) : !player ? (
-        <Message title={`No receivers for ${season}`}>Pick another season at the top of the page.</Message>
+        <Message title={`No receivers or tight ends for ${season}`}>Pick another season at the top of the page.</Message>
       ) : (
         <>
           <section className={`panel ${css.setup}`} aria-label="Receiver">

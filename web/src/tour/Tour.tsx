@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { TOUR_STEPS } from "./steps";
 import { markTourDone } from "./storage";
 import css from "./Tour.module.css";
@@ -60,13 +60,22 @@ interface TourProps {
 /** Interactive walkthrough over the real app. It never changes data, answers a question, or sends a message. */
 export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const titleId = useId();
   const textId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const originRef = useRef<string | null>(null);
+  const finishedRef = useRef(false);
   const [rect, setRect] = useState<Rect | null>(null);
   const step = stepIndex !== null ? TOUR_STEPS[stepIndex] : undefined;
+
+  if (stepIndex !== null && originRef.current === null) {
+    originRef.current = `${location.pathname}${location.search}`;
+    finishedRef.current = false;
+  }
+  if (stepIndex === null) originRef.current = null;
 
   // Put the walkthrough in the browser top layer so it always sits above embedded frames like /blitz.
   useLayoutEffect(() => {
@@ -82,13 +91,21 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
     };
   }, [stepIndex !== null]);
 
-  const finish = useCallback(() => {
+  const finish = useCallback((restoreUrl = true) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    const returnTo = originRef.current ?? "/";
     markTourDone();
-    onClose(true);
-    void navigate("/", { replace: true });
-    const restore = opener ?? previousFocus.current;
-    requestAnimationFrame(() => restore?.focus?.());
-  }, [navigate, onClose, opener]);
+    onClose(returnTo === "/");
+    if (restoreUrl && `${location.pathname}${location.search}` !== returnTo) {
+      void navigate(returnTo, { replace: true });
+    }
+    const restore = opener?.isConnected ? opener : previousFocus.current;
+    requestAnimationFrame(() => {
+      const target = restore?.isConnected ? restore : document.querySelector<HTMLElement>("[data-tour-opener]");
+      target?.focus?.();
+    });
+  }, [location.pathname, location.search, navigate, onClose, opener]);
 
   // Remember focus when the tour starts.
   useEffect(() => {
@@ -98,23 +115,22 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
     if (stepIndex === null) previousFocus.current = null;
   }, [stepIndex]);
 
-  // Navigate to the step's page and move focus to the dialog card.
+  // Navigate to the step's page without pushing 17 history entries, and move focus to the dialog card.
   useEffect(() => {
     if (!step) return;
-    void navigate(step.path, { replace: false });
+    if (location.pathname !== step.path || location.search) {
+      void navigate(step.path, { replace: true });
+    }
     requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true }));
   }, [step, stepIndex, navigate]);
 
-  // Browser Back moves the tour one step back or closes it cleanly.
+  // Browser Back exits the tour cleanly instead of fighting history.
   useEffect(() => {
     if (stepIndex === null) return;
-    const onPop = () => {
-      if (stepIndex > 0) onStep(stepIndex - 1);
-      else finish();
-    };
+    const onPop = () => finish(false);
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [stepIndex, onStep, finish]);
+  }, [stepIndex, finish]);
 
   // Wait up to 5 s for the highlighted target to mount, then keep its outline synced on scroll/resize.
   useLayoutEffect(() => {
@@ -133,34 +149,34 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
       currentEl = el;
       if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest", inline: "nearest" });
       update();
+      window.addEventListener("resize", update);
+      window.addEventListener("scroll", update, { passive: true });
     };
 
+    let poll: number | undefined;
     const existing = document.querySelector(selector);
     if (existing) {
       attach(existing);
     } else {
       setRect(null);
       const started = Date.now();
-      const poll = window.setInterval(() => {
+      poll = window.setInterval(() => {
         const found = document.querySelector(selector);
         if (found) {
           window.clearInterval(poll);
+          poll = undefined;
           attach(found);
         } else if (Date.now() - started >= WAIT_MS) {
           window.clearInterval(poll);
+          poll = undefined;
           if (active) setRect(null);
         }
       }, 100);
-      return () => {
-        active = false;
-        window.clearInterval(poll);
-      };
     }
 
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, { passive: true });
     return () => {
       active = false;
+      if (poll !== undefined) window.clearInterval(poll);
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update);
     };
@@ -222,7 +238,7 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
         <h2 id={titleId} className={css.title}>{step.title}</h2>
         <p id={textId} className={css.text}>{step.text}</p>
         <div className={css.controls}>
-          <button type="button" className={css.skip} onClick={finish}>Skip tour</button>
+          <button type="button" className={css.skip} onClick={() => finish()}>Skip tour</button>
           <button
             type="button"
             className={`button ${css.navBtn}`}

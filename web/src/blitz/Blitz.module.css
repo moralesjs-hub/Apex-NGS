@@ -43,8 +43,11 @@
   .frame[open]::backdrop { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .launcher { transition: background 0.15s; }
   .launcher svg { transition: none; }
+  .launcher:hover svg { scale: none; }
   .frame[open]:not([data-full]) { translate: none; scale: none; transition: opacity var(--t-fast) ease; }
+  .frame::backdrop { transition-duration: var(--t-fast); }
   @starting-style {
     .frame[open]:not([data-full]) { translate: none; scale: none; }
   }

@@ -397,7 +397,7 @@ describe("changing the play", () => {
   it("tells how the passer did at each depth, and leaves the place of that line where it is", async () => {
     await show(`?play=${FIRST.id}&route=go`);
     const name = FIRST.attackers[FIRST.passer]!.name.split(" ").slice(1).join(" ");
-    const lines = () => document.getElementById(slider("Throw depth").getAttribute("aria-describedby")!.split(" ")[1]!)!.children;
+    const lines = () => document.getElementById(slider("Throw depth").getAttribute("aria-describedby")!.split(" ").find((id) => id.endsWith("notes"))!)!.children;
     expect(lines()).toHaveLength(3);
     const seen = new Set<string>();
     for (const yards of [8, 9, 10, 19, 20, 40]) {

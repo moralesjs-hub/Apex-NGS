@@ -232,7 +232,7 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
                 label={`${config.title}: arrow keys move between players, Enter selects`}
                 selectedId={selectedId} highlightId={highlightId} onHighlight={setHighlightId} onSelect={selectFromBelow}
               />
-              <p className={css.notes}>Coloured dots are players the box score misses. Upper left is better than it shows, lower right is worse.</p>
+              <p className={css.notes}>Colored dots are players the box score misses. Upper left is better than it shows, lower right is worse.</p>
             </section>
             <section id="table" className={`panel ${css.table}`} aria-label="Leaderboard">
               <label className={css.slider}>

@@ -31,7 +31,6 @@ export const Privacy = () => (
       <p>These go to an AI model through <Out to="https://vercel.com/ai-gateway">Vercel AI Gateway</Out>, so please leave out personal details:</p>
       <ul>
         <li><strong>Blitz:</strong> your messages, your screenshots, your teams and your fantasy scoring. Blitz is a site of its own, shown inside this one, and <Out to={`${BLITZ_URL}/privacy`}>its privacy page</Out> says what it does with them.</li>
-        <li><strong>Searches of the scouting reports:</strong> what you type.</li>
       </ul>
       <p>We ask the gateway to use only providers that don't train their models on it. Those companies handle it under their own rules.</p>
       <p>This site never sees your chats with Blitz. Until December 28, 2026, a question on the Start/Sit page that couldn't be answered was kept for 90 days, without anything about who asked.</p>
@@ -84,7 +83,7 @@ export const Terms = () => (
     </section>
     <section>
       <h2>Who we are not</h2>
-      <p>Apex and Blitz are independent. They are not affiliated with or endorsed by ESPN, Sleeper, the NFL, or any other league or team. Names and marks belong to their owners. Football data comes from <Out to="https://github.com/nflverse/nflverse-data">nflverse</Out> under CC BY 4.0.</p>
+      <p>Apex and Blitz are independent. They are not affiliated with or endorsed by ESPN, Sleeper, the NFL, or any other league or team. Names and marks belong to their owners. Football data comes from <Out to="https://github.com/nflverse/nflverse-data">nflverse</Out> under CC BY 4.0. Weather forecasts come from <Out to="https://open-meteo.com/">Open-Meteo</Out> under CC BY 4.0.</p>
     </section>
     <Rest />
   </article>

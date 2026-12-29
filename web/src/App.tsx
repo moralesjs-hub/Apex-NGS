@@ -86,7 +86,7 @@ const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
 ];
 /** Linked from the foot of every page instead of the menu. */
 const FOOT: Screen[] = [
-  { path: "/status", label: "Data status", element: <Status /> },
+  { path: "/status", label: "Data status", element: <Status />, ownData: true },
   { path: "/privacy", label: "Privacy", element: <Privacy />, ownData: true },
   { path: "/terms", label: "Terms", element: <Terms />, ownData: true },
 ];
@@ -97,6 +97,7 @@ const PLAYERS = "Players";
 const OLD_KEYS = ["season", "wr", "qb", "q", "team", "min", "sort", "dir"];
 
 const SITS_OUT = "Blitz sits out while you play";
+const NOT_FOUND = <header><h1>Page not found</h1><p className="lede">There is no page here. Pick a screen from the menu.</p></header>;
 
 /** Everyone plays the day's Go Long before the site opens, and then has the page that the address asked for. */
 export function App() {
@@ -138,8 +139,9 @@ function Site() {
   const loaded = seasons.data?.seasons ?? [];
   const asked = get("season");
   const season = loaded.includes(Number(asked)) ? Number(asked) : (seasons.data?.default ?? null);
+  const usesSeason = current !== undefined && (!current.ownData || path === "/status");
   // A link can ask for a season that isn't here. The address then gets the one on screen, and the reason stays until the season or page changes.
-  const missing = asked && season !== null && season !== Number(asked) && current && !current.ownData ? asked : null;
+  const missing = asked && season !== null && season !== Number(asked) && usesSeason ? asked : null;
   const [replaced, setReplaced] = useState<{ asked: string; view: string } | null>(null);
   const view = `${path} ${season}`;
   if (missing ? replaced?.asked !== missing || replaced.view !== view : replaced && replaced.view !== view) {
@@ -149,7 +151,7 @@ function Site() {
     if (missing) set({ season });
   }, [missing, season, set]);
 
-  const picksSeason = season !== null && current !== undefined && !current.ownData;
+  const picksSeason = season !== null && usesSeason;
   const [tourStep, setTourStep] = useState<number | null>(null);
   const tourOpener = useRef<HTMLButtonElement>(null);
   const tourChecked = useRef(false);
@@ -187,8 +189,24 @@ function Site() {
           {SECTIONS.map((s) => {
             const to = last[s.label] ?? s.screens[0]!.path;
             const name = <><s.icon size={18} strokeWidth={1.75} aria-hidden="true" />{s.label}</>;
-            if (game && to === BLITZ) return <span key={s.label} className="off" role="link" aria-disabled="true" title={SITS_OUT} onClick={() => setSaysWhy(true)}>{name}</span>;
-            return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{name}</ScreenLink>;
+            const active = section?.label === s.label;
+            if (game && to === BLITZ) {
+              return (
+                <span
+                  key={s.label}
+                  className="off"
+                  role="link"
+                  aria-disabled="true"
+                  tabIndex={0}
+                  title={SITS_OUT}
+                  onClick={() => setSaysWhy(true)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSaysWhy(true); } }}
+                >
+                  {name}
+                </span>
+              );
+            }
+            return <ScreenLink key={s.label} path={to} extra={own[to]} className={({ isActive }) => (isActive || active ? "active" : undefined)} aria-current={active ? "true" : undefined}>{name}</ScreenLink>;
           })}
         </nav>
         <NameBox />
@@ -213,8 +231,10 @@ function Site() {
         )}
         {/* The menu keeps the old screen up while the next one downloads, so this only shows on a first visit. */}
         <Suspense fallback={<Message title="Loading" busy />}>
-          {current?.ownData ? (
-            current.element
+          {!current ? (
+            NOT_FOUND
+          ) : current.ownData ? (
+            path === "/status" && season !== null ? <SeasonContext value={season}>{current.element}</SeasonContext> : current.element
           ) : seasons.isPending ? (
             <Message title="Loading seasons" busy />
           ) : seasons.isError && !seasons.data ? (
@@ -234,7 +254,7 @@ function Site() {
             <SeasonContext value={season}>
               <Routes>
                 {SCREENS.map((s) => <Route key={s.path} path={s.path} element={s.element} />)}
-                <Route path="*" element={<header><h1>Page not found</h1><p className="lede">There is no page here. Pick a screen from the menu.</p></header>} />
+                <Route path="*" element={NOT_FOUND} />
               </Routes>
             </SeasonContext>
           )}
@@ -243,7 +263,7 @@ function Site() {
       {path !== BLITZ && (
         <footer className="foot">
           {FOOT.map((s) => <ScreenLink key={s.path} path={s.path}>{s.label}</ScreenLink>)}
-          <button ref={tourOpener} type="button" onClick={() => setTourStep(0)}>Take the tour</button>
+          <button ref={tourOpener} data-tour-opener="" type="button" onClick={() => setTourStep(0)}>Take the tour</button>
           <a href="https://github.com/nflverse/nflverse-data">Data from nflverse, CC BY 4.0</a>
         </footer>
       )}

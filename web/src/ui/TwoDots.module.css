@@ -25,3 +25,7 @@
 .facts i[data-dot="missed"] { border-color: var(--mark); background: var(--mark); }
 .facts dd { font-weight: 560; text-wrap: pretty; }
 .facts .rank { color: var(--muted); font-weight: 400; }
+
+@media (prefers-reduced-motion: reduce) {
+  .join { transition: none; }
+}
