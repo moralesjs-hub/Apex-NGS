@@ -309,7 +309,23 @@ it("links to Blitz when no NFL team is saved and runs a team bonus without using
   finishToday();
   open("/go-long");
   expect(screen.getByRole("link", { name: "My teams inside Blitz" }).getAttribute("href")).toBe("/blitz");
+  expect(button("Play game 2 of 3").disabled).toBe(false);
+  expect(screen.queryByRole("button", { name: /bonus \(/ })).toBeNull();
   cleanup();
+
+  // Only non-NFL teams saved in Blitz should behave the same as no NFL teams saved.
+  window.localStorage.setItem(BLITZ_PREFS_KEY, JSON.stringify({ favoriteTeams: ["Los Angeles Lakers", "New York Yankees"] }));
+  expect(readBlitzNflTeams()).toEqual([]);
+  open("/go-long");
+  expect(screen.getByRole("link", { name: "My teams inside Blitz" }).getAttribute("href")).toBe("/blitz");
+  expect(screen.queryByRole("button", { name: /bonus \(/ })).toBeNull();
+  expect(button("Play game 2 of 3").disabled).toBe(false);
+  cleanup();
+
+  // Blocked or unreadable storage must still let readBlitzNflTeams fall back cleanly.
+  const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+  expect(readBlitzNflTeams()).toEqual([]);
+  getItemSpy.mockRestore();
 
   window.localStorage.setItem(BLITZ_PREFS_KEY, JSON.stringify({ favoriteTeams: ["San Francisco 49ers", "Golden State Warriors"] }));
   open("/go-long");
