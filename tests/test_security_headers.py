@@ -25,7 +25,7 @@ def policy(monkeypatch):
 def test_answers_and_errors_have_them(policy, path):
     rules = policy(path)
     assert "script-src 'self' 'wasm-unsafe-eval';" in rules and "frame-ancestors 'none'" in rules and "vercel.live" not in rules
-    assert f"frame-src {BLITZ_URL};" in rules
+    assert f"frame-src 'self' {BLITZ_URL};" in rules
 
 
 def test_the_api_docs_can_load_their_scripts(policy):

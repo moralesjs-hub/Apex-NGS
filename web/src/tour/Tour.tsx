@@ -62,10 +62,25 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
   const navigate = useNavigate();
   const titleId = useId();
   const textId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const [rect, setRect] = useState<Rect | null>(null);
   const step = stepIndex !== null ? TOUR_STEPS[stepIndex] : undefined;
+
+  // Put the walkthrough in the browser top layer so it always sits above embedded frames like /blitz.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || stepIndex === null) return;
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    return () => {
+      if (typeof dialog.close === "function" && dialog.open) dialog.close();
+    };
+  }, [stepIndex !== null]);
 
   const finish = useCallback(() => {
     markTourDone();
@@ -178,7 +193,14 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
   const pos = placeCard(fullTarget ? null : rect);
 
   return (
-    <div className={css.layer} data-tour-overlay="true">
+    <dialog
+      ref={dialogRef}
+      className={css.layer}
+      data-tour-overlay="true"
+      aria-labelledby={titleId}
+      aria-describedby={textId}
+      onCancel={(e) => { e.preventDefault(); finish(); }}
+    >
       {rect && !fullTarget ? (
         <div
           className={css.ring}
@@ -191,10 +213,6 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
       <div
         ref={cardRef}
         className={css.card}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={textId}
         tabIndex={-1}
         style={{ top: pos.top, left: pos.left }}
       >
@@ -222,6 +240,6 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
