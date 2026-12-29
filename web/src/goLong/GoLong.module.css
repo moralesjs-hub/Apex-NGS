@@ -59,3 +59,7 @@
 .savedCard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-small); padding: 10px 14px; }
 .savedSummary { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px; color: var(--chalk); }
 .savedSummary b { flex: none; font-variant-numeric: tabular-nums; }
+
+.bonus { display: grid; gap: 10px; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.bonus h2 { font-size: 18px; }
+.bonusList { display: grid; gap: 8px; }

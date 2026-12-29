@@ -1,4 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
+import { loadHistoryTable, THROUGH } from "../history/load";
+import { NICKNAMES } from "../teams";
 import { Message } from "../ui/Message";
 import css from "./GoLong.module.css";
 import {
@@ -6,6 +9,7 @@ import {
   loadPlayers, loadSet, loadUniqueSet, makeSearch, number, PERFECT, type Question, QUESTIONS, rankFor, saveAnswers, savedAnswers,
   saveDailyGame, SECONDS, seenQuestions, streak, THROWS, today, todayGames, total, yards,
 } from "./game";
+import { bonusSince, buildTeamDrive, readBlitzNflTeams } from "./teamBonus";
 
 interface Loaded { day: number; questions: Question[]; players: Listed[] }
 
@@ -63,30 +67,108 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   );
 }
 
-/** The page in the menu: up to 3 daily games with no repeat questions, saved results, rankings, and highest score. */
+/** The page in the menu: up to 3 daily games with no repeat questions, saved results, rankings, highest score, and Blitz team bonus drives. */
 export function GoLong() {
   const [day] = useState(() => today());
   const [games, setGames] = useState<CompletedGame[]>(() => todayGames(day));
   const [active, setActive] = useState<Loaded | null>(null);
+  const [activeBonus, setActiveBonus] = useState<string | null>(null);
+  const [bonusRun, setBonusRun] = useState(0);
   const [loadingExtra, setLoadingExtra] = useState(false);
+  const [loadingTeam, setLoadingTeam] = useState<string | null>(null);
+  const [bonusError, setBonusError] = useState<string | null>(null);
+  const [blitzTeams, setBlitzTeams] = useState<string[]>(() => readBlitzNflTeams());
   const [answers, setAnswers] = useState<Answer[]>([]);
-  const [latest, setLatest] = useState<{ answers: Answer[]; questions: Question[]; number: number } | null>(null);
+  const [latest, setLatest] = useState<{ answers: Answer[]; questions: Question[]; number: number; bonus?: string } | null>(null);
   const [defaultGame, retry] = useGame(day);
   const left = gamesLeftToday(day);
   const best = highestScore(day);
 
+  useEffect(() => {
+    const sync = () => setBlitzTeams(readBlitzNflTeams());
+    window.addEventListener("focus", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
   const startNext = async () => {
     if (gamesLeftToday(day) <= 0) return;
+    setBonusError(null);
     setLoadingExtra(true);
     try {
       const [players, questions] = await Promise.all([loadPlayers(), loadUniqueSet(day, seenQuestions())]);
       setAnswers([]);
       setLatest(null);
+      setActiveBonus(null);
       setActive({ day, questions, players });
     } finally {
       setLoadingExtra(false);
     }
   };
+
+  const startBonus = async (teamCode: string) => {
+    setBonusError(null);
+    setLoadingTeam(teamCode);
+    try {
+      const [goPlayers, players, qb, rb, wr] = await Promise.all([
+        loadPlayers(),
+        loadHistoryTable("players"),
+        loadHistoryTable("qb"),
+        loadHistoryTable("rb"),
+        loadHistoryTable("wr"),
+      ]);
+      const questions = buildTeamDrive(teamCode, goPlayers, { players, qb, rb, wr });
+      if (questions.length < QUESTIONS) {
+        setBonusError(`Could not build a full 10-question bonus drive for the ${NICKNAMES[teamCode]}.`);
+        return;
+      }
+      setAnswers([]);
+      setLatest(null);
+      setActiveBonus(teamCode);
+      setBonusRun((n) => n + 1);
+      setActive({ day, questions, players: goPlayers });
+    } catch {
+      setBonusError("The franchise bonus data did not load. Try again.");
+    } finally {
+      setLoadingTeam(null);
+    }
+  };
+
+  const bonusPanel = (
+    <section className={css.bonus} aria-label="Franchise bonus">
+      <h2>Franchise bonus</h2>
+      {blitzTeams.length > 0 ? (
+        <>
+          <p className="muted">Challenge yourself on your My teams list from Blitz. Bonus drives do not count toward your {DAILY_LIMIT} daily games.</p>
+          <div className={css.bonusList}>
+            {blitzTeams.map((code) => {
+              const since = bonusSince(code);
+              const busy = loadingTeam === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  className={`button ${css.quiet}`}
+                  disabled={loadingTeam !== null || loadingExtra}
+                  onClick={() => void startBonus(code)}
+                >
+                  {busy ? `Loading ${NICKNAMES[code]} bonus` : `Play ${NICKNAMES[code]} bonus (${since} to ${THROUGH})`}
+                </button>
+              );
+            })}
+          </div>
+          {bonusError && <p className={css.miss} role="alert">{bonusError}</p>}
+        </>
+      ) : (
+        <p className="muted">
+          Want a bonus game for your team? Save an NFL team in <Link to="/blitz">My teams inside Blitz</Link>.
+        </p>
+      )}
+    </section>
+  );
 
   let body: ReactNode;
   if (defaultGame === null) {
@@ -95,11 +177,18 @@ export function GoLong() {
     const gameNum = games.length + 1;
     body = (
       <Game
-        key={`daily-${day}-${gameNum}`}
+        key={activeBonus ? `bonus-${activeBonus}-${bonusRun}` : `daily-${day}-${gameNum}`}
         game={active}
         from={[]}
+        label={activeBonus ? `${NICKNAMES[activeBonus]} bonus` : undefined}
         onAnswer={setAnswers}
         onDone={() => {
+          if (activeBonus) {
+            setLatest({ answers, questions: active.questions, number: 0, bonus: activeBonus });
+            setActiveBonus(null);
+            setActive(null);
+            return;
+          }
           const saved = saveDailyGame(day, answers, active.questions);
           const refreshed = todayGames(day);
           setGames(refreshed);
@@ -113,29 +202,49 @@ export function GoLong() {
     const shownQuestions = latest?.questions ?? defaultGame?.questions;
     const shownNumber = latest?.number ?? (games.length > 0 ? games[0]!.number : 1);
     const action = left > 0 ? (
-      <button type="button" className={`button primary ${css.main}`} disabled={loadingExtra} onClick={() => void startNext()}>
+      <button type="button" className={`button primary ${css.main}`} disabled={loadingExtra || loadingTeam !== null} onClick={() => void startNext()}>
         {loadingExtra ? "Loading game" : games.length === 0 ? "Play game 1 of 3" : `Play game ${games.length + 1} of ${DAILY_LIMIT}`}
       </button>
     ) : (
       <p className={css.capNote}>You played all {DAILY_LIMIT} games today. The next {DAILY_LIMIT} arrive at midnight New York time.</p>
     );
 
-    if (shownAnswers && shownAnswers.length >= QUESTIONS) {
+    if (latest?.bonus && shownAnswers && shownAnswers.length >= QUESTIONS) {
+      const code = latest.bonus;
+      body = (
+        <>
+          <Result
+            answers={shownAnswers}
+            questions={shownQuestions}
+            bonus={{ teamCode: code, since: bonusSince(code), last: THROUGH }}
+          >
+            <button type="button" className={`button primary ${css.main}`} disabled={loadingTeam !== null} onClick={() => void startBonus(code)}>
+              {loadingTeam === code ? `Loading ${NICKNAMES[code]} bonus` : `Play ${NICKNAMES[code]} bonus again`}
+            </button>
+            <button type="button" className={`button ${css.quiet}`} onClick={() => setLatest(null)}>Back to daily Go Long</button>
+          </Result>
+          <SavedGames games={games} best={best} />
+          {bonusPanel}
+        </>
+      );
+    } else if (shownAnswers && shownAnswers.length >= QUESTIONS) {
       body = (
         <>
           <Result answers={shownAnswers} questions={shownQuestions} day={day} gameNumber={shownNumber} best={best} gamesCount={games.length}>
             {action}
           </Result>
           <SavedGames games={games} best={best} />
+          {bonusPanel}
         </>
       );
     } else {
       body = (
         <>
-          <Intro started={0} ready={!loadingExtra} onStart={() => void startNext()}>
+          <Intro started={0} ready={!loadingExtra && loadingTeam === null} onStart={() => void startNext()}>
             <p className="muted">{games.length} of {DAILY_LIMIT} daily games played.</p>
           </Intro>
           <SavedGames games={games} best={best} />
+          {bonusPanel}
         </>
       );
     }
@@ -211,9 +320,9 @@ function Intro({ title = "Go Long", started, ready, onStart, children }: { title
 
 const Bar = ({ part }: { part: number }) => <div className={css.bar}><i style={{ width: `${part * 100}%` }} /></div>;
 
-interface GameProps { game: Loaded; from: Answer[]; onAnswer: (all: Answer[]) => void; onDone: () => void }
+interface GameProps { game: Loaded; from: Answer[]; label?: string; onAnswer: (all: Answer[]) => void; onDone: () => void }
 
-function Game({ game, from, onAnswer, onDone }: GameProps) {
+function Game({ game, from, label, onAnswer, onDone }: GameProps) {
   const [answers, setAnswers] = useState(from);
   const [given, setGiven] = useState<{ player: number | null } | null>(null);
   const search = useMemo(() => makeSearch(game.players), [game.players]);
@@ -231,19 +340,19 @@ function Game({ game, from, onAnswer, onDone }: GameProps) {
   if (given) {
     return (
       <Reveal
-        question={question} players={game.players} player={given.player} answer={answers[at]!} at={at} sum={total(answers)}
+        question={question} players={game.players} player={given.player} answer={answers[at]!} at={at} sum={total(answers)} label={label}
         onNext={() => (answers.length >= QUESTIONS ? onDone() : setGiven(null))}
       />
     );
   }
-  return <Ask key={at} question={question} players={game.players} search={search} at={at} sum={total(answers)} onAnswer={answer} />;
+  return <Ask key={at} question={question} players={game.players} search={search} at={at} sum={total(answers)} label={label} onAnswer={answer} />;
 }
 
 interface AskProps {
-  question: Question; players: Listed[]; search: (typed: string) => number[]; at: number; sum: number; onAnswer: (player: number | null) => void;
+  question: Question; players: Listed[]; search: (typed: string) => number[]; at: number; sum: number; label?: string; onAnswer: (player: number | null) => void;
 }
 
-function Ask({ question, players, search, at, sum, onAnswer }: AskProps) {
+function Ask({ question, players, search, at, sum, label, onAnswer }: AskProps) {
   const listId = useId();
   const [typed, setTyped] = useState("");
   const [active, setActive] = useState(0);
@@ -292,9 +401,9 @@ function Ask({ question, players, search, at, sum, onAnswer }: AskProps) {
     <>
       <div className={css.top}><span>{at + 1} of {QUESTIONS}</span><span role="timer">{Math.ceil(left)} s</span><span>{sum} yards</span></div>
       <Bar part={left / SECONDS} />
-      <p className={css.badge} data-ngs={question.ngs || undefined}>{eraLabel(question)}</p>
+      <p className={css.badge} data-ngs={question.ngs || undefined}>{label ? `${label} · ${eraLabel(question)}` : eraLabel(question)}</p>
       <h1>{question.text}</h1>
-      <p className={css.years}>Only seasons from {question.since} to {question.last} count</p>
+      <p className={css.years}>Only seasons from {question.since} to {question.last} count{question.minGames ? `. At least ${question.minGames} games played.` : ""}</p>
       <form onSubmit={(e) => { e.preventDefault(); if (activeIndex >= 0) guess(found[activeIndex]!); }}>
         <input
           ref={box}
@@ -340,9 +449,9 @@ function Ask({ question, players, search, at, sum, onAnswer }: AskProps) {
   );
 }
 
-interface RevealProps { question: Question; players: Listed[]; player: number | null; answer: Answer; at: number; sum: number; onNext: () => void }
+interface RevealProps { question: Question; players: Listed[]; player: number | null; answer: Answer; at: number; sum: number; label?: string; onNext: () => void }
 
-function Reveal({ question, players, player, answer, at, sum, onNext }: RevealProps) {
+function Reveal({ question, players, player, answer, at, sum, label, onNext }: RevealProps) {
   const next = useRef<HTMLButtonElement>(null);
   useEffect(() => next.current?.focus({ preventScroll: true }), []);
   const right = Object.keys(question.tiers).map(Number).sort((a, b) => question.tiers[b]! - question.tiers[a]! || b - a);
@@ -350,7 +459,7 @@ function Reveal({ question, players, player, answer, at, sum, onNext }: RevealPr
   return (
     <>
       <div className={css.top}><span>{at + 1} of {QUESTIONS}</span><span>{sum} yards</span></div>
-      <p className={css.badge} data-ngs={question.ngs || undefined}>{eraLabel(question)}</p>
+      <p className={css.badge} data-ngs={question.ngs || undefined}>{label ? `${label} · ${eraLabel(question)}` : eraLabel(question)}</p>
       <h1 className={answer.tier === null ? css.incomplete : css.throw}>{answer.tier === null ? "Incomplete" : THROWS[answer.tier]!.name}</h1>
       <p>{player === null ? "No answer this time." : <><strong>{answer.name}</strong>, {number(question, player)}. {yards(answer)} yards.</>}</p>
       <Throw far={yards(answer)} />
@@ -416,20 +525,27 @@ function Closer({ questions }: { questions: Question[] }) {
   );
 }
 
-/** With a day, the score counts and can be shared. */
-function Result({ answers, questions, day, gameNumber = 1, best, gamesCount, children }: { answers: Answer[]; questions: Question[] | undefined; day?: number; gameNumber?: number; best?: number; gamesCount?: number; children: ReactNode }) {
+/** With a day, the score counts and can be shared. Bonus drives share cleanly without affecting daily play. */
+function Result({ answers, questions, day, gameNumber = 1, best, gamesCount, bonus, children }: {
+  answers: Answer[]; questions: Question[] | undefined; day?: number; gameNumber?: number; best?: number; gamesCount?: number;
+  bonus?: { teamCode: string; since: number; last: number }; children: ReactNode;
+}) {
   const [copied, setCopied] = useState("");
   const sum = total(answers);
   const score = sum.toLocaleString("en-US");
   const rank = rankFor(sum);
   const days = day === undefined ? 0 : streak(day);
+  const teamName = bonus ? NICKNAMES[bonus.teamCode] : undefined;
   const copy = () => {
-    const text = `Go Long #${day} (Game ${gameNumber}): ${score} of 1,000 yards · ${rank.name}\n${answers.map(yards).join(", ")}\n${window.location.origin}`;
+    const header = bonus
+      ? `Go Long (${teamName} bonus, ${bonus.since} to ${bonus.last}): ${score} of 1,000 yards · ${rank.name}`
+      : `Go Long #${day} (Game ${gameNumber}): ${score} of 1,000 yards · ${rank.name}`;
+    const text = `${header}\n${answers.map(yards).join(", ")}\n${window.location.origin}`;
     Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => setCopied("Copied"), () => setCopied("Your browser blocked copying"));
   };
   return (
     <>
-      <p className="muted">{day === undefined ? "In practice, you threw for" : `Game ${gameNumber} · Today you threw for`}</p>
+      <p className="muted">{bonus ? `${teamName} bonus (${bonus.since} to ${bonus.last}) · You threw for` : day === undefined ? "In practice, you threw for" : `Game ${gameNumber} · Today you threw for`}</p>
       <h1 className={css.throw}>{score} yards</h1>
       <div className={css.rankBox}>
         <p className={css.rankName}>Rank: <strong>{rank.name}</strong></p>
@@ -438,14 +554,15 @@ function Result({ answers, questions, day, gameNumber = 1, best, gamesCount, chi
       <Bar part={sum / PERFECT} />
       <p className="muted">
         {sum >= PERFECT ? "A perfect 1,000-yard season." : `${(PERFECT - sum).toLocaleString("en-US")} short of Icon (1,000 yards).`}
+        {bonus && ` Does not count toward your ${DAILY_LIMIT} daily games.`}
         {days > 1 && ` ${days} days in a row.`}
         {best !== undefined && best > sum && ` Highest score: ${best.toLocaleString("en-US")} yards.`}
         {gamesCount !== undefined && gamesCount > 0 && ` ${gamesCount} of ${DAILY_LIMIT} games played today.`}
       </p>
       <p className={css.throws} aria-hidden="true">{answers.map((a, i) => <i key={i} style={{ height: `${yards(a)}%` }} />)}</p>
-      {questions && <Closer questions={questions} />}
+      {questions && !bonus && <Closer questions={questions} />}
       {children}
-      {day !== undefined && <button type="button" className={`button ${css.quiet}`} onClick={copy}><span aria-live="polite">{copied || "Copy score to share"}</span></button>}
+      {(day !== undefined || bonus) && <button type="button" className={`button ${css.quiet}`} onClick={copy}><span aria-live="polite">{copied || "Copy score to share"}</span></button>}
       <ul className={css.list}>
         {answers.map((a, i) => (
           <li key={i}>
@@ -458,7 +575,7 @@ function Result({ answers, questions, day, gameNumber = 1, best, gamesCount, chi
           </li>
         ))}
       </ul>
-      {day !== undefined && <p className="muted">The next {DAILY_LIMIT} daily games arrive at midnight New York time.</p>}
+      {day !== undefined && !bonus && <p className="muted">The next {DAILY_LIMIT} daily games arrive at midnight New York time.</p>}
     </>
   );
 }

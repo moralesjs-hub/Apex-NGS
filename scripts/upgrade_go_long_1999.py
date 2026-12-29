@@ -20,6 +20,20 @@ HISTORY_DATA = ROOT / "web" / "src" / "history" / "data"
 DAYS_DIR = GO_LONG_DATA / "days"
 FIRST_ALL_TIME = 1999
 DAYS = 60
+MIN_GAMES_RATE = 8
+
+RATE_NGS_MARKERS = (
+    "on average", "average ", "averaged ", "% ", "more yards per run", "completed ",
+)
+
+
+def is_rate_ngs(q: dict) -> bool:
+    if not q.get("ngs"):
+        return False
+    text = q["text"].lower()
+    if "pass that flew" in text:
+        return False  # single-throw distance feat, not a season average
+    return True
 
 TEAMS = {
     "ARI": "the Cardinals", "ATL": "the Falcons", "BAL": "the Ravens", "BUF": "the Bills", "CAR": "the Panthers",
@@ -75,17 +89,53 @@ def main():
         name_pos_to_idx[(name.lower(), norm_pos)] = i
         name_to_idxs[name.lower()].append(i)
 
+    # Collect history games played by (player_name_lower, season) to filter 1-7 game flukes from rate/average NGS questions.
+    hist_id_to_name: Dict[str, str] = {}
+    for p in json.loads((HISTORY_DATA / "players.json").read_text(encoding="utf-8"))["rows"]:
+        hist_id_to_name[p[0]] = p[1].lower()
+    games_played: Dict[Tuple[str, int], int] = {}
+    for table_name in ("qb", "rb", "wr"):
+        raw = json.loads((HISTORY_DATA / f"{table_name}.json").read_text(encoding="utf-8"))
+        cols = raw["columns"]
+        pid_i, yr_i, g_i = cols.index("player_id"), cols.index("season"), cols.index("games")
+        for r in raw["rows"]:
+            nm = hist_id_to_name.get(r[pid_i])
+            if nm is not None:
+                key = (nm, r[yr_i])
+                games_played[key] = max(games_played.get(key, 0), r[g_i])
+
     # Collect existing NGS questions (unique by text) + verified 2026 rows by question text.
     ngs_pool: Dict[str, dict] = {}
     verified_2026: Dict[str, Dict[int, float]] = defaultdict(dict)
+    pruned_low_games = 0
     for day in existing_days:
         for q in day:
             if q["ngs"]:
-                ngs_pool.setdefault(q["text"], q)
+                if q["text"] in ngs_pool:
+                    continue
+                if is_rate_ngs(q):
+                    new_best = {}
+                    new_tiers = {}
+                    for idx_str, (val, yr) in q["best"].items():
+                        nm = go_players[int(idx_str)][0].lower()
+                        gp = games_played.get((nm, yr))
+                        if yr <= 2025 and gp is not None and gp < MIN_GAMES_RATE:
+                            if idx_str in q["tiers"]:
+                                pruned_low_games += 1
+                            continue
+                        new_best[idx_str] = [val, yr]
+                        if idx_str in q["tiers"]:
+                            new_tiers[idx_str] = q["tiers"][idx_str]
+                    if len(new_tiers) >= 8 and any(t == 4 for t in new_tiers.values()):
+                        q = {**q, "best": new_best, "tiers": new_tiers, "minGames": MIN_GAMES_RATE}
+                    else:
+                        continue
+                ngs_pool[q["text"]] = q
             else:
                 for idx_str, (val, yr) in q["best"].items():
                     if yr == 2026:
                         verified_2026[q["text"]][int(idx_str)] = val
+    print(f"Pruned {pruned_low_games} low-game (<{MIN_GAMES_RATE}g) answers from NGS rate/average questions")
 
     # Load 1999-2025 history tables.
     hist_players = load_packed("players")

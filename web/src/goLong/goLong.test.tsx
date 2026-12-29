@@ -5,10 +5,12 @@ import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import about from "./data/about.json";
+import { loadHistoryTable } from "../history/load";
 import {
   DAILY_LIMIT, eraLabel, gamesLeftToday, highestScore, isFinished, loadPlayers, loadSet, loadUniqueSet, makeSearch, number, practiceDay,
   QUESTIONS, rankFor, saveAnswers, savedAnswers, saveDailyGame, SECONDS, seenQuestions, setNumber, streak, today, todayGames,
 } from "./game";
+import { BLITZ_PREFS_KEY, buildTeamDrive, readBlitzNflTeams } from "./teamBonus";
 import { finishToday } from "./testing";
 
 const all = (tier: number | null) => Array.from({ length: QUESTIONS }, () => ({ name: tier === null ? null : "Somebody", tier }));
@@ -217,4 +219,108 @@ it("supports arrow-key selection in the dropdown and shows saved games on /go-lo
   fireEvent.click(button("See your score"));
   expect(screen.getByText(/Today's games \(2 of 3\)/)).toBeTruthy();
   expect(screen.getByText(/Highest score:/)).toBeTruthy();
+});
+
+it("requires at least 8 games played on every NGS rate or average question", async () => {
+  const [goPlayers, histPlayers, qb, rb, wr] = await Promise.all([
+    loadPlayers(),
+    loadHistoryTable("players"),
+    loadHistoryTable("qb"),
+    loadHistoryTable("rb"),
+    loadHistoryTable("wr"),
+  ]);
+  const idToName = new Map(histPlayers.map((p) => [p.player_id, p.name.toLowerCase()]));
+  const gamesPlayed = new Map<string, number>();
+  for (const row of [...qb, ...rb, ...wr]) {
+    const nm = idToName.get(row.player_id);
+    if (!nm) continue;
+    const key = `${nm}|${row.season}`;
+    gamesPlayed.set(key, Math.max(gamesPlayed.get(key) ?? 0, row.games));
+  }
+  const checked = new Set<string>();
+  for (let day = 1; day <= about.days; day++) {
+    const set = await loadSet(day);
+    for (const q of set) {
+      if (!q.ngs || q.text.toLowerCase().includes("pass that flew") || checked.has(q.text)) continue;
+      checked.add(q.text);
+      expect(q.minGames, q.text).toBe(8);
+      for (const idxStr of Object.keys(q.tiers)) {
+        const [, yr] = q.best[idxStr]!;
+        if (yr <= 2025) {
+          const gp = gamesPlayed.get(`${goPlayers[Number(idxStr)]![0].toLowerCase()}|${yr}`);
+          if (gp !== undefined) expect(gp, `${q.text} -> ${goPlayers[Number(idxStr)]![0]} (${yr})`).toBeGreaterThanOrEqual(8);
+        }
+      }
+    }
+  }
+  expect(checked.size).toBeGreaterThanOrEqual(20);
+});
+
+it("reads only NFL teams from Blitz preferences and builds verified franchise bonus drives", async () => {
+  window.localStorage.setItem(BLITZ_PREFS_KEY, JSON.stringify({
+    favoriteTeams: [
+      "San Francisco 49ers",
+      "Los Angeles Lakers",
+      "New York Yankees",
+      "Florida Panthers",
+      "Winnipeg Jets",
+      "San Francisco Giants",
+      "St. Louis Cardinals",
+      "Los Angeles Rams",
+      "Los Angeles Chargers",
+      "Las Vegas Raiders",
+      "Washington Commanders",
+      "san francisco 49ers",
+    ],
+  }));
+  expect(readBlitzNflTeams()).toEqual(["SF", "LA", "LAC", "LV", "WAS"]);
+
+  window.localStorage.setItem(BLITZ_PREFS_KEY, "{bad json");
+  expect(readBlitzNflTeams()).toEqual([]);
+
+  const [goPlayers, players, qb, rb, wr] = await Promise.all([
+    loadPlayers(),
+    loadHistoryTable("players"),
+    loadHistoryTable("qb"),
+    loadHistoryTable("rb"),
+    loadHistoryTable("wr"),
+  ]);
+  for (const [code, expectedSince] of [["SF", 1999], ["HOU", 2002], ["WAS", 1999]] as const) {
+    const drive = buildTeamDrive(code, goPlayers, { players, qb, rb, wr }, () => 0.3);
+    expect(drive).toHaveLength(QUESTIONS);
+    expect(new Set(drive.map((q) => q.text)).size).toBe(QUESTIONS);
+    for (const q of drive) {
+      expect(q.ngs).toBe(false);
+      expect(q.since).toBe(expectedSince);
+      expect(q.last).toBe(2025);
+      const entries = Object.entries(q.tiers);
+      expect(entries.length, `${code}: ${q.text}`).toBeGreaterThanOrEqual(6);
+      expect(entries.some(([, tier]) => tier === 4), `${code}: ${q.text}`).toBe(true);
+      for (const [idxStr] of entries) {
+        expect(goPlayers[Number(idxStr)]).toBeTruthy();
+        expect(number(q, Number(idxStr))).toMatch(/ in (1999|20\d\d)$/);
+      }
+    }
+  }
+});
+
+it("links to Blitz when no NFL team is saved and runs a team bonus without using daily games", async () => {
+  const user = userEvent.setup();
+  finishToday();
+  open("/go-long");
+  expect(screen.getByRole("link", { name: "My teams inside Blitz" }).getAttribute("href")).toBe("/blitz");
+  cleanup();
+
+  window.localStorage.setItem(BLITZ_PREFS_KEY, JSON.stringify({ favoriteTeams: ["San Francisco 49ers", "Golden State Warriors"] }));
+  open("/go-long");
+  const bonusBtn = await screen.findByRole("button", { name: /Play 49ers bonus \(1999 to 2025\)/ });
+  await user.click(bonusBtn);
+  expect(await screen.findByText(/49ers bonus · All time · Since 1999/)).toBeTruthy();
+  for (let i = 1; i <= QUESTIONS; i++) {
+    fireEvent.click(button("Skip"));
+    fireEvent.click(button(i < QUESTIONS ? "Next question" : "See your score"));
+  }
+  expect(screen.getByText(/49ers bonus \(1999 to 2025\) · You threw for/)).toBeTruthy();
+  expect(gamesLeftToday(today())).toBe(2);
+  expect(todayGames(today())).toHaveLength(1);
 });

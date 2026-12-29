@@ -8,6 +8,8 @@ export interface Question {
   ngs: boolean;
   since: number;
   last: number;
+  /** Minimum regular-season games played required for rate or average answers. */
+  minGames?: number;
   /** The best number of everyone who did it or came near, with its season. */
   best: Record<string, [number, number]>;
   /** The right answers, and which throw each is. */
