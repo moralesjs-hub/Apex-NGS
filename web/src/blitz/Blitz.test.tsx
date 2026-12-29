@@ -30,9 +30,10 @@ function open(page = "/receivers") {
 }
 const launcher = () => screen.getByRole("button", { name: /Ask Blitz/ });
 const frame = () => screen.queryByTitle<HTMLIFrameElement>("Chat with Blitz");
+const BLITZ_ORIGIN = new URL(BLITZ_URL, window.location.origin).origin;
 /** A message as the Blitz site sends it. */
 const say = (type: string, from: Partial<MessageEventInit> = {}) =>
-  act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { type }, origin: BLITZ_URL, source: frame()!.contentWindow, ...from })); });
+  act(async () => { window.dispatchEvent(new MessageEvent("message", { data: { type }, origin: BLITZ_ORIGIN, source: frame()!.contentWindow, ...from })); });
 
 it("loads the Blitz site on first use, and keeps the same frame while the visitor moves around", async () => {
   const { user, go } = open();
@@ -59,7 +60,7 @@ it("hands over a question once Blitz is there to take it, and only once", async 
   const send = vi.spyOn(frame()!.contentWindow!, "postMessage");
   expect(send).not.toHaveBeenCalled();
   await say("blitz:ready");
-  expect(send.mock.calls).toEqual([[{ type: "blitz:ask", text: "What does the box score miss?" }, BLITZ_URL]]);
+  expect(send.mock.calls).toEqual([[{ type: "blitz:ask", text: "What does the box score miss?" }, BLITZ_ORIGIN]]);
   await user.click(screen.getByRole("button", { name: "Close Blitz" }));
   await user.click(launcher());
   expect(send).toHaveBeenCalledTimes(1);

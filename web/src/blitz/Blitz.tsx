@@ -6,9 +6,11 @@ import { loadPlace, moved, type Place, placeAt, savePlace, snapped } from "./pla
 import { BlitzContext, useBlitz, useKeyboard } from "./state";
 import css from "./Blitz.module.css";
 
-/** Blitz is a site of its own, https://github.com/moralesjs-hub/sports-llm-web, shown here in a frame. src/api/headers.py allows it. */
-export const BLITZ_URL = ((import.meta.env.VITE_BLITZ_URL as string | undefined) || "https://sports-llm-web.vercel.app").replace(/\/+$/, "");
-const ORIGIN = new URL(BLITZ_URL).origin;
+/** Blitz is a site of its own, https://github.com/moralesjs-hub/sports-llm-web, proxied under /blitz on the same domain. */
+export const BLITZ_URL = ((import.meta.env.VITE_BLITZ_URL as string | undefined) || "/blitz").replace(/\/+$/, "") || "/blitz";
+const originOf = () =>
+  new URL(BLITZ_URL, typeof window === "undefined" ? "https://apex-ngs-ecru.vercel.app" : window.location.origin).origin;
+const ORIGIN = originOf();
 /** How long Blitz may take to say that it is there, in ms. */
 const PATIENCE = 15_000;
 const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;

@@ -8,6 +8,16 @@
       "excludeFiles": "{.agents/**,web/node_modules/**,web/src/**,tests/**,docs/**,.github/**,.vscode/**}"
     }
   },
+  "rewrites": [
+    {
+      "source": "/blitz",
+      "destination": "https://sports-llm-web.vercel.app/blitz"
+    },
+    {
+      "source": "/blitz/:path*",
+      "destination": "https://sports-llm-web.vercel.app/blitz/:path*"
+    }
+  ],
   "schedules": {
     "refresh-data": {
       "schedule": "0 6,12,18 * * *",

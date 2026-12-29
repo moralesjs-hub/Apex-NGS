@@ -20,7 +20,7 @@ CSP = {
     "img-src": "'self' data: blob:",
     "font-src": "'self' data:",
     "connect-src": "'self' data: blob: https://api.sleeper.app",
-    "frame-src": BLITZ_URL,
+    "frame-src": f"'self' {BLITZ_URL}",
     "object-src": "'none'",
     "base-uri": "'self'",
     "form-action": "'self'",

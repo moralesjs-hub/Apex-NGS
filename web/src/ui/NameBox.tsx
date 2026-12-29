@@ -80,20 +80,31 @@ export function NameBox() {
   const addressNow = useAddressNow();
 
   useEffect(() => {
+    let suppressSlash = false;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       event.preventDefault();
       event.stopPropagation();
+      suppressSlash = true;
+      window.setTimeout(() => { suppressSlash = false; }, 120);
       const input = root.current?.querySelector<HTMLInputElement>("input");
       if (!input) return;
       input.focus();
-      // Guard against browsers or automation that dispatch text input after focus.
-      requestAnimationFrame(() => { if (input.value === "/") input.value = ""; });
+    };
+    const onBeforeInput = (event: InputEvent) => {
+      if (suppressSlash && event.data === "/") {
+        event.preventDefault();
+        suppressSlash = false;
+      }
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("beforeinput", onBeforeInput as EventListener, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("beforeinput", onBeforeInput as EventListener, true);
+    };
   }, []);
 
   const find = useCallback((text: string): Entry[] => {
