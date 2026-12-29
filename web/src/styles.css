@@ -30,7 +30,10 @@
   --radius: 14px;
   --radius-small: 8px;
   --gap: 20px;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 140ms;
+  --t-base: 240ms;
+  --t-slow: 380ms;
   /* The height of the bar at the top, and of the phone's menu at the bottom. Anything that sticks has to clear them. */
   --top: 60px;
   --menu: 0px;
@@ -71,9 +74,12 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
 /* What unfolds. */
 summary { display: flex; align-items: center; gap: 6px; width: fit-content; padding: 6px 0; color: var(--muted); list-style: none; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
-summary::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--chevron) center no-repeat; rotate: -90deg; transition: rotate 0.15s; }
+summary::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--chevron) center no-repeat; rotate: -90deg; transition: rotate var(--t-fast) var(--ease); }
 [open] > summary::before { rotate: 0deg; }
 summary:hover, [open] > summary { color: var(--chalk); }
+@media (prefers-reduced-motion: no-preference) {
+  details[open] > :not(summary) { animation: apex-fade var(--t-base) var(--ease) both; }
+}
 
 /* Hairline rows, names on the left and figures on the right. */
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -143,9 +149,10 @@ p.callout { display: block; max-width: 80ch; }
   min-height: 40px; padding: 0 16px; border-radius: var(--radius-small);
   border: 1px solid var(--edge); background: transparent; color: var(--chalk);
   font: 560 14px/1 var(--font); text-decoration: none; cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), scale var(--t-fast) var(--ease);
 }
 .button:hover { background: var(--raised); border-color: var(--muted); }
+.button:active:not(:disabled, [aria-disabled="true"]) { scale: 0.98; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 650; }
 .button.primary:hover { background: var(--accent-bright); border-color: var(--accent-bright); }
 .button:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: progress; }
@@ -226,6 +233,12 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   [aria-pressed="true"], .segmented [aria-current], [role="option"][data-active] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
+@keyframes apex-fade {
+  from { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .button:active:not(:disabled, [aria-disabled="true"]) { scale: none; }
+  summary::before { transition: none; }
+  *, *::before, *::after { scroll-behavior: auto !important; }
 }

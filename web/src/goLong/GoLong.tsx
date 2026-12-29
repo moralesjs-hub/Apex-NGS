@@ -318,7 +318,9 @@ function Intro({ title = "Go Long", started, ready, onStart, children }: { title
   );
 }
 
-const Bar = ({ part }: { part: number }) => <div className={css.bar}><i style={{ width: `${part * 100}%` }} /></div>;
+const Bar = ({ part }: { part: number }) => (
+  <div className={css.bar}><i style={{ transform: `scaleX(${Math.max(0, Math.min(1, part))})` }} /></div>
+);
 
 interface GameProps { game: Loaded; from: Answer[]; label?: string; onAnswer: (all: Answer[]) => void; onDone: () => void }
 
