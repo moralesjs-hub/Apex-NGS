@@ -85,10 +85,15 @@ export function NameBox() {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       event.preventDefault();
-      root.current?.querySelector<HTMLInputElement>("input")?.focus();
+      event.stopPropagation();
+      const input = root.current?.querySelector<HTMLInputElement>("input");
+      if (!input) return;
+      input.focus();
+      // Guard against browsers or automation that dispatch text input after focus.
+      requestAnimationFrame(() => { if (input.value === "/") input.value = ""; });
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   const find = useCallback((text: string): Entry[] => {

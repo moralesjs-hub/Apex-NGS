@@ -25,9 +25,9 @@ function readRect(el: Element): Rect {
 function placeCard(rect: Rect | null): { top: number; left: number } {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  if (!rect) {
-    return { top: Math.max(16, (vh - CARD_EST_HEIGHT) / 2), left: Math.max(12, (vw - CARD_WIDTH) / 2) };
-  }
+  const centered = { top: Math.max(16, (vh - CARD_EST_HEIGHT) / 2), left: Math.max(12, (vw - CARD_WIDTH) / 2) };
+  // Full-viewport targets like /blitz leave no room beside them, so center the card inside the viewport.
+  if (!rect || rect.height > vh * 0.72 || rect.width > vw * 0.85) return centered;
   const spaceRight = vw - (rect.left + rect.width) - GAP;
   const spaceLeft = rect.left - GAP;
   let left: number;
@@ -43,6 +43,8 @@ function placeCard(rect: Rect | null): { top: number; left: number } {
     const below = rect.top + rect.height + GAP;
     top = below + CARD_EST_HEIGHT < vh ? below : Math.max(12, rect.top - CARD_EST_HEIGHT - GAP);
   }
+  top = Math.min(Math.max(12, top), Math.max(12, vh - CARD_EST_HEIGHT - 12));
+  left = Math.min(Math.max(12, left), Math.max(12, vw - CARD_WIDTH - 12));
   return { top, left };
 }
 
@@ -172,11 +174,12 @@ export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
   if (stepIndex === null || !step) return null;
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === TOUR_STEPS.length - 1;
-  const pos = placeCard(rect);
+  const fullTarget = rect && (rect.height > window.innerHeight * 0.72 || rect.width > window.innerWidth * 0.85);
+  const pos = placeCard(fullTarget ? null : rect);
 
   return (
     <div className={css.layer} data-tour-overlay="true">
-      {rect ? (
+      {rect && !fullTarget ? (
         <div
           className={css.ring}
           aria-hidden="true"
