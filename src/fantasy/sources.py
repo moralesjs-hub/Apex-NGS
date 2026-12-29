@@ -24,6 +24,7 @@ FILES = {
     "expected": f"{OPPORTUNITY}/ep_weekly_{{}}.parquet",
 }
 POSITIONS = ("QB", "RB", "WR", "TE")
+ROUNDS = ("WC", "DIV", "CON", "SB")
 
 FIRST_SEASON = 2022
 # The schedule comes out in May, but until rosters are cut in late August nobody is setting a lineup for week 1.
@@ -45,6 +46,7 @@ OTHER_POINTS = {
 SHARES = ["target_share", "air_yards_share"]
 EXPECTED = {"total_fantasy_points_exp": "expected_points", "receptions_exp": "expected_receptions"}
 KEY = ["player_id", "season", "week"]
+GAME = ["game_id", "season", "week", "kickoff", "home_team", "away_team", "home_score", "away_score", "total_line", "spread_line"]
 COLUMNS = {
     "snaps": ["pfr_player_id", "season", "week", "game_type", "position", "team", "opponent", "offense_snaps",
               "offense_pct"],
@@ -66,6 +68,7 @@ class Sources:
     players: pd.DataFrame
     injuries: pd.DataFrame
     venues: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["game_id", "season", "stadium_id", "roof"]))
+    playoffs: Optional[pd.DataFrame] = None  # None if they could not be read, and then the stored ones stay
 
 
 def plain_name(name: str) -> str:
@@ -115,14 +118,30 @@ def tidy_weeks(snaps: pd.DataFrame, stats: pd.DataFrame, expected: pd.DataFrame,
     return weeks.drop(columns=[*OTHER_POINTS, "expected_points"]).reset_index(drop=True)
 
 
-def tidy_games(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
-    games = games[games.season.isin(seasons) & (games.game_type == "REG")].copy()
+def _kickoff(games: pd.DataFrame) -> pd.Series:
     eastern = pd.to_datetime(games.gameday + " " + games.gametime.fillna("13:00"))
-    games["kickoff"] = eastern.dt.tz_localize("America/New_York").dt.tz_convert("UTC").dt.tz_localize(None)
-    return games[[
-        "game_id", "season", "week", "kickoff", "home_team", "away_team",
-        "home_score", "away_score", "total_line", "spread_line",
-    ]].reset_index(drop=True)
+    return eastern.dt.tz_localize("America/New_York").dt.tz_convert("UTC").dt.tz_localize(None)
+
+
+def tidy_games(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
+    games = games[games.season.isin(seasons) & (games.game_type == "REG")]
+    return games.assign(kickoff=_kickoff(games))[GAME].reset_index(drop=True)
+
+
+def tidy_playoffs(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
+    """The games after the regular season. Each joins the schedule once its teams are known."""
+    games = games[games.season.isin(seasons) & games.game_type.isin(ROUNDS)].dropna(subset=["home_team", "away_team", "gameday"])
+    games = games.assign(kickoff=_kickoff(games), round=games.game_type, neutral=games.location == "Neutral")
+    return games[[*GAME, "round", "neutral"]].reset_index(drop=True)
+
+
+def _playoffs(schedule: pd.DataFrame, seasons: Sequence[int]) -> Optional[pd.DataFrame]:
+    """Nothing about fantasy needs them, so a fault here must not stop the load."""
+    try:
+        return tidy_playoffs(schedule, seasons)
+    except Exception as error:
+        print(f"--> The playoff games could not be read ({error!r}). The stored ones stay.", flush=True)
+        return None
 
 
 def tidy_venues(games: pd.DataFrame, seasons: Sequence[int]) -> pd.DataFrame:
@@ -210,4 +229,5 @@ def load(seasons: Sequence[int], now: datetime, transport: Optional[httpx.BaseTr
         players=tidy_players(players, weeks),
         injuries=tidy_injuries(every("injuries")),
         venues=tidy_venues(schedule, seasons),
+        playoffs=_playoffs(schedule, seasons),
     )

@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import JSON, Column, Date, DateTime, Float, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, Float, Integer, String, Text
 from src.db.session import Base
 
 
@@ -155,6 +155,25 @@ class FantasyGame(Base):
     away_score = Column(Integer, nullable=True)
     total_line = Column(Float, nullable=True)
     spread_line = Column(Float, nullable=True)  # points the home team is favored by
+
+
+class PlayoffGame(Base):
+    """The games after the regular season. A table of its own, so that nothing about fantasy counts them."""
+
+    __tablename__ = "playoff_games"
+
+    game_id = Column(String(20), primary_key=True)
+    season = Column(Integer, index=True, nullable=False)
+    week = Column(Integer, nullable=False)  # goes on from the regular season: the wild card round is 19 since 2021
+    round = Column(String(3), nullable=False)  # WC, DIV, CON or SB
+    kickoff = Column(DateTime, nullable=False)  # UTC
+    home_team = Column(String(5), nullable=False)
+    away_team = Column(String(5), nullable=False)
+    home_score = Column(Integer, nullable=True)
+    away_score = Column(Integer, nullable=True)
+    total_line = Column(Float, nullable=True)
+    spread_line = Column(Float, nullable=True)  # points the home team is favored by
+    neutral = Column(Boolean, nullable=False)  # nobody is at home, as in the Super Bowl
 
 
 class FantasyVenue(Base):

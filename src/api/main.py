@@ -19,6 +19,7 @@ from src.analytics.metrics import (
     available_seasons,
     calculate_qb_pressure_profile,
     calculate_receiver_efficiency,
+    find_players,
     find_position_stats,
     find_position_trend,
     find_season_history,
@@ -28,7 +29,8 @@ from src.analytics.metrics import (
 )
 from src.analytics.reports import qb_numbers, receiver_numbers, report_to_show
 from src.analytics.teams import find_team_stats
-from src.api import blitz, fantasy, limits, refresh
+from src.analytics.week import find_week
+from src.api import blitz, fantasy, history, limits, refresh
 from src.api.headers import SecurityHeaders, headers_for
 from src.api.web import mount_web
 from src.db.models import FantasyGame, NGSPassingMetric, NGSRecipientMetric, ScoutingDossier
@@ -418,7 +420,29 @@ def scout_qb(player_id: str, request: Request, season: Optional[int] = None, db:
     )
 
 
+@app.get("/api/analytics/players")
+def get_players(response: Response, db: Session = Depends(get_db)):
+    """The names of everyone with figures in the latest season, for the box that finds a player from any page."""
+    season = latest_season(db)
+    results = find_players(db, season) if season is not None else []
+    if results:
+        response.headers["Cache-Control"] = "public, max-age=600, s-maxage=1800"
+    return {"season": season, "count": len(results), "data": results}
+
+
+@app.get("/api/analytics/week")
+def get_week(response: Response, week: Optional[int] = None, db: Session = Depends(get_db),
+             now: datetime = Depends(fantasy.get_now)):
+    """A week's games, or a playoff round's: scores, betting lines, how the teams match up, who to watch and who may not play.
+    The week now on, unless asked."""
+    found = find_week(db, week, now)
+    if found["games"]:
+        response.headers["Cache-Control"] = "public, max-age=600, s-maxage=1800"
+    return found
+
+
 app.include_router(fantasy.router)
+app.include_router(history.router)
 app.include_router(refresh.router)
 app.include_router(blitz.router)
 

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from src.db.models import (
     AiUsage, FantasyFormula, FantasyGame, FantasyInjury, FantasyPlayer, FantasyProjection, FantasyQuestion,
-    FantasyVenue, FantasyWeek,
+    FantasyVenue, FantasyWeek, PlayoffGame,
 )
 from src.db.session import SessionLocal, init_db
 from src.fantasy import formula, sources
@@ -95,6 +95,18 @@ def _merge_players(db: Session, fresh: pd.DataFrame, weeks: pd.DataFrame) -> pd.
     )
 
 
+def _save_playoffs(db: Session, games: Optional[pd.DataFrame]) -> None:
+    """Replaces the seasons that have playoff games. If it fails, the stored ones stay and the rest is still saved."""
+    if games is None or games.empty:
+        return
+    try:
+        with db.begin_nested():
+            db.execute(delete(PlayoffGame).where(PlayoffGame.season.in_({int(season) for season in games.season})))
+            _insert(db, PlayoffGame, games)
+    except Exception as error:
+        print(f"--> The playoff games could not be saved ({type(error).__name__}). The stored ones stay.", flush=True)
+
+
 def save(db: Session, data: sources.Sources) -> None:
     """Replaces the seasons in `data`, and all players and projections, or leaves everything as it was."""
     try:
@@ -122,6 +134,7 @@ def save(db: Session, data: sources.Sources) -> None:
         _insert(db, FantasyGame, data.games)
         _insert(db, FantasyInjury, injuries)
         _insert(db, FantasyVenue, data.venues)
+        _save_playoffs(db, data.playoffs)
         for scoring, result in results.items():
             _insert(db, FantasyProjection, result.projections)
             db.add(FantasyFormula(scoring=scoring, accuracy=result.accuracy, updated_at=datetime.utcnow()))

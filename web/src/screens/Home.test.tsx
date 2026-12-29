@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { today } from "../goLong/goLong";
+import { today } from "../goLong/game";
 import { listFor, questionFor } from "../daily";
 import { LENSES, readAll } from "../perspective";
 import { Home } from "./Home";

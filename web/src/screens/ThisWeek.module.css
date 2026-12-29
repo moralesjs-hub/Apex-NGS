@@ -1,0 +1,74 @@
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.head select { width: auto; max-width: 100%; flex: none; font-weight: 560; }
+.top { flex-basis: 100%; display: grid; gap: 4px; }
+.top p:not(:global(.muted)) { font-size: 16px; line-height: 1.4; text-wrap: pretty; }
+/* The padding makes it easy to tap without moving the lines around it. */
+.top a { padding: 14px 0; text-underline-offset: 3px; font-weight: 620; }
+.top :global(.muted) { font-size: 13px; }
+
+.days { display: grid; gap: var(--gap); transition: opacity 0.2s; }
+.days[data-stale] { opacity: 0.6; }
+.day { display: grid; gap: 12px; }
+.games { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 12px; }
+
+.game { display: flex; flex-direction: column; padding: 0; }
+.game[data-open] { grid-column: 1 / -1; }
+.closed { position: relative; flex: 1; display: flex; flex-direction: column; gap: 4px; padding: 14px 20px 4px; }
+.game[data-open] .closed { width: 100%; max-width: 460px; }
+.when { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; color: var(--muted); font-size: 13px; }
+.side { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
+.name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.name strong { font-size: 18px; font-weight: 620; }
+.name span { color: var(--muted); font-size: 14px; }
+.score { font-size: 24px; font-weight: 600; line-height: 1.2; color: var(--muted); }
+.score[data-won] { color: var(--chalk); }
+.story { margin-top: 4px; text-wrap: pretty; }
+.line { display: flex; margin-top: auto; align-items: center; justify-content: space-between; gap: 16px; color: var(--muted); font-size: 14px; }
+.line p { text-wrap: pretty; }
+.line button {
+  all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px;
+  color: var(--chalk); font-weight: 560; cursor: pointer;
+}
+/* The whole closed card opens it. */
+.line button::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+.line button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.line button:focus-visible { outline: none; }
+.line button:focus-visible::after { outline: 2px solid var(--offense-bright); outline-offset: 2px; }
+
+.open { columns: 3 300px; column-gap: 40px; margin: 0 20px; padding: 16px 0; border-top: 1px solid var(--line); }
+.open > * { break-inside: avoid; margin-bottom: 24px; }
+.open section { display: grid; gap: 6px; }
+.open ul { list-style: none; padding: 0; display: grid; gap: 4px; }
+.open li span { color: var(--muted); }
+.open a { text-underline-offset: 3px; }
+.open p { text-wrap: pretty; }
+.open .small { color: var(--muted); font-size: 13px; }
+.hurt li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.hurt b { color: var(--chalk); font-weight: 400; }
+.facts { display: grid; gap: 4px; }
+.weather { display: flex; align-items: center; gap: 6px; }
+.weather svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+.drive { display: grid; gap: 6px; margin-top: 4px; }
+.drive li { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) 2.6em; align-items: center; gap: 10px; font-size: 14px; }
+.drive b { font-weight: 600; text-align: right; }
+.track { height: 12px; border-radius: 3px; background: var(--raised); }
+.track span { display: block; height: 100%; border-radius: 3px; }
+.track [data-side="offense"] { background: var(--offense); }
+.track [data-side="defense"] { background: var(--defense); }
+
+.open .players { gap: 10px; }
+.players li > p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.players a { display: inline-flex; align-items: center; min-height: 32px; font-weight: 620; }
+.links li { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.links a { display: inline-flex; align-items: center; min-height: 40px; }
+
+.notes { display: grid; gap: 4px; color: var(--muted); font-size: 13px; max-width: 90ch; }
+.notes a { padding: 15px 0; text-underline-offset: 3px; }
+
+@media (max-width: 760px) {
+  .closed { padding: 12px 16px 2px; }
+  .open { margin: 0 16px; padding-bottom: 0; }
+  .players a, .links a, .hurt a { display: inline-flex; align-items: center; min-height: 44px; }
+  .open .players { gap: 4px; }
+}

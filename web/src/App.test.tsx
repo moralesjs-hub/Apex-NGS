@@ -87,7 +87,7 @@ it("groups the screens into sections and reopens each where it was left", async 
   await userEvent.click(section("Stats"));
   expect(address()).toBe("/quarterbacks");
   // The menu follows once the screen has downloaded.
-  await waitFor(() => expect(tabs()).toEqual(["Players", "Teams", "Compare"]));
+  await waitFor(() => expect(tabs()).toEqual(["Players", "Teams", "This week", "History", "Compare"]));
   await userEvent.click(menu("Teams"));
   await waitFor(() => expect(menu("Teams").getAttribute("aria-current")).toBe("page"));
   await userEvent.click(section("Fantasy Helper"));

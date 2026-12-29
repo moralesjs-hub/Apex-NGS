@@ -6,9 +6,11 @@ import { AskBlitz } from "../blitz/AskBlitz";
 import { DEFENSE as ALLOWED, OFFENSE as SCORED, readAll } from "../perspective";
 import layout from "../ui/Explorer.module.css";
 import { Leaderboard, sortRows, type Sort } from "../ui/Leaderboard";
+import { HistoryLink } from "../ui/links";
 import { Message } from "../ui/Message";
 import { ordinal } from "../ui/ordinal";
 import { Scatter, type Measure } from "../ui/Scatter";
+import { ScreenLink } from "../ui/ScreenLink";
 import { LAST_REGULAR_WEEK, TrendChart } from "../ui/TrendChart";
 import { TwoDots } from "../ui/TwoDots";
 import css from "./Teams.module.css";
@@ -128,7 +130,7 @@ function Loaded({ teams, stale }: { teams: TeamStats[]; stale: boolean }) {
   return (
     <div className={layout.root} data-stale={stale || undefined}>
       <div className={layout.stage}>
-        <section ref={panel} className={`panel ${layout.player}`} aria-label="Selected team">
+        <section ref={panel} className={`panel ${layout.player}`} aria-label="Selected team" data-tour="team-panel">
           <TeamPanel team={current} all={rows} />
         </section>
 
@@ -186,10 +188,14 @@ function TeamPanel({ team, all }: { team: Row; all: Row[] }) {
       </div>
       <div className="row">
         <AskBlitz question={`How good are the ${FULL_NAMES[team.team] ?? team.team} on offense and defense this season, and what does the box score miss about them?`}>Ask Blitz about this</AskBlitz>
+        <HistoryLink team={team.team} className="button">Every season since 1999</HistoryLink>
       </div>
       {next && (
         <p>
-          <span className="muted">Next:</span> {next.home ? "vs" : "at"} the {nickname(next.opponent)}, {kickoff(next.kickoff)}
+          <span className="muted">Next:</span>{" "}
+          <ScreenLink path="/this-week" extra={{ week: String(next.week), team: team.team }}>
+            {next.home ? "vs" : "at"} the {nickname(next.opponent)}, {kickoff(next.kickoff)}
+          </ScreenLink>
         </p>
       )}
 

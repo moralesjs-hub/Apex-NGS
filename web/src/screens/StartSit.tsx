@@ -187,7 +187,7 @@ function Pickers({ players, slots, onChange }: PickersProps) {
   const examples = slots.some(Boolean) ? [] : offered;
 
   return (
-    <section ref={root} className={css.choose} aria-label="Players">
+    <section ref={root} className={css.choose} data-tour="start-sit-pickers" aria-label="Players">
       <div className={css.pickers}>
         {slots.map((id, i) => (
           <div key={i} className={css.slot}>

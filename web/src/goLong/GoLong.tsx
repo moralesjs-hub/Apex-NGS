@@ -4,7 +4,7 @@ import css from "./GoLong.module.css";
 import {
   type Answer, DATA_THROUGH, isFinished, type Listed, loadPlayers, loadSet, makeSearch, number, PERFECT, practiceDay, type Question,
   QUESTIONS, saveAnswers, savedAnswers, SECONDS, streak, THROWS, today, total, yards,
-} from "./goLong";
+} from "./game";
 
 interface Loaded { day: number; questions: Question[]; players: Listed[] }
 
@@ -81,7 +81,7 @@ export function GoLong() {
     else if (isFinished(day)) body = <Result answers={savedAnswers(day)} questions={game?.questions} day={day}>{again}</Result>;
     else body = <Intro started={0} ready onStart={start}><p className="muted">This is a practice set.</p></Intro>;
   }
-  return <div className={css.page}>{body}</div>;
+  return <div className={css.page} data-tour="go-long-game">{body}</div>;
 }
 
 const EXAMPLE = [["Ja'Marr Chase", "A star everyone names", 10], ["Diontae Johnson", "Out of the league", 100]] as const;

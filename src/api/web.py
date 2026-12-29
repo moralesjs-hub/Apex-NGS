@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
+from src.fantasy.picks import TEAM_NAMES
 from src.db.models import FantasyPlayer, PlayerStat
 from src.db.session import SessionLocal
 
@@ -33,6 +34,8 @@ PAGES = {
     "/start-sit": ("Start/Sit", "Who to start in fantasy: what the points say, and the chances behind them."),
     "/lineup": ("Lineup", "Enter your fantasy roster once and get your best lineup every week."),
     "/teams": ("Teams", "The points every NFL team scores and allows, beside how good it is on every play."),
+    "/this-week": ("This week", "Every NFL game this week, how the teams match up, who to watch, and what happened."),
+    "/history": ("History", "Every NFL team and player since 1999: is this season good compared with the past?"),
     "/quarterbacks": ("Quarterbacks", "Every NFL quarterback's completion rate, beside how hard his throws were."),
     "/running-backs": ("Running backs", "Every NFL running back's yards, beside how many he gained on his own."),
     "/receivers": ("Wide receivers", "Every NFL wide receiver's yards, beside how open he gets."),
@@ -121,6 +124,12 @@ def _title(path: str, query: Mapping[str, str]) -> Optional[str]:
         names = player_names([a, b]) if a and b and a != b else []
         if names:
             return f"{names[0]} and {names[1]} compared"
+    elif path == "/history" and "player" in query:
+        names = player_names([query["player"]])
+        if names:
+            return f"{names[0]}, season by season"
+    elif path == "/history" and query.get("team") in TEAM_NAMES:
+        return f"{TEAM_NAMES[query['team']]} since {2002 if query['team'] == 'HOU' else 1999}"
     elif path == "/simulator" and "round" in query:
         return f"Caught or picked? Round {query['round']}" if re.fullmatch(r"[0-9]{1,2}", query["round"]) else "Caught or picked?"
     elif path in PLAYER_KEYS:

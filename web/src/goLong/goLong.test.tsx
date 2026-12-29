@@ -7,7 +7,7 @@ import { App } from "../App";
 import about from "./data/about.json";
 import {
   isFinished, loadPlayers, loadSet, makeSearch, number, practiceDay, QUESTIONS, saveAnswers, savedAnswers, SECONDS, setNumber, streak, today,
-} from "./goLong";
+} from "./game";
 import { finishToday } from "./testing";
 
 const all = (tier: number | null) => Array.from({ length: QUESTIONS }, () => ({ name: tier === null ? null : "Somebody", tier }));

@@ -1,0 +1,224 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { TOUR_STEPS } from "./steps";
+import { markTourDone } from "./storage";
+import css from "./Tour.module.css";
+
+interface Rect { top: number; left: number; width: number; height: number }
+
+const WAIT_MS = 5000;
+const PAD = 6;
+const GAP = 14;
+const CARD_WIDTH = 360;
+const CARD_EST_HEIGHT = 230;
+
+function readRect(el: Element): Rect {
+  const r = el.getBoundingClientRect();
+  return {
+    top: Math.max(4, r.top - PAD),
+    left: Math.max(4, r.left - PAD),
+    width: Math.min(window.innerWidth - 8, r.width + PAD * 2),
+    height: Math.min(window.innerHeight - 8, r.height + PAD * 2),
+  };
+}
+
+function placeCard(rect: Rect | null): { top: number; left: number } {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  if (!rect) {
+    return { top: Math.max(16, (vh - CARD_EST_HEIGHT) / 2), left: Math.max(12, (vw - CARD_WIDTH) / 2) };
+  }
+  const spaceRight = vw - (rect.left + rect.width) - GAP;
+  const spaceLeft = rect.left - GAP;
+  let left: number;
+  let top: number;
+  if (spaceRight >= CARD_WIDTH) {
+    left = rect.left + rect.width + GAP;
+    top = Math.min(Math.max(12, rect.top), Math.max(12, vh - CARD_EST_HEIGHT - 12));
+  } else if (spaceLeft >= CARD_WIDTH) {
+    left = rect.left - CARD_WIDTH - GAP;
+    top = Math.min(Math.max(12, rect.top), Math.max(12, vh - CARD_EST_HEIGHT - 12));
+  } else {
+    left = Math.min(Math.max(12, rect.left), Math.max(12, vw - CARD_WIDTH - 12));
+    const below = rect.top + rect.height + GAP;
+    top = below + CARD_EST_HEIGHT < vh ? below : Math.max(12, rect.top - CARD_EST_HEIGHT - GAP);
+  }
+  return { top, left };
+}
+
+interface TourProps {
+  /** Index of the active step, or null when closed. */
+  stepIndex: number | null;
+  onStep: (next: number) => void;
+  onClose: (returnHome: boolean) => void;
+  /** Element that launched the tour, so focus returns there on exit. */
+  opener?: HTMLElement | null;
+}
+
+/** Interactive walkthrough over the real app. It never changes data, answers a question, or sends a message. */
+export function Tour({ stepIndex, onStep, onClose, opener }: TourProps) {
+  const navigate = useNavigate();
+  const titleId = useId();
+  const textId = useId();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const [rect, setRect] = useState<Rect | null>(null);
+  const step = stepIndex !== null ? TOUR_STEPS[stepIndex] : undefined;
+
+  const finish = useCallback(() => {
+    markTourDone();
+    onClose(true);
+    void navigate("/", { replace: true });
+    const restore = opener ?? previousFocus.current;
+    requestAnimationFrame(() => restore?.focus?.());
+  }, [navigate, onClose, opener]);
+
+  // Remember focus when the tour starts.
+  useEffect(() => {
+    if (stepIndex !== null && !previousFocus.current) {
+      previousFocus.current = document.activeElement as HTMLElement | null;
+    }
+    if (stepIndex === null) previousFocus.current = null;
+  }, [stepIndex]);
+
+  // Navigate to the step's page and move focus to the dialog card.
+  useEffect(() => {
+    if (!step) return;
+    void navigate(step.path, { replace: false });
+    requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true }));
+  }, [step, stepIndex, navigate]);
+
+  // Browser Back moves the tour one step back or closes it cleanly.
+  useEffect(() => {
+    if (stepIndex === null) return;
+    const onPop = () => {
+      if (stepIndex > 0) onStep(stepIndex - 1);
+      else finish();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [stepIndex, onStep, finish]);
+
+  // Wait up to 5 s for the highlighted target to mount, then keep its outline synced on scroll/resize.
+  useLayoutEffect(() => {
+    if (!step || !step.target) {
+      setRect(null);
+      return;
+    }
+    const selector = `[data-tour="${step.target}"]`;
+    let active = true;
+    let currentEl: Element | null = null;
+    const update = () => {
+      if (!active || !currentEl) return;
+      setRect(readRect(currentEl));
+    };
+    const attach = (el: Element) => {
+      currentEl = el;
+      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      update();
+    };
+
+    const existing = document.querySelector(selector);
+    if (existing) {
+      attach(existing);
+    } else {
+      setRect(null);
+      const started = Date.now();
+      const poll = window.setInterval(() => {
+        const found = document.querySelector(selector);
+        if (found) {
+          window.clearInterval(poll);
+          attach(found);
+        } else if (Date.now() - started >= WAIT_MS) {
+          window.clearInterval(poll);
+          if (active) setRect(null);
+        }
+      }, 100);
+      return () => {
+        active = false;
+        window.clearInterval(poll);
+      };
+    }
+
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, { passive: true });
+    return () => {
+      active = false;
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update);
+    };
+  }, [step, stepIndex]);
+
+  // Keyboard navigation: Escape skips, ArrowRight/ArrowLeft step.
+  useEffect(() => {
+    if (stepIndex === null || !step) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        finish();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        if (stepIndex + 1 < TOUR_STEPS.length) onStep(stepIndex + 1);
+        else finish();
+      } else if (event.key === "ArrowLeft" && stepIndex > 0) {
+        event.preventDefault();
+        onStep(stepIndex - 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stepIndex, step, onStep, finish]);
+
+  if (stepIndex === null || !step) return null;
+  const isFirst = stepIndex === 0;
+  const isLast = stepIndex === TOUR_STEPS.length - 1;
+  const pos = placeCard(rect);
+
+  return (
+    <div className={css.layer} data-tour-overlay="true">
+      {rect ? (
+        <div
+          className={css.ring}
+          aria-hidden="true"
+          style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
+        />
+      ) : (
+        <div className={css.dim} aria-hidden="true" />
+      )}
+      <div
+        ref={cardRef}
+        className={css.card}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={textId}
+        tabIndex={-1}
+        style={{ top: pos.top, left: pos.left }}
+      >
+        <p className={css.progress} aria-live="polite">
+          {stepIndex + 1} of {TOUR_STEPS.length}
+        </p>
+        <h2 id={titleId} className={css.title}>{step.title}</h2>
+        <p id={textId} className={css.text}>{step.text}</p>
+        <div className={css.controls}>
+          <button type="button" className={css.skip} onClick={finish}>Skip tour</button>
+          <button
+            type="button"
+            className={`button ${css.navBtn}`}
+            disabled={isFirst}
+            onClick={() => onStep(stepIndex - 1)}
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            className={`button primary ${css.navBtn}`}
+            onClick={() => (isLast ? finish() : onStep(stepIndex + 1))}
+          >
+            {isLast ? "Done" : "Next"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -48,3 +48,8 @@ export const POSITIONS = POSITION_GROUPS.flatMap((group) => group.positions);
 export const positionOf = (key: ListKey) => POSITIONS.find((p) => p.key === key)!;
 /** The position that an address asks for, or wide receivers, which it had to mean before there were others. */
 export const listKey = (asked: string | null): ListKey => POSITIONS.find((p) => p.key === asked)?.key ?? "wr";
+
+/** What the data calls a position, by the short name of the page that has it. */
+const SAME: Record<string, string> = { FB: "RB", HB: "RB", EDGE: "Edge" };
+/** The page of a position such as "WR", or undefined if it has none. */
+export const pageOf = (position: string): Position | undefined => POSITIONS.find((p) => p.short === (SAME[position] ?? position));

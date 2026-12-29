@@ -1,0 +1,17 @@
+.root { border-top: 1px solid var(--line); margin-bottom: -8px; padding-top: 6px; }
+.root summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 44px; font-weight: 560; cursor: pointer; }
+.root summary::before { content: "+"; width: 10px; color: var(--muted); }
+.root[open] summary::before { content: "−"; }
+.root summary span { color: var(--muted); font-weight: 400; font-size: 14px; }
+.root > *:not(summary) { margin: 6px 0 12px; }
+.vs { display: flex; align-items: center; gap: 10px; }
+.vs select { width: auto; }
+.strip { display: block; cursor: pointer; touch-action: pan-y; border-radius: 4px; }
+.strip text { fill: var(--muted); font-size: 12px; }
+.strip line { stroke: var(--line); }
+.at { fill: var(--raised); }
+.win { fill: var(--chalk); }
+.loss { fill: var(--muted); opacity: 0.55; }
+.strip [data-later] { opacity: 0.25; }
+.lines { list-style: none; padding: 0; color: var(--muted); font-size: 14px; }
+.note { color: var(--muted); font-size: 13px; }

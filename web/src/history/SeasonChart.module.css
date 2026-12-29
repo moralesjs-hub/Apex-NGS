@@ -1,0 +1,29 @@
+.root { --mark: #6f9c84; --mark-on: #d5ecdd; }
+.root[data-side="offense"] { --mark: var(--offense); --mark-on: var(--offense-bright); }
+.root[data-side="defense"] { --mark: var(--defense); --mark-on: var(--defense-bright); }
+.svg { display: block; cursor: pointer; }
+.grid { stroke: var(--line); stroke-opacity: 0.55; }
+.zero { stroke: var(--muted); stroke-opacity: 0.6; }
+.leader { stroke: var(--muted); stroke-opacity: 0.6; }
+.tick, .year { fill: var(--muted); font-size: 12px; }
+.year { fill: var(--chalk); font-weight: 620; }
+.column { outline: none; }
+.strip { fill: transparent; }
+.column:focus-visible .strip { stroke: var(--offense-bright); stroke-width: 2; }
+.bar { fill: var(--mark); opacity: 0.72; }
+.pace { fill: none; stroke: var(--mark); stroke-width: 1.5; }
+.column[data-pointed] .bar { opacity: 1; }
+.column[aria-selected="true"] .bar { fill: var(--mark-on); opacity: 1; }
+.column[aria-selected="true"] .pace { stroke: var(--mark-on); }
+.star { fill: var(--chalk); }
+.over { pointer-events: none; }
+.average { fill: none; stroke: var(--chalk); stroke-width: 1.5; stroke-dasharray: 6 4; stroke-opacity: 0.75; }
+.readout { fill: var(--chalk); font-size: 13px; font-weight: 620; }
+.readout tspan { fill: var(--muted); font-weight: 400; }
+
+@media (forced-colors: active) {
+  .bar { fill: CanvasText; opacity: 0.5; }
+  .column[aria-selected="true"] .bar { fill: Highlight; opacity: 1; }
+  .pace, .average, .grid, .zero, .leader { stroke: CanvasText; }
+  .star, .tick, .year, .readout, .readout tspan { fill: CanvasText; }
+}

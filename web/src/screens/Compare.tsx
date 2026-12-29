@@ -106,7 +106,7 @@ function Pair({ list, config }: { list: ListKey; config: Config }) {
 
   return (
     <>
-      <div className={css.pickers}>
+      <div className={css.pickers} data-tour="compare-pickers">
         <PlayerPicker label="Player one" tone="offense" players={players} value={a} onChange={(id) => pick("a", id)} />
         <button type="button" className="button" onClick={() => set({ a: b ?? null, b: a ?? null })}>Swap</button>
         <PlayerPicker label="Player two" tone="defense" players={players} value={b} onChange={(id) => pick("b", id)} />
