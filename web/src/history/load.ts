@@ -12,6 +12,11 @@ const files = import.meta.glob<Packed>(["./data/*.json", "!./data/about.json"], 
 export const unpack = <T,>({ columns, rows }: Packed): T[] =>
   rows.map((row) => Object.fromEntries(columns.map((column, i) => [column, row[i]])) as T);
 
+/** Loads one finished-seasons table from ./data without hitting the API. */
+export async function loadHistoryTable<N extends TableName>(name: N): Promise<Tables[N][]> {
+  return unpack<Tables[N]>(await files[`./data/${name}.json`]!());
+}
+
 /** One entry for each player: someone from before who still plays gets his latest name, team and last season. */
 function mergePeople(past: Person[], recent: Person[]): Person[] {
   const people = new Map(past.map((p) => [p.player_id, p]));
