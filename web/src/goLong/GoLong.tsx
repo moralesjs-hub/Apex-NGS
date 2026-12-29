@@ -1,9 +1,10 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Message } from "../ui/Message";
 import css from "./GoLong.module.css";
 import {
-  type Answer, DATA_THROUGH, isFinished, type Listed, loadPlayers, loadSet, makeSearch, number, PERFECT, practiceDay, type Question,
-  QUESTIONS, saveAnswers, savedAnswers, SECONDS, streak, THROWS, today, total, yards,
+  type Answer, type CompletedGame, DAILY_LIMIT, DATA_THROUGH, eraLabel, gamesLeftToday, highestScore, isFinished, type Listed,
+  loadPlayers, loadSet, loadUniqueSet, makeSearch, number, PERFECT, type Question, QUESTIONS, rankFor, saveAnswers, savedAnswers,
+  saveDailyGame, SECONDS, seenQuestions, streak, THROWS, today, todayGames, total, yards,
 } from "./game";
 
 interface Loaded { day: number; questions: Question[]; players: Listed[] }
@@ -21,11 +22,10 @@ function useGame(day: number): [Loaded | null | undefined, () => void] {
     );
     return () => { wanted = false; };
   }, [day, attempt]);
-  // The set of another day is still here while the next one loads.
   return [game && game.day !== day ? undefined : game, () => setAttempt((n) => n + 1)];
 }
 
-/** Stands in front of the whole site until today's game is done. Never locks anyone out over a failed download. */
+/** Stands in front of the whole site until today's first game is done. Never locks anyone out over a failed download. */
 export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   const [day] = useState(() => today());
   const [answers, setAnswers] = useState(() => savedAnswers(day));
@@ -38,7 +38,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   if (game === null) {
     body = <><Message title="Today's game didn't load" onRetry={retry}>You can go on without it.</Message>{enter}</>;
   } else if (answers.length >= QUESTIONS && !playing) {
-    body = <Result answers={answers} questions={game?.questions} day={day}>{enter}</Result>;
+    body = <Result answers={answers} questions={game?.questions} day={day} gameNumber={1}>{enter}</Result>;
   } else if (!playing) {
     body = (
       <Intro title={`${answers.length ? "Finish" : "Play"} today's Go Long to enter Apex`} started={answers.length} ready={!!game} onStart={() => setPlaying(true)} />
@@ -47,7 +47,7 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
     body = game && (
       <Game
         game={game} from={answers}
-        onAnswer={(all) => { saveAnswers(day, all); setAnswers(all); }}
+        onAnswer={(all) => { saveAnswers(day, all, game.questions); setAnswers(all); }}
         onDone={() => setPlaying(false)}
       />
     );
@@ -63,25 +63,118 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   );
 }
 
-/** The page in the menu: today's result, and other sets for practice. Nothing here changes the day's score. */
+/** The page in the menu: up to 3 daily games with no repeat questions, saved results, rankings, and highest score. */
 export function GoLong() {
   const [day] = useState(() => today());
-  const [practice, setPractice] = useState<number | null>(null);
+  const [games, setGames] = useState<CompletedGame[]>(() => todayGames(day));
+  const [active, setActive] = useState<Loaded | null>(null);
+  const [loadingExtra, setLoadingExtra] = useState(false);
   const [answers, setAnswers] = useState<Answer[]>([]);
-  const [playing, setPlaying] = useState(false);
-  const [game, retry] = useGame(practice ?? day);
-  const start = () => { setPractice((now) => { let next = practiceDay(day); while (next === now) next = practiceDay(day); return next; }); setAnswers([]); setPlaying(true); };
+  const [latest, setLatest] = useState<{ answers: Answer[]; questions: Question[]; number: number } | null>(null);
+  const [defaultGame, retry] = useGame(day);
+  const left = gamesLeftToday(day);
+  const best = highestScore(day);
+
+  const startNext = async () => {
+    if (gamesLeftToday(day) <= 0) return;
+    setLoadingExtra(true);
+    try {
+      const [players, questions] = await Promise.all([loadPlayers(), loadUniqueSet(day, seenQuestions())]);
+      setAnswers([]);
+      setLatest(null);
+      setActive({ day, questions, players });
+    } finally {
+      setLoadingExtra(false);
+    }
+  };
 
   let body: ReactNode;
-  if (game === null) body = <Message title="The game didn't load" onRetry={retry} />;
-  else if (playing) body = game ? <Game key={game.day} game={game} from={[]} onAnswer={setAnswers} onDone={() => setPlaying(false)} /> : <Message title="Loading" busy />;
-  else {
-    const again = <button type="button" className={`button primary ${css.main}`} onClick={start}>Practice with another set</button>;
-    if (practice) body = <Result answers={answers} questions={game?.questions}>{again}</Result>;
-    else if (isFinished(day)) body = <Result answers={savedAnswers(day)} questions={game?.questions} day={day}>{again}</Result>;
-    else body = <Intro started={0} ready onStart={start}><p className="muted">This is a practice set.</p></Intro>;
+  if (defaultGame === null) {
+    body = <Message title="The game didn't load" onRetry={retry} />;
+  } else if (active) {
+    const gameNum = games.length + 1;
+    body = (
+      <Game
+        key={`daily-${day}-${gameNum}`}
+        game={active}
+        from={[]}
+        onAnswer={setAnswers}
+        onDone={() => {
+          const saved = saveDailyGame(day, answers, active.questions);
+          const refreshed = todayGames(day);
+          setGames(refreshed);
+          setLatest({ answers, questions: active.questions, number: saved?.number ?? gameNum });
+          setActive(null);
+        }}
+      />
+    );
+  } else {
+    const shownAnswers = latest?.answers ?? (isFinished(day) ? savedAnswers(day) : null);
+    const shownQuestions = latest?.questions ?? defaultGame?.questions;
+    const shownNumber = latest?.number ?? (games.length > 0 ? games[0]!.number : 1);
+    const action = left > 0 ? (
+      <button type="button" className={`button primary ${css.main}`} disabled={loadingExtra} onClick={() => void startNext()}>
+        {loadingExtra ? "Loading game" : games.length === 0 ? "Play game 1 of 3" : `Play game ${games.length + 1} of ${DAILY_LIMIT}`}
+      </button>
+    ) : (
+      <p className={css.capNote}>You played all {DAILY_LIMIT} games today. The next {DAILY_LIMIT} arrive at midnight New York time.</p>
+    );
+
+    if (shownAnswers && shownAnswers.length >= QUESTIONS) {
+      body = (
+        <>
+          <Result answers={shownAnswers} questions={shownQuestions} day={day} gameNumber={shownNumber} best={best} gamesCount={games.length}>
+            {action}
+          </Result>
+          <SavedGames games={games} best={best} />
+        </>
+      );
+    } else {
+      body = (
+        <>
+          <Intro started={0} ready={!loadingExtra} onStart={() => void startNext()}>
+            <p className="muted">{games.length} of {DAILY_LIMIT} daily games played.</p>
+          </Intro>
+          <SavedGames games={games} best={best} />
+        </>
+      );
+    }
   }
   return <div className={css.page} data-tour="go-long-game">{body}</div>;
+}
+
+function SavedGames({ games, best }: { games: CompletedGame[]; best: number }) {
+  if (games.length === 0) return null;
+  const bestRank = rankFor(best);
+  return (
+    <section className={css.history} aria-label="Today's games">
+      <div className={css.historyHead}>
+        <h2>Today's games ({games.length} of {DAILY_LIMIT})</h2>
+        <p className={css.best}>Highest score: <strong>{best.toLocaleString("en-US")} yards</strong> ({bestRank.name})</p>
+      </div>
+      <div className={css.savedList}>
+        {games.map((g) => (
+          <details key={`${g.day}-${g.number}`} className={css.savedCard} open={games.length === DAILY_LIMIT && g.number === games[games.length - 1]!.number}>
+            <summary className={css.savedSummary}>
+              <span><strong>Game {g.number}</strong> · {g.rank}</span>
+              <b>{g.score.toLocaleString("en-US")} yards</b>
+            </summary>
+            <ul className={css.list}>
+              {g.answers.map((a, i) => (
+                <li key={i}>
+                  <span>
+                    {a.name ? <strong>{a.name}</strong> : <span className="muted">No answer</span>}
+                    {g.questions[i] && <><br /><span className="muted">{g.questions[i]}</span></>}
+                  </span>
+                  <b>{yards(a)}</b>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 const EXAMPLE = [["Ja'Marr Chase", "A star everyone names", 10], ["Diontae Johnson", "Out of the league", 100]] as const;
@@ -92,7 +185,7 @@ function Intro({ title = "Go Long", started, ready, onStart, children }: { title
       <h1 className={css.title}>{title}</h1>
       <p>Name NFL players. The less obvious your answer, the farther you throw.</p>
       {children}
-      <p className={css.years}>Only seasons from 2016 on count.</p>
+      <p className={css.years}>Mix of Next Gen Stats (since 2016) and All-time (since 1999) questions.</p>
       <div className={css.example}>
         <p className="muted">For example</p>
         <p><strong>A player who caught 100 passes in a season</strong></p>
@@ -105,8 +198,9 @@ function Intro({ title = "Go Long", started, ready, onStart, children }: { title
       </div>
       <ul className={css.rules}>
         <li>{QUESTIONS} questions, {SECONDS} seconds each. A wrong name costs only time.</li>
+        <li>Play up to {DAILY_LIMIT} games per day with no repeat questions.</li>
         <li>Only players out of the league can be a 100-yard Hail Mary.</li>
-        <li>A perfect game is a 1,000-yard season.</li>
+        <li>1,000 yards earns Icon status.</li>
       </ul>
       <button type="button" className={`button primary ${css.main}`} disabled={!ready} onClick={onStart}>
         {!ready ? "Loading" : started ? `Go on with question ${started + 1}` : "Start"}
@@ -150,7 +244,9 @@ interface AskProps {
 }
 
 function Ask({ question, players, search, at, sum, onAnswer }: AskProps) {
+  const listId = useId();
   const [typed, setTyped] = useState("");
+  const [active, setActive] = useState(0);
   const [miss, setMiss] = useState("");
   const [end] = useState(() => Date.now() + SECONDS * 1000);
   const [left, setLeft] = useState(SECONDS);
@@ -168,34 +264,78 @@ function Ask({ question, players, search, at, sum, onAnswer }: AskProps) {
   useEffect(() => box.current?.focus({ preventScroll: true }), []);
 
   const found = useMemo(() => search(typed), [search, typed]);
+  const activeIndex = found.length > 0 ? Math.min(active, found.length - 1) : -1;
   const guess = (player: number) => {
     if (question.tiers[player] !== undefined) return onAnswer(player);
     const close = number(question, player);
     setMiss(`Not ${players[player]![0]}. ${close ? `His best is ${close}. ` : ""}Try another.`);
     setTyped("");
+    setActive(0);
     box.current?.focus();
   };
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (found.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((i) => (i + 1) % found.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((i) => (i - 1 + found.length) % found.length);
+    } else if (e.key === "Escape") {
+      setTyped("");
+      setActive(0);
+    }
+  }
+
   return (
     <>
       <div className={css.top}><span>{at + 1} of {QUESTIONS}</span><span role="timer">{Math.ceil(left)} s</span><span>{sum} yards</span></div>
       <Bar part={left / SECONDS} />
+      <p className={css.badge} data-ngs={question.ngs || undefined}>{eraLabel(question)}</p>
       <h1>{question.text}</h1>
       <p className={css.years}>Only seasons from {question.since} to {question.last} count</p>
-      <form onSubmit={(e) => { e.preventDefault(); if (found.length) guess(found[0]!); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (activeIndex >= 0) guess(found[activeIndex]!); }}>
         <input
-          ref={box} className={`input ${css.box}`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type a player's name"
-          aria-label="Player's name" autoComplete="off" autoCorrect="off" autoCapitalize="words" spellCheck={false} enterKeyHint="go"
+          ref={box}
+          className={`input ${css.box}`}
+          value={typed}
+          onChange={(e) => { setTyped(e.target.value); setActive(0); }}
+          onKeyDown={onKeyDown}
+          placeholder="Type a player's name"
+          aria-label="Player's name"
+          aria-controls={found.length > 0 ? listId : undefined}
+          aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+          aria-autocomplete="list"
+          role="combobox"
+          aria-expanded={found.length > 0}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="words"
+          spellCheck={false}
+          enterKeyHint="go"
         />
       </form>
       <p className={css.miss} role="status">{miss}</p>
-      <div className={css.found}>
-        {found.map((i) => (
-          <button type="button" key={i} onClick={() => guess(i)}>{players[i]![0]}<span className="muted">{players[i]![1]}</span></button>
+      <div id={listId} role="listbox" aria-label="Matching players" className={css.found}>
+        {found.map((i, idx) => (
+          <button
+            id={`${listId}-${idx}`}
+            type="button"
+            role="option"
+            aria-selected={idx === activeIndex}
+            data-active={idx === activeIndex || undefined}
+            key={i}
+            onMouseEnter={() => setActive(idx)}
+            onClick={() => guess(i)}
+          >
+            {players[i]![0]}<span className="muted">{players[i]![1]}</span>
+          </button>
         ))}
-        {!found.length && typed.trim().length > 3 && <p className="muted">No player by that name since 2016.</p>}
+        {!found.length && typed.trim().length > 3 && <p className="muted">No player by that name since 1999.</p>}
       </div>
       <button type="button" className={`button ${css.quiet}`} onClick={() => onAnswer(null)}>Skip</button>
-      <p className="muted">{question.ngs && "This one uses Next Gen Stats, measured by chips in the pads and the ball. "}{DATA_THROUGH}</p>
+      <p className="muted">{question.ngs && "Measured by chips in the pads and the ball. "}{DATA_THROUGH}</p>
     </>
   );
 }
@@ -205,12 +345,12 @@ interface RevealProps { question: Question; players: Listed[]; player: number | 
 function Reveal({ question, players, player, answer, at, sum, onNext }: RevealProps) {
   const next = useRef<HTMLButtonElement>(null);
   useEffect(() => next.current?.focus({ preventScroll: true }), []);
-  // Longest throws first, and in each the least known first.
   const right = Object.keys(question.tiers).map(Number).sort((a, b) => question.tiers[b]! - question.tiers[a]! || b - a);
   const names = (list: number[]) => list.map((i) => players[i]![0]).join(", ");
   return (
     <>
       <div className={css.top}><span>{at + 1} of {QUESTIONS}</span><span>{sum} yards</span></div>
+      <p className={css.badge} data-ngs={question.ngs || undefined}>{eraLabel(question)}</p>
       <h1 className={answer.tier === null ? css.incomplete : css.throw}>{answer.tier === null ? "Incomplete" : THROWS[answer.tier]!.name}</h1>
       <p>{player === null ? "No answer this time." : <><strong>{answer.name}</strong>, {number(question, player)}. {yards(answer)} yards.</>}</p>
       <Throw far={yards(answer)} />
@@ -232,7 +372,6 @@ function Throw({ far }: { far: number }) {
   const path = useRef<SVGPathElement>(null);
   const ball = useRef<SVGEllipseElement>(null);
   useEffect(() => {
-    // Test browsers can't measure a path.
     if (!far || !path.current?.getTotalLength || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const line = path.current;
     const length = line.getTotalLength();
@@ -266,7 +405,6 @@ function Closer({ questions }: { questions: Question[] }) {
     loadPlayers().then((list) => { if (wanted) setPlayers(list); }, () => {});
     return () => { wanted = false; };
   }, []);
-  // In the others, a small number is the feat.
   const question = questions.find((q) => q.ngs && !q.text.includes(" under "));
   const best = question && Object.keys(question.best).map(Number).sort((a, b) => question.best[b]![0] - question.best[a]![0])[0];
   if (!players || !question || best === undefined) return null;
@@ -279,33 +417,48 @@ function Closer({ questions }: { questions: Question[] }) {
 }
 
 /** With a day, the score counts and can be shared. */
-function Result({ answers, questions, day, children }: { answers: Answer[]; questions: Question[] | undefined; day?: number; children: ReactNode }) {
+function Result({ answers, questions, day, gameNumber = 1, best, gamesCount, children }: { answers: Answer[]; questions: Question[] | undefined; day?: number; gameNumber?: number; best?: number; gamesCount?: number; children: ReactNode }) {
   const [copied, setCopied] = useState("");
   const sum = total(answers);
   const score = sum.toLocaleString("en-US");
+  const rank = rankFor(sum);
   const days = day === undefined ? 0 : streak(day);
   const copy = () => {
-    const text = `Go Long #${day}: ${score} of 1,000 yards\n${answers.map(yards).join(", ")}\n${window.location.origin}`;
-    // The clipboard is missing on pages without https.
+    const text = `Go Long #${day} (Game ${gameNumber}): ${score} of 1,000 yards · ${rank.name}\n${answers.map(yards).join(", ")}\n${window.location.origin}`;
     Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => setCopied("Copied"), () => setCopied("Your browser blocked copying"));
   };
   return (
     <>
-      <p className="muted">{day === undefined ? "In practice, you threw for" : "Today you threw for"}</p>
+      <p className="muted">{day === undefined ? "In practice, you threw for" : `Game ${gameNumber} · Today you threw for`}</p>
       <h1 className={css.throw}>{score} yards</h1>
+      <div className={css.rankBox}>
+        <p className={css.rankName}>Rank: <strong>{rank.name}</strong></p>
+        <p className="muted">{rank.note}</p>
+      </div>
       <Bar part={sum / PERFECT} />
-      <p className="muted">{sum >= PERFECT ? "A perfect 1,000-yard season." : `${(PERFECT - sum).toLocaleString("en-US")} short of a 1,000-yard season.`}{days > 1 && ` ${days} days in a row.`}</p>
-      {/* The list below says the same in words. */}
+      <p className="muted">
+        {sum >= PERFECT ? "A perfect 1,000-yard season." : `${(PERFECT - sum).toLocaleString("en-US")} short of Icon (1,000 yards).`}
+        {days > 1 && ` ${days} days in a row.`}
+        {best !== undefined && best > sum && ` Highest score: ${best.toLocaleString("en-US")} yards.`}
+        {gamesCount !== undefined && gamesCount > 0 && ` ${gamesCount} of ${DAILY_LIMIT} games played today.`}
+      </p>
       <p className={css.throws} aria-hidden="true">{answers.map((a, i) => <i key={i} style={{ height: `${yards(a)}%` }} />)}</p>
       {questions && <Closer questions={questions} />}
       {children}
       {day !== undefined && <button type="button" className={`button ${css.quiet}`} onClick={copy}><span aria-live="polite">{copied || "Copy score to share"}</span></button>}
       <ul className={css.list}>
         {answers.map((a, i) => (
-          <li key={i}><span>{a.name ? <strong>{a.name}</strong> : <span className="muted">No answer</span>}<br /><span className="muted">{questions?.[i]?.text}</span></span><b>{yards(a)}</b></li>
+          <li key={i}>
+            <span>
+              {a.name ? <strong>{a.name}</strong> : <span className="muted">No answer</span>}
+              <br />
+              <span className="muted">{questions?.[i] ? `${eraLabel(questions[i]!)} · ${questions[i]!.text}` : ""}</span>
+            </span>
+            <b>{yards(a)}</b>
+          </li>
         ))}
       </ul>
-      {day !== undefined && <p className="muted">The next ten come at midnight New York time.</p>}
+      {day !== undefined && <p className="muted">The next {DAILY_LIMIT} daily games arrive at midnight New York time.</p>}
     </>
   );
 }

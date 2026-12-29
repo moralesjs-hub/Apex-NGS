@@ -1,18 +1,25 @@
-.gate, .page { width: 100%; max-width: 640px; margin: 0 auto; font-size: 16px; display: grid; gap: 12px; align-content: start; }
+.gate, .page { width: 100%; max-width: 640px; margin: 0 auto; font-size: 16px; display: grid; gap: 14px; align-content: start; }
 .gate { padding: clamp(16px, 6vh, 72px) max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); }
 .gate > :first-child { margin-bottom: 8px; }
 .title { font-size: clamp(38px, 10vw, 48px); font-weight: 700; }
 .years { font-weight: 600; }
 .top { display: flex; justify-content: space-between; color: var(--muted); }
 
+.badge { justify-self: start; padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--panel); color: var(--muted); font-size: 13px; font-weight: 560; }
+.badge[data-ngs] { color: var(--chalk); border-color: var(--edge); }
+
 .example { display: grid; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 16px; }
 .example .bar { background: var(--turf); margin-top: 6px; }
 .thrown { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
 .thrown b { color: var(--accent-bright); font-size: 20px; white-space: nowrap; }
-.closer { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.closer { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-top: 4px; }
 .rules { padding-left: 20px; display: grid; gap: 4px; }
 
-.bar { height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; }
+.rankBox { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.rankName { font-size: 18px; }
+.capNote { padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-small); color: var(--muted); text-align: center; }
+
+.bar { flex: none; height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent-bright); }
 
 .main, .quiet { width: 100%; min-height: 54px; font-size: 16px; }
@@ -25,7 +32,7 @@
   display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px; text-align: left;
   border: 1px solid var(--edge); border-radius: var(--radius-small); background: var(--panel); color: var(--chalk); font: 600 16px/1.2 var(--font); cursor: pointer;
 }
-.found button:hover { background: var(--raised); border-color: var(--muted); }
+.found button:hover, .found button[data-active] { background: var(--raised); border-color: var(--accent-bright); }
 .found button span { font-weight: 400; }
 
 .throw, .incomplete { font-size: clamp(34px, 10vw, 54px); font-weight: 700; line-height: 1; color: var(--accent-bright); }
@@ -36,10 +43,19 @@
 .arc { stroke: var(--accent-bright); stroke-width: 3; stroke-dasharray: 7 7; fill: none; }
 .ball { fill: #b9703d; stroke: var(--chalk); stroke-width: 1.5; }
 
-/* A bar for each of the ten, as high as the throw was long. */
-.throws { display: flex; align-items: end; gap: 4px; height: 56px; border-bottom: 1px solid var(--edge); }
+/* A bar for each of the ten, as high as the throw was long, cleanly separated from surrounding cards. */
+.throws { display: flex; align-items: end; gap: 4px; height: 60px; margin-block: 6px 8px; padding-bottom: 4px; border-bottom: 1px solid var(--edge); }
 .throws i { flex: 1; min-height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .list, .all ul { list-style: none; padding: 0; }
 .list li, .all li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
 .list li > span { min-width: 0; }
 .list li > b { flex: none; min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+
+.history { display: grid; gap: 12px; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.historyHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.best { color: var(--muted); font-size: 14px; }
+.best strong { color: var(--chalk); }
+.savedList { display: grid; gap: 8px; }
+.savedCard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-small); padding: 10px 14px; }
+.savedSummary { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px; color: var(--chalk); }
+.savedSummary b { flex: none; font-variant-numeric: tabular-nums; }

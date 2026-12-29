@@ -163,7 +163,8 @@ p.callout { display: block; max-width: 80ch; }
   width: 100%; min-height: 40px; padding: 0 12px; border-radius: var(--radius-small);
   border: 1px solid var(--edge); background: var(--turf); color: var(--chalk); font: 400 15px/1.4 var(--font);
 }
-select.input { appearance: none; padding-right: 32px; background: var(--turf) var(--chevron) right 10px center no-repeat; cursor: pointer; text-overflow: ellipsis; }
+select.input { appearance: none; -webkit-appearance: none; -moz-appearance: none; padding-right: 32px; background: var(--turf) var(--chevron) right 10px center no-repeat; cursor: pointer; text-overflow: ellipsis; }
+select.input::-ms-expand { display: none; }
 .input::placeholder { color: var(--muted); opacity: 1; }
 input[type="range"] { accent-color: var(--accent); }
 
@@ -199,7 +200,7 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   .subnav { gap: 2px; padding: 8px max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); }
   .subnav a { min-height: 44px; padding: 0 8px; }
   main { padding-block: 16px 40px; }
-  .foot { padding-bottom: 76px; }
+  .foot { padding-bottom: 108px; }
   summary { padding-block: 11px; }
   .topbar { gap: 12px; }
   .foot a, .foot button { padding: 12px 0; min-height: 44px; }

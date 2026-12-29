@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import about from "./data/about.json";
 import {
-  isFinished, loadPlayers, loadSet, makeSearch, number, practiceDay, QUESTIONS, saveAnswers, savedAnswers, SECONDS, setNumber, streak, today,
+  DAILY_LIMIT, eraLabel, gamesLeftToday, highestScore, isFinished, loadPlayers, loadSet, loadUniqueSet, makeSearch, number, practiceDay,
+  QUESTIONS, rankFor, saveAnswers, savedAnswers, saveDailyGame, SECONDS, seenQuestions, setNumber, streak, today, todayGames,
 } from "./game";
 import { finishToday } from "./testing";
 
@@ -59,14 +60,16 @@ it("has ten fair questions in every set", async () => {
     expect(set).toHaveLength(QUESTIONS);
     expect(new Set(set.map((q) => q.text)).size).toBe(QUESTIONS);
     expect(set.filter((q) => q.ngs)).toHaveLength(3);
+    expect(set.filter((q) => !q.ngs && q.since === 1999)).toHaveLength(7);
     for (const question of set) {
       const right = Object.entries(question.tiers);
       expect(right.length).toBeGreaterThanOrEqual(8);
       // Otherwise 1,000 yards would be out of reach.
       expect(right.some(([, tier]) => tier === 4), `${day}: ${question.text}`).toBe(true);
+      expect(eraLabel(question)).toMatch(question.ngs ? /^Next Gen Stats · Since 201[68]$/ : /^All time · Since 1999$/);
       for (const [player] of right) {
         expect(players[Number(player)]).toBeTruthy();
-        expect(number(question, Number(player))).toMatch(/ in 20\d\d$/);
+        expect(number(question, Number(player))).toMatch(/ in (1999|20\d\d)$/);
       }
     }
   }
@@ -111,8 +114,8 @@ it("keeps every page shut until the day's ten are played, then opens the one tha
   const [players, set] = await Promise.all([loadPlayers(), loadSet(today())]);
   const longest = Number(Object.entries(set[0]!.tiers).find(([, tier]) => tier === 4)![0]);
   // A name that two players share could mean the other one, so this picks from the list.
-  await user.type(screen.getByRole("textbox"), players[longest]![0]);
-  await user.click(screen.getAllByRole("button", { name: new RegExp(`^${players[longest]![0]}`) })[0]!);
+  await user.type(screen.getByRole("combobox", { name: "Player's name" }), players[longest]![0]);
+  await user.click(screen.getAllByRole("option", { name: new RegExp(`^${players[longest]![0]}`) })[0]!);
   expect(screen.getByRole("heading", { name: "Hail Mary" })).toBeTruthy();
   await user.click(button("Next question"));
   cleanup();
@@ -144,15 +147,15 @@ it("answers with Enter once, says how close a wrong name was, and stops when tim
   const search = makeSearch(players);
   const first = (wanted: (i: number) => boolean) => players.findIndex(([name], i) => wanted(i) && search(name)[0] === i);
   const near = first((i) => set[0]!.best[i] !== undefined && set[0]!.tiers[i] === undefined);
-  await user.type(screen.getByRole("textbox"), `${players[near]![0]}{Enter}`);
+  await user.type(screen.getByRole("combobox", { name: "Player's name" }), `${players[near]![0]}{Enter}`);
   expect(screen.getByRole("status").textContent).toBe(`Not ${players[near]![0]}. His best is ${number(set[0]!, near)}. Try another.`);
-  await user.type(screen.getByRole("textbox"), `${players[first((i) => set[0]!.tiers[i] === 0)]![0]}{Enter}`);
+  await user.type(screen.getByRole("combobox", { name: "Player's name" }), `${players[first((i) => set[0]!.tiers[i] === 0)]![0]}{Enter}`);
   expect(screen.getByRole("heading", { name: "Checkdown" })).toBeTruthy();
 
   vi.useFakeTimers();
   fireEvent.click(button("Next question"));
   act(() => { vi.advanceTimersByTime(SECONDS * 1000 - 500); });
-  expect(screen.getByRole("textbox")).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Player's name" })).toBeTruthy();
   act(() => { vi.advanceTimersByTime(1000); });
   expect(screen.getByRole("heading", { name: "Incomplete" })).toBeTruthy();
   expect(savedAnswers(today())).toHaveLength(2);
@@ -164,18 +167,54 @@ it("doesn't ask for the game where nothing can be saved, since every reload woul
   expect(await screen.findByRole("heading", { name: "Who should I start?" })).toBeTruthy();
 });
 
-it("offers practice in the menu without touching the day's score", async () => {
+it("maps scores to Icon, Hall of Fame, Pro Bowl, Starter, and Practice Squad", () => {
+  expect([1000, 850, 800, 750, 600, 500, 350, 200, 0].map((s) => rankFor(s).name)).toEqual([
+    "Icon", "Hall of Fame", "Hall of Fame", "Pro Bowl", "Pro Bowl", "Starter", "Starter", "Practice Squad", "Practice Squad",
+  ]);
+});
+
+it("caps daily play at 3 games, avoids repeat questions, saves responses, and tracks highest score", async () => {
+  const g1 = await loadSet(today());
+  saveAnswers(today(), all(0), g1);
+  expect(todayGames(today())).toHaveLength(1);
+  expect(gamesLeftToday(today())).toBe(2);
+
+  const g2 = await loadUniqueSet(today(), seenQuestions(), () => 0.2);
+  expect(g2.some((q) => g1.some((prev) => prev.text === q.text))).toBe(false);
+  expect(saveDailyGame(today(), all(3), g2)?.score).toBe(750);
+
+  const g3 = await loadUniqueSet(today(), seenQuestions(), () => 0.7);
+  expect(g3.some((q) => seenQuestions().includes(q.text))).toBe(false);
+  expect(saveDailyGame(today(), all(4), g3)?.rank).toBe("Icon");
+
+  expect(gamesLeftToday(today())).toBe(0);
+  expect(saveDailyGame(today(), all(0), g3)).toBeNull();
+  expect(todayGames(today())).toHaveLength(DAILY_LIMIT);
+  expect(highestScore(today())).toBe(1000);
+});
+
+it("supports arrow-key selection in the dropdown and shows saved games on /go-long", async () => {
+  const user = userEvent.setup();
   finishToday();
   open("/go-long");
   expect(screen.getByRole("heading", { name: "0 yards" })).toBeTruthy();
-  fireEvent.click(button("Practice with another set"));
-  fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
+  expect(screen.getByText(/Rank:/)).toBeTruthy();
+  await user.click(button("Play game 2 of 3"));
+  const input = await screen.findByRole("combobox", { name: "Player's name" });
+  await user.type(input, "allen");
+  await user.keyboard("{ArrowDown}");
+  const options = screen.getAllByRole("option");
+  expect(options.length).toBeGreaterThan(1);
+  expect(options[1]!.getAttribute("aria-selected")).toBe("true");
+  await user.keyboard("{ArrowUp}");
+  expect(options[0]!.getAttribute("aria-selected")).toBe("true");
+  await user.click(button("Skip"));
   expect(savedAnswers(today())).toHaveLength(QUESTIONS);
   for (let i = 2; i <= QUESTIONS; i++) {
     fireEvent.click(button("Next question"));
     fireEvent.click(button("Skip"));
   }
   fireEvent.click(button("See your score"));
-  expect(screen.getByText("In practice, you threw for")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Copy/ })).toBeNull();
+  expect(screen.getByText(/Today's games \(2 of 3\)/)).toBeTruthy();
+  expect(screen.getByText(/Highest score:/)).toBeTruthy();
 });

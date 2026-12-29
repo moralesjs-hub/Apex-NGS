@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSeasons, type Specialist } from "../api";
 import { listFor, questionFor, savedPick, savePick } from "../daily";
-import { savedAnswers, QUESTIONS, streak, today, total } from "../goLong/game";
+import { DAILY_LIMIT, highestScore, streak, today, todayGames } from "../goLong/game";
 import { useList } from "../lists";
 import { LENSES, readAll } from "../perspective";
 import { positionOf } from "../positions";
@@ -119,14 +119,15 @@ function Asked({ season, day, extra, onNext }: AskedProps) {
 /** The day's Go Long. It can be unfinished here when it didn't load, or when the day changed. */
 function GoLongLink() {
   const day = today();
-  const answers = savedAnswers(day);
+  const games = todayGames(day);
   const days = streak(day);
-  const done = answers.length >= QUESTIONS;
+  const done = games.length > 0;
+  const best = done ? Math.max(...games.map((g) => g.score)) : highestScore(day);
   return (
     <ScreenLink path="/go-long">
       <span>
-        <strong>{done ? `Go Long: ${total(answers).toLocaleString("en-US")} yards` : "Play today's Go Long"}</strong>
-        {done && days > 1 && <span className="muted">{days} days in a row</span>}
+        <strong>{done ? `Go Long: ${best.toLocaleString("en-US")} yards` : "Play today's Go Long"}</strong>
+        {done && <span className="muted">{games.length} of {DAILY_LIMIT} today{days > 1 ? ` · ${days} days in a row` : ""}</span>}
       </span>
       {ARROW}
     </ScreenLink>
