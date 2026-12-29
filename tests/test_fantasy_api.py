@@ -1,6 +1,5 @@
 """The start/sit routes: validation, errors, saving and counting. The pick itself is tested in test_fantasy_picks.py."""
 import json
-import threading
 from datetime import datetime
 
 import httpx
@@ -12,13 +11,11 @@ from sqlalchemy.orm import sessionmaker
 from src.api import fantasy, limits, main
 from src.db.models import AiUsage, FantasyFormula, FantasyPlayer
 from src.db.session import get_db
-from src.fantasy import chat, picks, sleeper
+from src.fantasy import picks, sleeper
 
 NOW = datetime(2026, 12, 26, 2, 40)
 PICK = {"season": 2026, "week": 16, "scoring": "ppr", "upcoming": True, "pick": "a", "runner_up": "b",
         "notice": "Results of week 15 aren't loaded yet."}
-REAL_ANSWER = chat.answer
-ANSWER = {"kind": "answer", "answer": "Start A.", "message": None, "sources": []}
 
 
 @pytest.fixture
@@ -29,7 +26,6 @@ def client(db, monkeypatch):
     monkeypatch.setattr(picks, "weeks", lambda db, now: [{"week": w, "upcoming": w > 15} for w in (15, 16)])
     monkeypatch.setattr(picks, "make_pick", lambda db, ids, week, scoring, now: {**PICK, "week": week})
     monkeypatch.setattr(picks, "save_pick", lambda db, pick, now: True)
-    monkeypatch.setattr(chat, "answer", lambda *args: dict(ANSWER))
     db.add_all([
         FantasyPlayer(player_id=i, player_name=name, search_name=name, position="WR", team=team, last_season=season)
         for i, name, team, season in [
@@ -49,10 +45,6 @@ def fail(error):
     return raise_it
 
 
-def question(**changes):
-    return {"question": "Who?", "player_ids": ["a", "b"], "week": 16, "scoring": "ppr", "history": [], **changes}
-
-
 def used(db):
     """Counts by kind, "all" being the whole site's. The site's own count of questions has to agree with that."""
     rows = db.query(AiUsage).all()
@@ -61,15 +53,18 @@ def used(db):
     return {**site, **{row.kind: row.count for row in rows if row.visitor != "site"}}
 
 
+def test_ask_route_is_retired(client):
+    assert client.post("/api/fantasy/ask", json={"question": "Who?"}).status_code in (404, 405)
+
+
 def test_status(client, db):
     db.add(FantasyFormula(scoring="ppr", accuracy={}, updated_at=datetime(2026, 12, 26, 2)))
     db.commit()
-    client.post("/api/fantasy/ask", json=question())
 
     assert client.get("/api/fantasy/status").json() == {
         "loaded": True, "season": 2026, "week": 16,
         "weeks": [{"week": 15, "upcoming": False}, {"week": 16, "upcoming": True}],
-        "updated_at": "2026-12-26T02:00:00Z", "questions": {"enabled": True, "left": 14, "limit": 15},
+        "updated_at": "2026-12-26T02:00:00Z", "questions": {"enabled": True, "left": 15, "limit": 15},
     }
 
 
@@ -88,7 +83,6 @@ def test_everything_explains_itself_before_data_is_loaded(db, monkeypatch, table
         others = [
             client.get("/api/fantasy/players"), client.get("/api/fantasy/track-record"),
             client.post("/api/fantasy/pick", json={"player_ids": ["a", "b"]}),
-            client.post("/api/fantasy/ask", json=question()),
         ]
         assert {(r.status_code, r.json()["detail"]) for r in others} == {(503, fantasy.NOT_LOADED)}
     finally:
@@ -119,13 +113,6 @@ def test_example_lineup(client, monkeypatch):
     ("pick", {"player_ids": ["a", "b\u0000"]}, "2 to 4"),
     ("pick", {"player_ids": ["a", "b"], "week": 19}, "week from 1 to 18"),
     ("pick", {"player_ids": ["a", "b"], "scoring": "superflex"}, "PPR"),
-    ("ask", question(player_ids=list("abcde")), "up to 4"),
-    ("ask", question(question=" \n "), "300 characters"),
-    ("ask", question(question="x" * 301), "300 characters"),
-    ("ask", question(history=[{"question": "q", "answer": "a"}] * 4), "conversation"),
-    ("ask", question(history=[{"question": "q" * 301, "answer": "a"}]), "conversation"),
-    ("ask", question(history=[{"question": "q", "answer": "a" * 1501}]), "conversation"),
-    ("ask", "not an object", "filled in"),
 ])
 def test_bad_input_gets_a_sentence(client, db, path, body, says):
     response = client.post(f"/api/fantasy/{path}", json=body)
@@ -141,7 +128,6 @@ def test_other_routes_keep_their_own_validation_errors(client):
 
 def test_unknown_player_and_week_are_404(client, monkeypatch):
     assert client.post("/api/fantasy/pick", json={"player_ids": ["a", "b"], "week": 3}).status_code == 404
-    assert client.post("/api/fantasy/ask", json=question(player_ids=["a", "zz"])).status_code == 404
     monkeypatch.setattr(picks, "make_pick", fail(picks.UnknownPlayer("zz")))
     response = client.post("/api/fantasy/pick", json={"player_ids": ["a", "zz"]})
     assert (response.status_code, response.json()["detail"]) == (404, fantasy.UNKNOWN_PLAYER)
@@ -169,112 +155,6 @@ def test_one_visitor_can_only_save_so_many_picks(client, monkeypatch):
     monkeypatch.setattr(picks, "save_pick", lambda *args: saved.append(1))
     responses = [client.post("/api/fantasy/pick", json={"player_ids": ["a", "b"]}) for _ in range(4)]
     assert {r.status_code for r in responses} == {200} and len(saved) == 2
-
-
-def test_ask_passes_the_question_on_and_counts_it(client, db, monkeypatch):
-    seen = {}
-
-    def answer(session, asked, context, history):
-        seen.update(asked=asked, context=context, history=history)
-        return dict(ANSWER)
-
-    monkeypatch.setattr(chat, "answer", answer)
-    earlier = [{"question": "Before?", "answer": "Yes."}]
-    response = client.post("/api/fantasy/ask", json=question(question="  Who\n first? ", week=None, history=earlier))
-
-    assert response.json() == {**ANSWER, "questions_left": 14}
-    assert (seen["asked"], seen["history"]) == ("Who first?", earlier)
-    context = seen["context"]
-    assert (context.season, context.week, context.scoring, context.player_ids, context.now) == (
-        2026, 16, "ppr", ("a", "b"), NOW)
-    assert used(db) == {"question": 1, "all": 1}
-
-
-def test_ask_stops_at_the_limit(client, monkeypatch):
-    monkeypatch.setenv("AI_QUESTIONS_PER_VISITOR", "1")
-    assert client.post("/api/fantasy/ask", json=question()).status_code == 200
-    # TRUSTED_PROXIES is 0, so a made-up address is not a new visitor.
-    response = client.post("/api/fantasy/ask", json=question(), headers={"X-Forwarded-For": "198.51.100.4"})
-    assert response.status_code == 429 and "1 per visitor" in response.json()["detail"]
-
-
-def test_ask_without_a_key_counts_nothing(client, db, monkeypatch):
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "")
-    response = client.post("/api/fantasy/ask", json=question())
-    assert (response.status_code, response.json()["detail"]) == (503, fantasy.NO_KEY)
-    assert used(db) == {}
-
-
-def scripted(monkeypatch, reply):
-    """The real chat module with a stand-in for the gateway. Returns the requests it gets."""
-    monkeypatch.setattr(chat, "PAUSES", ())
-    requests = []
-
-    def handle(request):
-        requests.append(request)
-        if isinstance(reply, Exception):
-            raise reply
-        return httpx.Response(reply) if isinstance(reply, int) else httpx.Response(200, json=reply)
-
-    monkeypatch.setattr(
-        chat, "answer", lambda *args: REAL_ANSWER(*args, transport=httpx.MockTransport(handle)))
-    return requests
-
-
-@pytest.mark.parametrize("failure", [503, 403, httpx.ConnectError("down"), httpx.ConnectTimeout("slow")])
-def test_question_is_given_back_when_the_ai_never_replied(client, db, monkeypatch, failure):
-    scripted(monkeypatch, failure)
-    response = client.post("/api/fantasy/ask", json=question())
-    assert (response.status_code, response.json()["detail"]) == (503, chat.UNAVAILABLE)
-    assert used(db) == {"question": 0, "all": 0}
-
-
-@pytest.mark.parametrize("reply", [
-    {"choices": [{"message": {"content": "Cut o"}, "finish_reason": "length"}]},
-    {"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]},
-])
-def test_a_question_the_ai_replied_to_stays_counted(client, db, monkeypatch, reply):
-    requests = scripted(monkeypatch, reply)
-    responses = [client.post("/api/fantasy/ask", json=question()) for _ in range(20)]
-
-    assert [r.status_code for r in responses] == [503] * 15 + [429] * 5
-    assert {r.json()["detail"] for r in responses[:15]} == {chat.UNFINISHED}
-    assert "wasn't counted" not in chat.UNFINISHED
-    assert used(db) == {"question": 15, "all": 15} and len(requests) == 15
-
-
-def test_a_question_the_ai_was_too_slow_for_counts_for_the_site_alone(client, db, monkeypatch):
-    scripted(monkeypatch, httpx.ReadTimeout("slow"))
-    response = client.post("/api/fantasy/ask", json=question())
-    assert (response.status_code, response.json()["detail"]) == (503, chat.UNAVAILABLE)
-    assert used(db) == {"question": 0, "all": 1}
-
-
-def test_only_so_many_questions_run_at_once(client, db, monkeypatch):
-    monkeypatch.setitem(limits.AT_ONCE, "question", threading.BoundedSemaphore(1))
-    inside = []
-
-    def answer(*args):
-        inside.append(client.post("/api/fantasy/ask", json=question()))  # a second one while this one runs
-        return dict(ANSWER)
-
-    monkeypatch.setattr(chat, "answer", answer)
-    assert client.post("/api/fantasy/ask", json=question()).status_code == 200
-    assert (inside[0].status_code, inside[0].json()["detail"]) == (503, limits.BUSY)
-    assert used(db) == {"question": 1, "all": 1}
-
-    monkeypatch.setattr(chat, "answer", fail(chat.ChatUnavailable(billable=True)))
-    for _ in range(2):  # a failure frees the place too
-        assert client.post("/api/fantasy/ask", json=question()).json()["detail"] == chat.UNFINISHED
-
-
-def test_another_websites_page_cannot_ask(client, db):
-    # Without a content type, browsers send this without asking the API first.
-    response = client.post("/api/fantasy/ask", content=json.dumps(question()), headers={"Origin": "https://evil.example"})
-    assert response.status_code == 403 and "another website" in response.json()["detail"]
-    assert "access-control-allow-origin" not in response.headers
-    assert used(db) == {}
-    assert client.post("/api/fantasy/ask", json=question(), headers={"Origin": "http://testserver"}).status_code == 200
 
 
 def test_track_record_with_a_label_nobody_got_in_a_season(client, db):
