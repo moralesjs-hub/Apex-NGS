@@ -35,9 +35,12 @@ export function answer(names: [string, string], readings: [Reading | undefined, 
   if (!a || !b) return null;
   const pick = (one: number, two: number) => (one === two ? null : names[one > two ? 0 : 1]);
   const [known, missed] = [pick(a.known.at, b.known.at), pick(a.missed.at, b.missed.at)];
-  if (!missed) return known && `${known}, going by the box score. What it misses has them level.`;
-  if (!known) return `${missed}. The box score has them level.`;
-  return known === missed ? `${missed}, and the box score agrees.` : `The box score says ${known}. What it misses says ${missed}.`;
+  const otherOf = (name: string) => (name === names[0] ? names[1] : names[0]);
+  if (!missed) return known && `${known} leads ${otherOf(known)} on the box score. Even on what it misses.`;
+  if (!known) return `${missed} leads ${otherOf(missed)} on what it misses. Even on the box score.`;
+  return known === missed
+    ? `${missed} leads ${otherOf(missed)} on both (each card compares with the full list).`
+    : `The box score favors ${known}. What it misses favors ${missed}.`;
 }
 
 export function Compare() {

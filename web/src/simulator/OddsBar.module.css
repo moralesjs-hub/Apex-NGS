@@ -10,3 +10,4 @@
 .odds [data-part="caught"] { color: var(--offense-bright); }
 .odds [data-part="picked"] { color: var(--defense-bright); }
 @media (forced-colors: active) { .bar i { forced-color-adjust: none; } }
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

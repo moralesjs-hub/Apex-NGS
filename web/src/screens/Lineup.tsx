@@ -551,7 +551,7 @@ export function Lineup() {
       )}
       {!rosterOpen && undo?.whole && <UndoLine undo={undo} />}
       {!rosterOpen && (!inSync || foreign) && (
-        <div className={css.bar}>
+        <div className={css.bar} data-tour={!rosterOpen ? "lineup-roster" : undefined}>
           <p><b>{countPlayers(roster.length)}</b> <span className="muted">{describeSlots(slots)}</span></p>
           <button type="button" className="button" onClick={editRoster}>Edit roster</button>
         </div>

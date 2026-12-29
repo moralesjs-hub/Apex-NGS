@@ -44,7 +44,7 @@
 .missing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--muted); }
 
 @media (min-width: 901px) {
-  .chart { position: sticky; top: 80px; }
+  .chart { position: sticky; top: calc(var(--top) + 20px); }
 }
 @media (max-width: 900px) {
   .stage { grid-template-columns: minmax(0, 1fr); }

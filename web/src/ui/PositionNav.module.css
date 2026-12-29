@@ -15,7 +15,7 @@
   .group a { min-height: 44px; min-width: 44px; }
 }
 @media (max-width: 359px) {
-  .group a { min-width: 0; padding: 0 8px; }
+  .group a { min-width: 44px; padding: 0 6px; }
 }
 @media (forced-colors: active) {
   .group a:global(.active) { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; }

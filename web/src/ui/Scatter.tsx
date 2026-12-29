@@ -54,6 +54,10 @@ const REACH = 22;
 const CAPITAL = 8.6;
 
 export const measured = <T,>(m: Measure<T>, row: T) => m.format(m.value(row)) + (m.unit ? ` ${m.unit}` : "");
+const formatAverage = <T,>(m: Measure<T>, value: number) => {
+  const formatted = m.format(value);
+  return /\.\d{3,}/.test(formatted) ? value.toFixed(1) + (formatted.endsWith("%") ? "%" : "") : formatted;
+};
 
 function NameLabel({ label: l, strong }: { label: PlacedLabel; strong: boolean }) {
   const x = { start: l.x, middle: l.x + l.w / 2, end: l.x + l.w }[l.anchor];
@@ -97,7 +101,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
     const avgX = mean(rows.map(x.value));
     const avgY = mean(rows.map(y.value));
     const [ax, ay] = [sx(avgX), sy(avgY)];
-    const avgYText = `Average ${y.format(avgY)}`;
+    const avgYText = `Average ${formatAverage(y, avgY)}`;
     // Labels keep clear of the average lines and their captions.
     const taken = rows.length < 2 ? [] : [
       { x: plot.right - textWidth(avgYText), y: ay - 20, w: textWidth(avgYText), h: 18 },
@@ -233,7 +237,7 @@ export function Scatter<T extends Player>(props: Props<T>) {
             ))}
           </g>
           <g aria-hidden="true" className={css.labels}>
-            {averaged && <text x={Math.min(Math.max(ax, 60), width - 60)} y={plot.top - 8} textAnchor="middle" className={css.averageLabel}>Average {x.format(avgX)}</text>}
+            {averaged && <text x={Math.min(Math.max(ax, 60), width - 60)} y={plot.top - 8} textAnchor="middle" className={css.averageLabel}>Average {formatAverage(x, avgX)}</text>}
             {averaged && <text x={plot.right} y={ay - 6} textAnchor="end" className={css.averageLabel}>{avgYText}</text>}
             {labels.map((l) => (
               <NameLabel key={l.id} label={l} strong={l.id === selectedId} />

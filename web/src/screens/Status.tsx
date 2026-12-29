@@ -1,21 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { request, useQuarterbacks, useReceivers, useSeasons, useStatsWeek, useStatus } from "../api";
+import { useContext, type ReactNode } from "react";
+import { request, useQuarterbacks, useReceivers, useSeasons, useStatus } from "../api";
 import { localTime, useFantasyStatus } from "../fantasy";
-import { useSeason } from "../state";
+import { SeasonContext } from "../state";
 import { DevHint } from "../ui/Message";
 import css from "./Status.module.css";
 
 const HEALTH_TIMEOUT_MS = 5_000;
 
 export function Status() {
-  const season = useSeason();
-  const week = useStatsWeek();
   const seasons = useSeasons();
   const fantasy = useFantasyStatus();
-  const receivers = useReceivers(season);
-  const quarterbacks = useQuarterbacks(season);
+  const contextSeason = useContext(SeasonContext);
+  const season = contextSeason ?? seasons.data?.default ?? null;
   const { default: newest, in_progress: playing, updated_at: updated } = seasons.data ?? {};
+  const week = season !== null ? seasons.data?.last_week?.[String(season)] ?? null : null;
 
   return (
     <>
@@ -26,25 +25,48 @@ export function Status() {
 
       <dl className={`panel ${css.list}`}>
         <Row label="Player stats">
-          <Updated at={updated} />
-          {week !== null && (
-            <p className="muted">
-              {season}, through week {week}{season === newest && playing && ". Some games of that week are still to come"}.
-            </p>
+          {seasons.isPending ? "Loading" : seasons.isError && !seasons.data ? (
+            <>Couldn't be loaded <button type="button" className="button" onClick={() => void seasons.refetch()}>Try again</button></>
+          ) : (
+            <>
+              <Updated at={updated} />
+              {week !== null && (
+                <p className="muted">
+                  {season}, through week {week}{season === newest && playing && ". Some games of that week are still to come"}.
+                </p>
+              )}
+            </>
           )}
         </Row>
         <Row label="Fantasy projections">
           {fantasy.isPending ? "Loading" : fantasy.isError && !fantasy.data ? "Couldn't be loaded" : <Updated at={fantasy.data?.updated_at} />}
         </Row>
-        <Row label={`Receivers and tight ends in ${season}`}>{count(receivers)}</Row>
-        <Row label={`Quarterbacks in ${season}`}>{count(quarterbacks)}</Row>
-        <Row label="Seasons">{seasons.data?.seasons.join(", ")}</Row>
+        {season !== null ? (
+          <SeasonCounts season={season} />
+        ) : (
+          <>
+            <Row label="Receivers and tight ends">{seasons.isPending ? "Loading" : "Couldn't be loaded"}</Row>
+            <Row label="Quarterbacks">{seasons.isPending ? "Loading" : "Couldn't be loaded"}</Row>
+          </>
+        )}
+        <Row label="Seasons">{seasons.isPending ? "Loading" : seasons.isError && !seasons.data ? "Couldn't be loaded" : seasons.data?.seasons.join(", ")}</Row>
       </dl>
 
       <details className={css.technical}>
         <summary>Technical details</summary>
         <Technical />
       </details>
+    </>
+  );
+}
+
+function SeasonCounts({ season }: { season: number }) {
+  const receivers = useReceivers(season);
+  const quarterbacks = useQuarterbacks(season);
+  return (
+    <>
+      <Row label={`Receivers and tight ends in ${season}`}>{count(receivers)}</Row>
+      <Row label={`Quarterbacks in ${season}`}>{count(quarterbacks)}</Row>
     </>
   );
 }
@@ -90,7 +112,7 @@ function Technical() {
         ) : (
           <Row label="AI features">{status.isError ? `Couldn't be loaded. ${status.error.message}` : "Checking"}</Row>
         )}
-        <Row label="API docs"><a className={css.link} href="/docs">Open the API docs</a></Row>
+        {import.meta.env.DEV && <Row label="API docs"><a className={css.link} href="/docs">Open the API docs</a></Row>}
       </dl>
       <div className={`row ${css.again}`}>
         <button type="button" className="button" disabled={checking} onClick={() => { void health.refetch(); void status.refetch(); }}>

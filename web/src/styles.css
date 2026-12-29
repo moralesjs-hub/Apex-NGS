@@ -30,7 +30,10 @@
   --radius: 14px;
   --radius-small: 8px;
   --gap: 20px;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 140ms;
+  --t-base: 240ms;
+  --t-slow: 380ms;
   /* The height of the bar at the top, and of the phone's menu at the bottom. Anything that sticks has to clear them. */
   --top: 60px;
   --menu: 0px;
@@ -71,9 +74,12 @@ code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-siz
 /* What unfolds. */
 summary { display: flex; align-items: center; gap: 6px; width: fit-content; padding: 6px 0; color: var(--muted); list-style: none; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
-summary::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--chevron) center no-repeat; rotate: -90deg; transition: rotate 0.15s; }
+summary::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--chevron) center no-repeat; rotate: -90deg; transition: rotate var(--t-fast) var(--ease); }
 [open] > summary::before { rotate: 0deg; }
 summary:hover, [open] > summary { color: var(--chalk); }
+@media (prefers-reduced-motion: no-preference) {
+  details[open] > :not(summary) { animation: apex-fade var(--t-base) var(--ease) both; }
+}
 
 /* Hairline rows, names on the left and figures on the right. */
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -143,9 +149,10 @@ p.callout { display: block; max-width: 80ch; }
   min-height: 40px; padding: 0 16px; border-radius: var(--radius-small);
   border: 1px solid var(--edge); background: transparent; color: var(--chalk);
   font: 560 14px/1 var(--font); text-decoration: none; cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), scale var(--t-fast) var(--ease);
 }
 .button:hover { background: var(--raised); border-color: var(--muted); }
+.button:active:not(:disabled, [aria-disabled="true"]) { scale: 0.98; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 650; }
 .button.primary:hover { background: var(--accent-bright); border-color: var(--accent-bright); }
 .button:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: progress; }
@@ -163,8 +170,13 @@ p.callout { display: block; max-width: 80ch; }
   width: 100%; min-height: 40px; padding: 0 12px; border-radius: var(--radius-small);
   border: 1px solid var(--edge); background: var(--turf); color: var(--chalk); font: 400 15px/1.4 var(--font);
 }
-select.input { appearance: none; -webkit-appearance: none; -moz-appearance: none; padding-right: 32px; background: var(--turf) var(--chevron) right 10px center no-repeat; cursor: pointer; text-overflow: ellipsis; }
+select.input {
+  appearance: none; -webkit-appearance: none; -moz-appearance: none;
+  height: 40px; padding: 0 32px 0 12px; line-height: 38px; align-content: center;
+  background: var(--turf) var(--chevron) right 10px center no-repeat; cursor: pointer; text-overflow: ellipsis;
+}
 select.input::-ms-expand { display: none; }
+select.input::picker-icon { display: none; }
 .input::placeholder { color: var(--muted); opacity: 1; }
 input[type="range"] { accent-color: var(--accent); }
 
@@ -194,7 +206,7 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: var(--turf); border-top: 1px solid var(--line);
   }
-  .topbar nav :is(a, .off) { flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 4px; padding: 0 2px; font-size: 12px; white-space: nowrap; }
+  .topbar nav :is(a, .off) { flex: 1 1 0; flex-direction: column; justify-content: flex-start; gap: 4px; padding: 8px 2px 0; font-size: 12px; line-height: 1.1; text-align: center; white-space: normal; }
   .topbar nav a.active { box-shadow: inset 0 2px 0 var(--accent); }
   .topbar nav a.active svg { color: var(--accent); }
   .subnav { gap: 2px; padding: 8px max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); }
@@ -210,6 +222,7 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 760px), (pointer: coarse) {
   .brand, .button, .input, .segmented :is(button, a) { min-height: 44px; }
+  select.input { height: 44px; line-height: 42px; }
 }
 
 @media (max-width: 374px) {
@@ -226,6 +239,13 @@ svg text { font-family: var(--font); font-variant-numeric: tabular-nums; }
   [aria-pressed="true"], .segmented [aria-current], [role="option"][data-active] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
+@keyframes apex-fade {
+  from { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .button { transition-property: background, border-color; }
+  .button:active:not(:disabled, [aria-disabled="true"]) { scale: none; }
+  summary::before { transition: none; }
+  *, *::before, *::after { scroll-behavior: auto !important; }
 }

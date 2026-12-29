@@ -4,4 +4,4 @@
 .symbol::after { content: ""; position: absolute; inset: -6px; }
 .symbol:hover, .symbol[aria-expanded="true"], .symbol[data-matters] { color: var(--chalk); }
 .detail { flex-basis: 100%; max-width: 52ch; text-wrap: pretty; }
-@media (max-width: 760px) { .symbol::after { inset: -12px; } }
+@media (max-width: 760px) { .symbol::after { inset: -12px -13px; } }

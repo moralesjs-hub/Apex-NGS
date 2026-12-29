@@ -148,7 +148,7 @@ export function Combobox<T extends Player>(props: Props<T>) {
         className={`input ${css.input}`}
         role="combobox"
         aria-expanded={popup}
-        aria-controls={`${id}-list`}
+        aria-controls={popup ? `${id}-list` : undefined}
         aria-autocomplete="list"
         aria-activedescendant={popup && matches.length > 0 ? optionId(activeIndex) : undefined}
         autoComplete="off"
@@ -178,7 +178,7 @@ export function Combobox<T extends Player>(props: Props<T>) {
                 key={option.player_id}
                 id={optionId(index)}
                 role="option"
-                aria-selected={option.player_id === value}
+                aria-selected={value !== undefined ? option.player_id === value : popup && index === activeIndex}
                 data-active={index === activeIndex || undefined}
                 className={css.option}
                 onMouseMove={() => { if (index !== activeIndex) setActive(index); }}

@@ -10,6 +10,7 @@ import { ScreenLink } from "../ui/ScreenLink";
 import { Stat } from "../ui/Stat";
 import { TwoDots } from "../ui/TwoDots";
 import type { Lens, Reading } from "../perspective";
+import { FULL_NAMES } from "../teams";
 import { nickname, whole } from "../words";
 import css from "./History.module.css";
 import { useHistory, useSettled, type History } from "./load";
@@ -77,15 +78,22 @@ export function PlayerHistory({ team, teams }: { team: string; teams: TeamSeason
   const { get, set } = useUrlState();
   const people = useHistory("players");
   const list = useMemo(() => people.rows.map((p) => ({ ...p, player_name: p.name })), [people.rows]);
-  const asked = list.find((p) => p.player_id === get("player"));
+  const askedId = get("player");
+  const isTeamPlaceholder = askedId !== null && askedId in FULL_NAMES;
+  const asked = list.find((p) => p.player_id === askedId);
   const passers = useHistory("qb", { enabled: !people.isPending && !asked });
   // Someone new this season is only in the list from the API, so nobody takes his place before it has answered.
   const waiting = people.recent === "loading" || passers.recent === "loading";
   const first = waiting ? undefined : passersOf(team, passers.rows).find((id) => list.some((p) => p.player_id === id));
   const person = asked ?? list.find((p) => p.player_id === first);
+  const missingPlayer = Boolean(askedId && !isTeamPlaceholder && !asked && !waiting);
 
   if (people.error ?? passers.error) return <Message title="The players didn't load" onRetry={() => { people.refetch(); passers.refetch(); }} />;
-  if (!person) return <Message title="Loading players" busy />;
+  if (!person) {
+    return waiting || people.isPending || passers.isPending
+      ? <Message title="Loading players" busy />
+      : <Message title="Players didn't load" onRetry={() => { people.refetch(); passers.refetch(); }} />;
+  }
   const Position = CAREERS[person.position];
   return (
     <>
@@ -95,6 +103,7 @@ export function PlayerHistory({ team, teams }: { team: string; teams: TeamSeason
           onChange={(id) => set({ player: id, year: null }, { push: true })}
         />
       </div>
+      {missingPlayer && <p className="muted">That player isn't in the history list, so this shows {person.name}.</p>}
       <Position person={person} teams={teams} />
     </>
   );
@@ -178,7 +187,7 @@ function Career<T extends PlayerSeason>({ person, teams, kind, history }: Career
         )}
         <section className={`panel ${css.season}`} aria-label="Selected season">
           <SeasonHead seasons={own.map((r) => r.season)} season={chosen.season} onSeason={choose}>
-            {chosen.season} <ScreenLink path="/history" extra={{ team: chosen.team, year: String(chosen.season) }}>{nameIn(chosen.team, chosen.season)}</ScreenLink>
+            {person.name} · {chosen.season} <ScreenLink path="/history" extra={{ team: chosen.team, year: String(chosen.season) }}>{nameIn(chosen.team, chosen.season)}</ScreenLink>
           </SeasonHead>
           <Season row={chosen} person={person} all={everyone} kind={kind} />
         </section>

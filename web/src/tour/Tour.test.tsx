@@ -50,12 +50,12 @@ test("saves done state after skipping and never auto-starts again", async () => 
   expect(shouldAutoStartTour()).toBe(false);
 });
 
-test("Escape skips the tour and returns to Home", async () => {
+test("Escape skips the tour and returns to origin", async () => {
   render(<MemoryRouter initialEntries={["/quarterbacks"]}><Harness start={2} /></MemoryRouter>);
   expect(screen.getByRole("dialog", { name: "The two dots" })).toBeTruthy();
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByTestId("path").textContent).toBe("/");
+  expect(screen.getByTestId("path").textContent).toBe("/quarterbacks");
   expect(shouldAutoStartTour()).toBe(false);
 });
 

@@ -9,7 +9,12 @@
 .svg { display: block; width: 100%; overflow: visible; }
 .line p { display: flex; justify-content: space-between; margin: 2px -9px 0; color: var(--muted); font-size: 13px; }
 .rail { stroke: var(--line); stroke-width: 4; stroke-linecap: round; }
-.join { stroke: var(--mark); stroke-width: 4; opacity: 0.55; }
+.join { stroke: var(--mark); stroke-width: 4; opacity: 0.55; transition: opacity var(--t-slow) var(--ease); }
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .join { opacity: 0; }
+  }
+}
 .known { fill: var(--turf); stroke: var(--chalk); stroke-width: 2.5; }
 .missed { fill: var(--mark); stroke: var(--panel); stroke-width: 2; }
 
@@ -20,3 +25,7 @@
 .facts i[data-dot="missed"] { border-color: var(--mark); background: var(--mark); }
 .facts dd { font-weight: 560; text-wrap: pretty; }
 .facts .rank { color: var(--muted); font-weight: 400; }
+
+@media (prefers-reduced-motion: reduce) {
+  .join { transition: none; }
+}

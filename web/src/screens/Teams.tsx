@@ -106,6 +106,7 @@ export function Teams() {
 }
 
 function Loaded({ teams, stale }: { teams: TeamStats[]; stale: boolean }) {
+  const season = useSeason();
   const { get, set } = useUrlState();
   const panel = useRef<HTMLElement>(null);
   const rows = useMemo<Row[]>(() => teams.map((t) => ({ ...t, player_id: t.team, player_name: nickname(t.team) })), [teams]);
@@ -131,7 +132,7 @@ function Loaded({ teams, stale }: { teams: TeamStats[]; stale: boolean }) {
     <div className={layout.root} data-stale={stale || undefined}>
       <div className={layout.stage}>
         <section ref={panel} className={`panel ${layout.player}`} aria-label="Selected team" data-tour="team-panel">
-          <TeamPanel team={current} all={rows} />
+          <TeamPanel team={current} all={rows} season={season} />
         </section>
 
         <div className={layout.all}>
@@ -162,7 +163,7 @@ function Loaded({ teams, stale }: { teams: TeamStats[]; stale: boolean }) {
   );
 }
 
-function TeamPanel({ team, all }: { team: Row; all: Row[] }) {
+function TeamPanel({ team, all, season }: { team: Row; all: Row[]; season: number }) {
   const { next, weeks } = team;
   const scored = useMemo(() => readAll<Row>(SCORED, all), [all]);
   const allowed = useMemo(() => readAll<Row>(ALLOWED, all), [all]);
@@ -187,7 +188,7 @@ function TeamPanel({ team, all }: { team: Row; all: Row[] }) {
         <TwoDots lens={ALLOWED} row={team} reading={allowed.get(team)} tone="defense" />
       </div>
       <div className="row">
-        <AskBlitz question={`How good are the ${FULL_NAMES[team.team] ?? team.team} on offense and defense this season, and what does the box score miss about them?`}>Ask Blitz about this</AskBlitz>
+        <AskBlitz question={`How good are the ${FULL_NAMES[team.team] ?? team.team} on offense and defense in ${season}, and what does the box score miss about them?`}>Ask Blitz about this</AskBlitz>
         <HistoryLink team={team.team} className="button">Every season since 1999</HistoryLink>
       </div>
       {next && (

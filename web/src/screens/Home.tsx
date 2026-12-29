@@ -126,7 +126,7 @@ function GoLongLink() {
   return (
     <ScreenLink path="/go-long">
       <span>
-        <strong>{done ? `Go Long: ${best.toLocaleString("en-US")} yards` : "Play today's Go Long"}</strong>
+        <strong>{done ? `Go Long: ${best.toLocaleString("en-US")} yards` : "Play today's Go Long"}</strong>{" "}
         {done && <span className="muted">{games.length} of {DAILY_LIMIT} today{days > 1 ? ` · ${days} days in a row` : ""}</span>}
       </span>
       {ARROW}

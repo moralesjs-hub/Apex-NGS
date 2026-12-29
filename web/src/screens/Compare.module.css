@@ -21,4 +21,5 @@
   .pickers > * { grid-column: 1; }
   .pickers > button { grid-area: 1 / 2 / 3; }
   .two { grid-template-columns: minmax(0, 1fr); }
+  .player h3 a { display: inline-flex; align-items: center; min-height: 44px; }
 }

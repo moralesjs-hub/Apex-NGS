@@ -95,8 +95,8 @@
 
 @media (max-width: 760px) {
   .card {
-    left: 12px !important;
-    right: 12px;
+    left: max(12px, env(safe-area-inset-left)) !important;
+    right: max(12px, env(safe-area-inset-right));
     top: auto !important;
     bottom: calc(var(--menu) + 12px);
     width: auto;

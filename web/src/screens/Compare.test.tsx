@@ -73,17 +73,17 @@ test("chooses defaults, honours known ids and never the same player twice", () =
 test("says where the box score and what it misses disagree, agree or are level", () => {
   const reading = (known: number, missed: number) => ({ known: { at: known }, missed: { at: missed } }) as Reading;
   const says = (a: Reading | undefined, b: Reading | undefined) => answer(["Al", "Bo"], [a, b]);
-  expect(says(reading(1, 0), reading(0, 1))).toBe("The box score says Al. What it misses says Bo.");
-  expect(says(reading(1, 1), reading(0, 0))).toBe("Al, and the box score agrees.");
-  expect(says(reading(1, 0), reading(1, 1))).toBe("Bo. The box score has them level.");
-  expect(says(reading(0, 1), reading(1, 1))).toBe("Bo, going by the box score. What it misses has them level.");
+  expect(says(reading(1, 0), reading(0, 1))).toBe("The box score favors Al. What it misses favors Bo.");
+  expect(says(reading(1, 1), reading(0, 0))).toBe("Al leads Bo on both (each card compares with the full list).");
+  expect(says(reading(1, 0), reading(1, 1))).toBe("Bo leads Al on what it misses. Even on the box score.");
+  expect(says(reading(0, 1), reading(1, 1))).toBe("Bo leads Al on the box score. Even on what it misses.");
   expect(says(reading(1, 1), reading(1, 1))).toBeNull();
   expect(says(undefined, reading(1, 1))).toBeNull();
 });
 
 test("opens on the box score's top two, with an answer, both pictures and all figures", async () => {
   open();
-  expect(await screen.findByText("The box score says Top Tom. What it misses says Mid Max.")).toBeTruthy();
+  expect(await screen.findByText("The box score favors Top Tom. What it misses favors Mid Max.")).toBeTruthy();
   expect(picked()).toEqual(["Top Tom", "Mid Max"]);
   expect(within(screen.getByRole("region", { name: "Top Tom" })).getByText("Gets less open than the yards suggest")).toBeTruthy();
   const cells = within(screen.getByRole("table")).getByRole("rowheader", { name: /^Receiving yards/ }).closest("tr")!;
@@ -115,7 +115,7 @@ test("every position can be compared, and another one starts with its own player
   const position = screen.getByRole("combobox", { name: "Position" });
   expect(within(position).getAllByRole("option")).toHaveLength(11);
   await user.selectOptions(position, "cb");
-  expect(await screen.findByText("Rated Ray, and the box score agrees.")).toBeTruthy();
+  expect(await screen.findByText("Rated Ray leads Third Ty on both (each card compares with the full list).")).toBeTruthy();
   expect(url()).toBe("?wr=w3&pos=cb");
   expect(screen.getByRole("link", { name: /Rated Ray/ }).getAttribute("href")).toMatch(/^\/cornerbacks\?.*player=c2/);
 });

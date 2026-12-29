@@ -116,8 +116,8 @@ export function NameBox() {
   function note(text: string, found: Entry[]) {
     if (!text) return null;
     if (loading) return "Loading names";
-    if (failed) return "The players' names didn't load. Try again in a minute.";
-    return found.length > 0 ? null : `No player or team matches "${text}". Defenders and kickers are only here for this season.`;
+    if (failed) return found.length > 0 ? "Older player history didn't load. Showing current players." : "The players' names didn't load. Try again in a minute.";
+    return found.length > 0 ? null : `No player or team matches "${text}". Defenders, kickers and punters are only here for ${season ?? "this season"}.`;
   }
 
   function go({ place: { path, extra } }: Entry) {

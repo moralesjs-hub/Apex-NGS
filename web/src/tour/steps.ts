@@ -108,6 +108,6 @@ export const TOUR_STEPS: TourStep[] = [
     path: "/",
     target: null,
     title: "You're all set",
-    text: "Start with today's question. You can take this tour again from the bottom of any page.",
+    text: "Start with today's question. You can take this tour again from the bottom of any page except Blitz.",
   },
 ];

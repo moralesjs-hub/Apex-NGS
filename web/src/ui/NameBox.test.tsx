@@ -98,7 +98,7 @@ test("who plays now comes first, letters inside a team's name don't count, and t
 test("tells the visitor when nobody fits", async () => {
   open();
   await type("zzzz");
-  expect(screen.getByRole("status").textContent).toBe('No player or team matches "zzzz". Defenders and kickers are only here for this season.');
+  expect(screen.getByRole("status").textContent).toBe('No player or team matches "zzzz". Defenders, kickers and punters are only here for 2026.');
   expect(screen.queryAllByRole("option")).toHaveLength(0);
 });
 

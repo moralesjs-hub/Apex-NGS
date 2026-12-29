@@ -150,3 +150,8 @@
   .switch input::before { display: none; }
   .bar i, .bar::before { forced-color-adjust: none; background: CanvasText; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .bar i, .picked svg { transition: none; }
+  .switch input::before { transition: background 0.15s; }
+}

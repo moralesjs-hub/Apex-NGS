@@ -266,7 +266,7 @@ function Meetings({ game: { away, home }, season, week }: { game: WeekGame; seas
   return (
     <section>
       <h3>Last meetings</h3>
-      {isPending ? <p className="muted">Loading</p> : error || met.length === 0 ? <p className="muted">They didn't load.</p> : (
+      {isPending ? <p className="muted">Loading</p> : error ? <p className="muted">They didn't load.</p> : met.length === 0 ? <p className="muted">No meetings since 1999.</p> : (
         <>
           <p>{series(met, away.team, home.team)}</p>
           <ul>{met.map((g) => <li key={`${g.season} ${g.week}`}>{result(g)}</li>)}</ul>
