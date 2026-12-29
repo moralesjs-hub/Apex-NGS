@@ -1,0 +1,18 @@
+.box { flex: 0 1 280px; margin-left: auto; }
+.box input { padding-left: 38px; min-height: 40px; }
+.icon { position: absolute; left: 11px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
+.close { display: none; }
+
+@media (max-width: 1080px) {
+  .box { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; margin-left: auto; }
+  .box input { width: 44px; height: 44px; min-height: 44px; }
+  .box:not(:focus-within) .icon { color: var(--chalk); left: 50%; translate: -50% -50%; }
+  .box:not(:focus-within) input { padding: 0; border-color: transparent; background: none; cursor: pointer; }
+  .box:not(:focus-within) input::placeholder { color: transparent; }
+  .box:focus-within {
+    position: absolute; inset: 0; z-index: 12; width: auto; height: auto; padding-left: 8px; background: var(--turf);
+    display: grid; grid-template-columns: minmax(0, 1fr) 48px; align-items: center;
+  }
+  .box:focus-within input { width: 100%; padding-left: 38px; }
+  .box:focus-within .close { display: grid; place-items: center; height: 44px; width: 44px; padding: 0; border: 0; background: none; color: var(--chalk); cursor: pointer; }
+}

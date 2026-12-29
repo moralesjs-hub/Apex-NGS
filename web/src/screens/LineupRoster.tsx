@@ -91,7 +91,7 @@ export function LineupRoster({ all, roster, undo, sleeper, spots, onChange, onEx
   }
 
   return (
-    <section ref={root} className={`panel ${css.roster}`} aria-labelledby="roster-title">
+    <section ref={root} className={`panel ${css.roster}`} data-tour="lineup-roster" aria-labelledby="roster-title">
       <div className={css.rosterHead}>
         <h2 id="roster-title" tabIndex={-1}>{roster.length === 0 ? "Add your players" : "Your roster"}</h2>
         {roster.length > 0 && <span className="muted">{countPlayers(roster.length)}</span>}

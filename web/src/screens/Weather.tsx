@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { GameWeather, PickPlayer } from "../fantasy";
 import css from "./Weather.module.css";
 
-const SYMBOL: Record<GameWeather["kind"], LucideIcon> = {
+export const SYMBOL: Record<GameWeather["kind"], LucideIcon> = {
   fair: Sun, wind: Wind, rain: CloudRain, snow: CloudSnow, cold: Snowflake, indoors: House, roof: Warehouse, later: Clock,
 };
 

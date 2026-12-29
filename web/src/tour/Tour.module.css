@@ -1,0 +1,100 @@
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: auto;
+}
+
+.dim {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.62);
+}
+
+.ring {
+  position: fixed;
+  border: 2px solid var(--accent-bright);
+  border-radius: var(--radius-small);
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.62);
+  pointer-events: none;
+  transition: top 0.2s var(--ease), left 0.2s var(--ease), width 0.2s var(--ease), height 0.2s var(--ease);
+}
+
+.card {
+  position: fixed;
+  width: min(360px, calc(100vw - 24px));
+  padding: 18px 20px;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  color: var(--chalk);
+  display: grid;
+  gap: 12px;
+  pointer-events: auto;
+  transition: top 0.2s var(--ease), left 0.2s var(--ease);
+}
+
+.card:focus {
+  outline: none;
+}
+
+.progress {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.title {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.text {
+  color: var(--chalk);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.controls .skip {
+  margin-right: auto;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 560 14px/1 var(--font);
+  cursor: pointer;
+}
+
+.controls .skip:hover {
+  color: var(--chalk);
+}
+
+.controls .navBtn {
+  min-height: 44px;
+}
+
+@media (max-width: 760px) {
+  .card {
+    left: 12px !important;
+    right: 12px;
+    top: auto !important;
+    bottom: calc(var(--menu) + 12px);
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring,
+  .card {
+    transition: none;
+  }
+}

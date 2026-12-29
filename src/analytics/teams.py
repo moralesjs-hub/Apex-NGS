@@ -13,7 +13,7 @@ from src.db.models import FantasyGame, TeamGame
 LASTS = timedelta(hours=4)
 
 
-def _rows(db: Session, model, season: int) -> List[Any]:
+def season_rows(db: Session, model, season: int) -> List[Any]:
     """Nothing if the table isn't there yet, as before the first load that makes it."""
     try:
         return list(db.scalars(select(model).where(model.season == season)))
@@ -26,7 +26,7 @@ def _per(total: float, count: int, digits: int = 3) -> float:
     return round(total / count, digits) if count else 0.0
 
 
-def _side(games: Sequence[TeamGame], sign: int) -> Dict[str, float]:
+def side(games: Sequence[TeamGame], sign: int) -> Dict[str, float]:
     """A team's offense (`sign` 1), or the offenses it has faced turned round (-1), so that higher is better on both sides."""
     return {
         "epa": _per(sign * sum(g.epa for g in games), sum(g.plays for g in games)),
@@ -51,8 +51,8 @@ def _record(team: str, games: Sequence[FantasyGame]) -> Dict[str, Any]:
 
 def find_team_stats(db: Session, season: int, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """Every team with a game in the season, best first by both sides together. Empty until the figures are loaded."""
-    rows = _rows(db, TeamGame, season)
-    schedule = sorted(_rows(db, FantasyGame, season), key=lambda g: (g.kickoff, g.game_id))
+    rows = season_rows(db, TeamGame, season)
+    schedule = sorted(season_rows(db, FantasyGame, season), key=lambda g: (g.kickoff, g.game_id))
     now = now or datetime.utcnow()
     by_game = {(r.game_id, r.team): r for r in rows}
     games_of = {g.game_id: g for g in schedule}
@@ -80,8 +80,8 @@ def find_team_stats(db: Session, season: int, now: Optional[datetime] = None) ->
         teams.append({
             "team": team,
             **_record(team, theirs),
-            "offense": _side(games, 1),
-            "defense": _side(faced, -1),
+            "offense": side(games, 1),
+            "defense": side(faced, -1),
             "weeks": weeks,
             "next": ahead and {
                 "week": ahead.week, "home": ahead.home_team == team,

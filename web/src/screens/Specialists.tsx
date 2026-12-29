@@ -5,6 +5,7 @@ import { measureOf } from "../measures";
 import { LENSES } from "../perspective";
 import { useSeason } from "../state";
 import { aboutPlayer, Explorer, type ExplorerConfig } from "../ui/Explorer";
+import { HistoryLink } from "../ui/links";
 import { Figures, Seasons, Weekly } from "../ui/PlayerDetail";
 import type { Measure } from "../ui/Scatter";
 import { ScreenLink } from "../ui/ScreenLink";
@@ -134,6 +135,7 @@ function Detail({ position, player }: { position: StatPosition; player: Row }) {
       <nav className="row" aria-label="More on this player">
         <AskBlitz question={aboutPlayer(player)}>Ask Blitz about this</AskBlitz>
         <ScreenLink className="button" path="/compare" extra={{ a: player.player_id, pos: position }}>Compare</ScreenLink>
+        {position === "rb" && <HistoryLink player={player.player_id} className="button">Every season since 1999</HistoryLink>}
       </nav>
       <Figures row={player} measures={main} />
       <Seasons query={trend} measures={main} />

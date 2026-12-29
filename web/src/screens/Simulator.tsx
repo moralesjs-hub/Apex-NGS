@@ -360,7 +360,7 @@ function Board({ play, plays, changes, busy, onChange, onOpen }: BoardProps) {
 
   return (
     <div className={css.board} aria-busy={busy} inert={busy}>
-      <div className={css.main} ref={top}>
+      <div className={css.main} ref={top} data-tour="simulator-stage">
         <div className={css.left}>
           <section className={css.watch} aria-label={`${between(play)}, simulated`} ref={watch} tabIndex={-1}>
             <Stage

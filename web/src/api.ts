@@ -212,6 +212,68 @@ export const positionQuery = (position: StatPosition, season: number) =>
 export const useReceivers = (season: number) => useQuery(receiversQuery(season));
 export const useQuarterbacks = (season: number) => useQuery(quarterbacksQuery(season));
 
+/** Everyone with figures in the latest season, for the names. `position` is the one whose page has him, and `team` his team today. */
+export const usePlayersNow = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["players"],
+    queryFn: async () => (await request<{ data: (Player & { position: string })[] }>("/api/analytics/players")).data,
+    enabled,
+  });
+
+/** Figures that the season summary lines use for comparisons. */
+export interface PassLine { yards: number; tds: number; interceptions: number; cpoe: number | null }
+export interface RunLine { yards: number; tds: number; over_expected_per_carry: number | null }
+export interface CatchLine { yards: number; tds: number; separation: number | null }
+
+/** A player on the week's injury report who may not play. */
+export interface Injured { player_id: string; name: string; position: string; status: string; injury: string | null }
+/** Someone to watch in a game to come, with his season so far. */
+export type Watched = { player_id: string; name: string } & (
+  | { position: "QB"; figures: PassLine }
+  | { position: "RB"; figures: RunLine }
+  | { position: "WR" | "TE"; figures: CatchLine }
+);
+/** Ranks are null for a finished game, and until every team has played three. */
+export interface WeekTeam {
+  team: string; wins: number; losses: number; ties: number; offense_rank: number | null; defense_rank: number | null; injured: Injured[]; watch: Watched[];
+}
+/** Who had the most yards of anyone in a game. */
+interface Leader { player_id: string; name: string; position: string; team: string; yards: number; tds: number }
+export interface Leaders { passing: Leader & { interceptions: number }; receiving: Leader & { receptions: number }; running: Leader & { carries: number } }
+export interface WeekGame {
+  game_id: string; kickoff: string; home: WeekTeam; away: WeekTeam; home_score: number | null; away_score: number | null;
+  /** Nobody is at home. */
+  neutral: boolean;
+  /** The points the home team is favored by. */
+  spread: number | null;
+  /** The points that both teams together are expected to score. */
+  total: number | null;
+  /** Null until the box score is in, which can be a day after the score. The playoffs have none. */
+  leaders: Leaders | null;
+}
+/** `round` is null in the regular season. */
+export interface WeekNumber { week: number; round: "WC" | "DIV" | "CON" | "SB" | null }
+export interface Week {
+  season: number | null; week: number | null; current_week: number | null; weeks: WeekNumber[]; games: WeekGame[];
+  /** When the scores were loaded. */
+  updated_at: string | null;
+  /** The id of the game of the week. */
+  headline: string | null;
+  /** The figures of everyone at the positions of those to watch, to compare them with. */
+  everyone: { QB: PassLine[]; RB: RunLine[]; WR: CatchLine[]; TE: CatchLine[] };
+}
+
+/** With no week, the one now on. */
+export const useWeek = (week: number | null) =>
+  useQuery({
+    queryKey: ["week", week],
+    queryFn: () => request<Week>(`/api/analytics/week${week === null ? "" : `?week=${week}`}`),
+    placeholderData: keepPreviousData,
+    // For a page left open since this morning. The browser keeps an answer as long, so asking sooner gets the same one.
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: true,
+  });
+
 /** Figures for one side of the ball. On both sides a higher `epa`, `pass` and `rush` is better; `yards` and `turnovers` are what happened. */
 export interface TeamSide { epa: number; pass: number; rush: number; yards: number; turnovers: number }
 export interface TeamWeek {

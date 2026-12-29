@@ -215,12 +215,14 @@ function Loaded<T extends SeasonRow>({ config, all, stale, children }: LoadedPro
             <h2>{selected.player_name} <span className={css.team}>{teamText(selected)}</span></h2>
             {note && <p className={css.standing}>{note}</p>}
           </div>
-          <TwoDots lens={lens} row={selected} reading={readings.get(selected)} tone={tone} />
+          <div data-tour="two-dots">
+            <TwoDots lens={lens} row={selected} reading={readings.get(selected)} tone={tone} />
+          </div>
           {children(selected)}
         </section>
 
         {rows.length > 0 ? (
-          <div className={css.all}>
+          <div className={css.all} data-tour="player-table">
             <Misses config={config} rows={rows} readings={readings} selectedId={selectedId} onSelect={selectFromBelow} />
             <section className={`panel ${css.chart}`} aria-label="Chart">
               <h2>All {noun}</h2>

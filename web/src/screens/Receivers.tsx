@@ -9,6 +9,7 @@ import { useSeason, useUrlState } from "../state";
 import { Dossier } from "../ui/Dossier";
 import { aboutPlayer, Explorer, type ExplorerConfig } from "../ui/Explorer";
 import { Field } from "../ui/Field";
+import { HistoryLink } from "../ui/links";
 import { Figures, ReportFold, Seasons, Weekly } from "../ui/PlayerDetail";
 import { ScreenLink } from "../ui/ScreenLink";
 import type { Measure } from "../ui/Scatter";
@@ -69,6 +70,7 @@ function Detail({ player }: { player: Receiver }) {
         <AskBlitz question={aboutPlayer(player)}>Ask Blitz about this</AskBlitz>
         <ScreenLink className="button" path="/compare" extra={{ a: id, pos: isTightEnd(player) ? "te" : "wr" }}>Compare</ScreenLink>
         <ScreenLink className="button" path="/coverage" extra={{ wr: id }}>Coverage matchups</ScreenLink>
+        <HistoryLink player={id} className="button">Every season since 1999</HistoryLink>
       </nav>
       <Field cushion={player.cushion} separation={player.separation} airYards={player.air_yards} playerName={player.player_name} />
       <Figures row={player} measures={main} />

@@ -59,6 +59,8 @@ export function useUrlState() {
 const OWN: Record<string, string[]> = {
   ...Object.fromEntries(POSITIONS.filter((p) => p.urlKey === "player").map((p) => [p.path, ["player"]])),
   "/teams": ["team"],
+  "/this-week": ["week", "team"],
+  "/history": ["team", "player", "stat", "year", "vs"],
   "/simulator": ["play", "route", "depth", "side", "cover", "rush", "pressure", "time", "round"],
   "/start-sit": ["p", "week", "scoring"],
   "/lineup": ["roster", "slots", "started", "week", "scoring", "example"],
@@ -73,14 +75,16 @@ export function useOwnParams(path: string): Record<string, Record<string, string
   return own;
 }
 
-/** A link to another screen that keeps the season and selected players of `search`, the query of an address. Home takes neither: an address there with a season is an old link to Receivers. */
+/** A link to another screen that keeps the season and selected players of `search`, the query of an address. Home, History and This week take none. */
 export function screenLink(search: string, path: string, extra: Record<string, string> = {}): string {
   if (path === "/") return path;
   const now = new URLSearchParams(search);
   const next = new URLSearchParams();
-  for (const key of CARRIED) {
-    const value = now.get(key);
-    if (value) next.set(key, value);
+  if (path !== "/history" && path !== "/this-week") {
+    for (const key of CARRIED) {
+      const value = now.get(key);
+      if (value) next.set(key, value);
+    }
   }
   for (const [key, value] of Object.entries(extra)) next.set(key, value);
   const query = next.toString();

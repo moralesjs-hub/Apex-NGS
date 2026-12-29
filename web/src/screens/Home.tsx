@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSeasons, type Specialist } from "../api";
 import { listFor, questionFor, savedPick, savePick } from "../daily";
-import { savedAnswers, QUESTIONS, streak, today, total } from "../goLong/goLong";
+import { savedAnswers, QUESTIONS, streak, today, total } from "../goLong/game";
 import { useList } from "../lists";
 import { LENSES, readAll } from "../perspective";
 import { positionOf } from "../positions";
@@ -82,7 +82,7 @@ function Asked({ season, day, extra, onNext }: AskedProps) {
   };
 
   return (
-    <section className={css.question} aria-labelledby="question">
+    <section className={css.question} data-tour="daily-question" aria-labelledby="question">
       <h2 id="question">{lens.question}</h2>
       {pick === null ? (
         <div className={css.two}>

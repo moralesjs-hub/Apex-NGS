@@ -112,6 +112,7 @@ function Frame({ full, question, onSent }: { full: boolean; question: string | n
       ref={box}
       className={css.frame}
       data-full={full || undefined}
+      data-tour={full ? "blitz-chat" : undefined}
       role={full ? "region" : undefined}
       aria-label="Blitz"
       style={{ "--x": place.x, "--y": place.y, "--top": `${keyboard.top}px`, "--keyboard": `${keyboard.height}px` } as CSSProperties}

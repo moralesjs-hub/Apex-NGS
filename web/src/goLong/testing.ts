@@ -1,4 +1,4 @@
-import { QUESTIONS, saveAnswers, today } from "./goLong";
+import { QUESTIONS, saveAnswers, today } from "./game";
 
 /** For tests of the site behind the game. */
 export function finishToday() {

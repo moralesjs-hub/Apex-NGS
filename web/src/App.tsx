@@ -7,11 +7,13 @@ import { POSITIONS } from "./positions";
 import { SeasonContext, useOwnParams, useUrlState } from "./state";
 import { BlitzLauncher, BlitzProvider } from "./blitz/Blitz";
 import { GoLong, GoLongGate } from "./goLong/GoLong";
-import { canSave, isFinished, today } from "./goLong/goLong";
+import { canSave, isFinished, today } from "./goLong/game";
 import { Home } from "./screens/Home";
 import { DevHint, Message } from "./ui/Message";
+import { NameBox } from "./ui/NameBox";
 import { PositionNav } from "./ui/PositionNav";
 import { ScreenLink } from "./ui/ScreenLink";
+import { shouldAutoStartTour } from "./tour/storage";
 
 /** The site opens on Home, so it comes with the page. Every other screen is its own download. That can fail when the site was updated since this page loaded, and a reload fixes that. */
 const screen = <P extends object = object>(load: () => Promise<ComponentType<P>>) =>
@@ -23,6 +25,7 @@ const screen = <P extends object = object>(load: () => Promise<ComponentType<P>>
   );
 const Compare = screen(async () => (await import("./screens/Compare")).Compare);
 const Coverage = screen(async () => (await import("./screens/Coverage")).Coverage);
+const History = screen(async () => (await import("./screens/History")).History);
 const Lineup = screen(async () => (await import("./screens/Lineup")).Lineup);
 const Privacy = screen(async () => (await import("./blitz/Legal")).Privacy);
 const Quarterbacks = screen(async () => (await import("./screens/Quarterbacks")).Quarterbacks);
@@ -33,7 +36,9 @@ const StartSit = screen(async () => (await import("./screens/StartSit")).StartSi
 const Status = screen(async () => (await import("./screens/Status")).Status);
 const Terms = screen(async () => (await import("./blitz/Legal")).Terms);
 const Teams = screen(async () => (await import("./screens/Teams")).Teams);
+const ThisWeek = screen(async () => (await import("./screens/ThisWeek")).ThisWeek);
 const TightEnds = screen(async () => (await import("./screens/Receivers")).TightEnds);
+const Tour = lazy(async () => ({ default: (await import("./tour/Tour")).Tour }));
 
 /** `position` screens share the one Players entry in the menu, and PositionNav goes between them. `ownData` screens don't use the Next Gen Stats seasons: no season switch, and no waiting for them. On `game` screens Blitz is off, so nobody can ask it for the answers. `aside` screens are left out of the menu, because other pages lead to them. */
 interface Screen { path: string; label: string; element: ReactNode; ownData?: boolean; position?: boolean; game?: boolean; aside?: boolean }
@@ -55,6 +60,8 @@ const SECTIONS: { label: string; icon: LucideIcon; screens: Screen[] }[] = [
     screens: [
       ...POSITIONS.map((p): Screen => ({ path: p.path, label: p.label, element: p.api ? <Specialists key={p.api} position={p.api} /> : HAND_MADE[p.path], position: true })),
       { path: "/teams", label: "Teams", element: <Teams /> },
+      { path: "/this-week", label: "This week", element: <ThisWeek />, ownData: true },
+      { path: "/history", label: "History", element: <History />, ownData: true },
       { path: "/compare", label: "Compare", element: <Compare /> },
       { path: "/coverage", label: "Coverage", element: <Coverage />, aside: true },
     ],
@@ -143,6 +150,16 @@ function Site() {
   }, [missing, season, set]);
 
   const picksSeason = season !== null && current !== undefined && !current.ownData;
+  const [tourStep, setTourStep] = useState<number | null>(null);
+  const tourOpener = useRef<HTMLButtonElement>(null);
+  const tourChecked = useRef(false);
+
+  // Auto-start once on the visitor's first landing on Home after Go Long. Shared links keep their page and offer the tour on the next visit to Home.
+  useEffect(() => {
+    if (tourChecked.current || path !== HOME || search) return;
+    tourChecked.current = true;
+    if (shouldAutoStartTour()) setTourStep(0);
+  }, [path, search]);
 
   // Said for a moment to whoever taps the Blitz tab during a game.
   const [saysWhy, setSaysWhy] = useState(false);
@@ -174,6 +191,7 @@ function Site() {
             return <ScreenLink key={s.label} path={to} extra={own[to]} aria-current="true">{name}</ScreenLink>;
           })}
         </nav>
+        <NameBox />
         {picksSeason && (
           <select className="input season" aria-label="Season" value={season} onChange={(e) => set({ season: e.target.value })}>
             {loaded.map((year) => <option key={year}>{year}</option>)}
@@ -225,10 +243,16 @@ function Site() {
       {path !== BLITZ && (
         <footer className="foot">
           {FOOT.map((s) => <ScreenLink key={s.path} path={s.path}>{s.label}</ScreenLink>)}
+          <button ref={tourOpener} type="button" onClick={() => setTourStep(0)}>Take the tour</button>
           <a href="https://github.com/nflverse/nflverse-data">Data from nflverse, CC BY 4.0</a>
         </footer>
       )}
       {!game && path !== BLITZ && <BlitzLauncher />}
+      {tourStep !== null && (
+        <Suspense fallback={null}>
+          <Tour stepIndex={tourStep} onStep={setTourStep} onClose={() => setTourStep(null)} opener={tourOpener.current} />
+        </Suspense>
+      )}
     </BlitzProvider>
   );
 }

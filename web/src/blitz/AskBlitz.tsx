@@ -10,7 +10,7 @@ export function AskBlitz({ question, children }: Props) {
   // Not there during a game.
   if (!blitz || blitz.off) return null;
   return (
-    <button type="button" className="button" aria-haspopup="dialog" onClick={() => blitz.ask(question)}>
+    <button type="button" className="button" data-tour="ask-blitz" aria-haspopup="dialog" onClick={() => blitz.ask(question)}>
       <Zap size={18} strokeWidth={1.75} color="var(--accent)" aria-hidden="true" />{children}
     </button>
   );

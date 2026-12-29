@@ -262,3 +262,21 @@ def find_season_history(db: Session, player_id: str) -> List[Dict[str, Any]]:
         if totals:
             return to_rows(totals)
     return []
+
+
+def find_players(db: Session, season: Optional[int]) -> List[Dict[str, Any]]:
+    """Everyone with figures in a season: the position whose page has him, and his team today."""
+    passers = calculate_qb_pressure_profile(db, min_attempts=0, season=season)
+    receivers = calculate_receiver_efficiency(db, min_targets=0, season=season)
+    add_positions(db, receivers)
+    rows = [{**row, "position": "QB"} for row in passers]
+    rows += [{**row, "position": "TE" if row["position"] == "TE" else "WR"} for row in receivers]
+    teams_now(db, rows, season)
+    players = [(row["player_id"], row["player_name"], row["position"], row["now_team"] or row["team"]) for row in rows]
+    columns = (PlayerStat.player_id, PlayerStat.player_name, PlayerStat.position, PlayerStat.latest_team, PlayerStat.team)
+    try:
+        others = db.query(*columns).filter(PlayerStat.season == season, PlayerStat.week == 0).order_by(PlayerStat.player_id).all()
+        players += [(player_id, name, position.upper(), now or team) for player_id, name, position, now, team in others]
+    except (OperationalError, ProgrammingError):  # the table doesn't exist
+        db.rollback()
+    return [{"player_id": player_id, "player_name": name, "position": position, "team": team} for player_id, name, position, team in players]
