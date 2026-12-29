@@ -1,3 +1,4 @@
+import { Gamepad2, Lock, LockOpen, X, Zap } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { loadHistoryTable, THROUGH } from "../history/load";
@@ -29,23 +30,143 @@ function useGame(day: number): [Loaded | null | undefined, () => void] {
   return [game && game.day !== day ? undefined : game, () => setAttempt((n) => n + 1)];
 }
 
+const WELCOME_KEY = "apex-ngs.welcome-seen";
+const WELCOME_STEPS = [
+  {
+    icon: Zap,
+    title: "Welcome to Apex",
+    text: "See what the box score misses across every NFL player, team, and season since 1999.",
+  },
+  {
+    icon: Lock,
+    title: "Play Go Long to unlock Apex",
+    text: "Finish today's 10-question game first to open the whole site. The less obvious your answer, the farther you throw.",
+  },
+  {
+    icon: Gamepad2,
+    title: "Stats, fantasy, and Blitz inside",
+    text: "Once unlocked, explore player stats, History, This week, Start/Sit, the 3D Simulator, and Blitz chat.",
+  },
+] as const;
+
+function hasSeenWelcome(): boolean {
+  try {
+    return !canSave() || window.localStorage.getItem(WELCOME_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
+function markWelcomeSeen(): void {
+  try {
+    window.localStorage.setItem(WELCOME_KEY, "1");
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+/** First-visit interactive introduction modal shown over the Go Long gate. */
+function WelcomeDialog({ onClose }: { onClose: () => void }) {
+  const [step, setStep] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const current = WELCOME_STEPS[step]!;
+  const Icon = current.icon;
+  const last = step === WELCOME_STEPS.length - 1;
+
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    if (typeof el.showModal === "function") el.showModal();
+    else el.setAttribute("open", "");
+    return () => { if (el.open && typeof el.close === "function") el.close(); };
+  }, []);
+
+  const done = () => {
+    markWelcomeSeen();
+    onClose();
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      className={css.welcome}
+      aria-labelledby="welcome-title"
+      onCancel={(e) => { e.preventDefault(); done(); }}
+    >
+      <div className={css.welcomeTop}>
+        <span className="muted">{step + 1} of {WELCOME_STEPS.length}</span>
+        <button type="button" className={css.welcomeClose} aria-label="Close introduction" onClick={done}>
+          <X size={18} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+      <div className={css.welcomeIcon}>
+        <Icon size={22} strokeWidth={1.75} aria-hidden="true" />
+      </div>
+      <h2 id="welcome-title">{current.title}</h2>
+      <p className="muted">{current.text}</p>
+      <div className={css.dots} role="tablist" aria-label="Introduction steps">
+        {WELCOME_STEPS.map((item, i) => (
+          <button
+            key={item.title}
+            type="button"
+            role="tab"
+            aria-selected={i === step}
+            aria-label={`Step ${i + 1}: ${item.title}`}
+            data-active={i === step || undefined}
+            onClick={() => setStep(i)}
+          />
+        ))}
+      </div>
+      <div className={css.welcomeActions}>
+        <button type="button" className="button" onClick={step === 0 ? done : () => setStep(step - 1)}>
+          {step === 0 ? "Skip intro" : "Back"}
+        </button>
+        <button type="button" className="button primary" onClick={last ? done : () => setStep(step + 1)}>
+          {last ? "Got it, let's play" : "Next"}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 /** Stands in front of the whole site until today's first game is done. Never locks anyone out over a failed download. */
 export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   const [day] = useState(() => today());
   const [answers, setAnswers] = useState(() => savedAnswers(day));
   const [playing, setPlaying] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(() => savedAnswers(day).length === 0 && !hasSeenWelcome());
   const [game, retry] = useGame(day);
   useEffect(() => { document.title = "Go Long | Apex"; }, []);
 
+  const unlocked = answers.length >= QUESTIONS && !playing;
   const enter = <button type="button" className={`button primary ${css.main}`} onClick={onEnter}>Enter Apex</button>;
   let body: ReactNode;
   if (game === null) {
     body = <><Message title="Today's game didn't load" onRetry={retry}>You can go on without it.</Message>{enter}</>;
-  } else if (answers.length >= QUESTIONS && !playing) {
-    body = <Result answers={answers} questions={game?.questions} day={day} gameNumber={1}>{enter}</Result>;
+  } else if (unlocked) {
+    body = (
+      <>
+        <div className={css.lockCard} data-unlocked="true" role="status">
+          <LockOpen size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span>
+            <strong>Apex is unlocked.</strong>{" "}
+            <span className="muted">Enter now to explore every stat, fantasy tool, and Blitz.</span>
+          </span>
+        </div>
+        <Result answers={answers} questions={game?.questions} day={day} gameNumber={1}>{enter}</Result>
+      </>
+    );
   } else if (!playing) {
     body = (
-      <Intro title={`${answers.length ? "Finish" : "Play"} today's Go Long to enter Apex`} started={answers.length} ready={!!game} onStart={() => setPlaying(true)} />
+      <Intro title={`${answers.length ? "Finish" : "Play"} today's Go Long to enter Apex`} started={answers.length} ready={!!game} onStart={() => setPlaying(true)}>
+        <div className={css.lockCard} role="note">
+          <Lock size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span>
+            <strong>Apex is locked until you finish today's Go Long.</strong>{" "}
+            <span className="muted">Complete all {QUESTIONS} questions to unlock the app.</span>
+          </span>
+        </div>
+      </Intro>
     );
   } else {
     body = game && (
@@ -58,11 +179,22 @@ export function GoLongGate({ onEnter }: { onEnter: () => void }) {
   }
   return (
     <main className={css.gate}>
-      <div>
-        <p className="brand"><img src="/favicon.svg" width="24" height="24" alt="" />Apex</p>
-        <p className="muted">See what the box score misses in the NFL</p>
+      <div className={css.gateHead}>
+        <div>
+          <p className="brand"><img src="/favicon.svg" width="24" height="24" alt="" />Apex</p>
+          <p className="muted">See what the box score misses in the NFL</p>
+        </div>
+        {game !== null && (
+          <span className={css.lockBadge} data-unlocked={unlocked || undefined} aria-label={unlocked ? "Apex unlocked" : "Apex locked"}>
+            {unlocked ? <LockOpen size={16} strokeWidth={1.75} aria-hidden="true" /> : <Lock size={16} strokeWidth={1.75} aria-hidden="true" />}
+            <span>{unlocked ? "Unlocked" : "Locked"}</span>
+          </span>
+        )}
       </div>
       {body}
+      {showWelcome && game !== null && !playing && answers.length === 0 && (
+        <WelcomeDialog onClose={() => setShowWelcome(false)} />
+      )}
     </main>
   );
 }

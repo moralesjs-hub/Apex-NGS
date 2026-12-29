@@ -38,6 +38,8 @@ function open(url: string) {
 }
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 async function begin() {
+  const skip = screen.queryByRole("button", { name: "Skip intro" });
+  if (skip) fireEvent.click(skip);
   await waitFor(() => expect(button("Start").disabled).toBe(false));
   fireEvent.click(button("Start"));
 }
@@ -110,6 +112,15 @@ it("ignores saved answers it can't read", () => {
 it("keeps every page shut until the day's ten are played, then opens the one that was asked for", async () => {
   const user = userEvent.setup();
   open("/start-sit?week=5");
+  expect(screen.getByRole("heading", { name: "Welcome to Apex" })).toBeTruthy();
+  await user.click(button("Next"));
+  expect(screen.getByRole("heading", { name: "Play Go Long to unlock Apex" })).toBeTruthy();
+  await user.click(button("Next"));
+  expect(screen.getByRole("heading", { name: "Stats, fantasy, and Blitz inside" })).toBeTruthy();
+  await user.click(button("Got it, let's play"));
+  expect(window.localStorage.getItem("apex-ngs.welcome-seen")).toBe("1");
+  expect(screen.getByText("Locked")).toBeTruthy();
+  expect(screen.getByText("Apex is locked until you finish today's Go Long.")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Play today's Go Long to enter Apex" })).toBeTruthy();
   expect(screen.queryByRole("navigation")).toBeNull();
   await begin();
@@ -133,6 +144,8 @@ it("keeps every page shut until the day's ten are played, then opens the one tha
     await user.click(button(i < QUESTIONS ? "Next question" : "See your score"));
   }
   expect(screen.getByRole("heading", { name: "100 yards" })).toBeTruthy();
+  expect(screen.getByText("Unlocked")).toBeTruthy();
+  expect(screen.getByText("Apex is unlocked.")).toBeTruthy();
   expect(screen.getByText("You can play games 2 and 3 today (plus a team bonus) on Go Long. The next 3 arrive at midnight New York time.")).toBeTruthy();
   expect(screen.getByText("100 yd")).toBeTruthy();
   await user.click(button("Enter Apex"));
